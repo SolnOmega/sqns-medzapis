@@ -26,8 +26,8 @@
     actPatient: 'Услуги принял(а). Заказчик (пациент)',
     planNote: 'План лечения является ориентировочным. Объём и стоимость лечения могут измениться по клиническим показаниям, о чём пациент информируется заранее. Сроки между этапами указаны примерно и зависят от заживления и индивидуальных особенностей.',
   };
-  const DOCS_LIST = [['plan', 'План лечения'], ['act', 'Акт']];
-  const blankSet = () => ({ v: 1, org: { name: '', inn: '', addr: '', phone: '', lic: '', extra: '' }, logo: '', sign: { plan: 'fixed', act: 'fixed' }, fixed: { pos: 'Директор', fio: '' }, texts: {} });
+  const DOCS_LIST = [['plan', 'План лечения'], ['act', 'Акт'], ['formula', 'Зубная формула']];
+  const blankSet = () => ({ v: 1, org: { name: '', inn: '', addr: '', phone: '', lic: '', extra: '' }, logo: '', sign: { plan: 'fixed', act: 'fixed', formula: 'doctor' }, fixed: { pos: 'Директор', fio: '' }, texts: {} });
   function getSet() {
     let s = null; try { s = JSON.parse(localStorage.getItem(LSK) || 'null'); } catch (e) { s = null; }
     const b = blankSet(); if (!s || typeof s !== 'object') return b;
@@ -107,25 +107,28 @@
   }
 
   /* ---------------- вёрстка ---------------- */
+  // Цвет: тёмный бирюзовый акцент (на ч/б принтере — тёмно-серый) и светлые заливки (светло-серые);
+  // смысл не держится на цвете — те же линии, жирность и подписи, что и в ч/б вёрстке.
+  const ACC = '#0f5e6e', TINT = '#e3f0f2', TINT2 = '#f3f7f8';
   const PCSS = `
   *{box-sizing:border-box}
   html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   body{margin:0;font:9.5pt/1.35 "Segoe UI",Arial,sans-serif;color:#000}
-  .hd{display:flex;align-items:center;gap:12px;padding-bottom:7px;border-bottom:1.5px solid #000}
+  .hd{display:flex;align-items:center;gap:12px;padding-bottom:7px;border-bottom:2px solid ${ACC}}
   .hd img{height:22mm;width:auto;max-width:45mm;object-fit:contain;flex:none}
   .org{font-size:7.8pt;color:#222;line-height:1.4} .org b{display:block;font-size:10.5pt;color:#000;margin-bottom:2px}
   .ttl{display:flex;align-items:baseline;justify-content:space-between;margin:11px 0 2px}
-  .ttl h1{margin:0;font-size:15pt;font-weight:700;letter-spacing:.3px} .ttl .dt{font-size:9pt;white-space:nowrap}
+  .ttl h1{margin:0;font-size:15pt;font-weight:700;letter-spacing:.3px;color:${ACC}} .ttl .dt{font-size:9pt;white-space:nowrap}
   .sub{color:#333;font-size:8.5pt;margin-bottom:7px}
-  .pt{display:flex;gap:24px;border:1px solid #000;padding:5px 10px;margin:4px 0 8px;font-size:9.5pt}
+  .pt{display:flex;gap:24px;border:1px solid ${ACC};border-left:4px solid ${ACC};background:${TINT2};padding:5px 10px;margin:4px 0 8px;font-size:9.5pt}
   .pt span{color:#444;font-size:7pt;display:block;text-transform:uppercase;letter-spacing:.4px}
   .st{margin-top:10px}
-  .sh{display:flex;align-items:baseline;gap:8px;padding:3px 0;border-bottom:1.5px solid #000;break-after:avoid}
-  .num,.sn{font-weight:700;font-size:10pt} .num{white-space:nowrap}
+  .sh{display:flex;align-items:baseline;gap:8px;padding:4px 6px;background:${TINT};border-left:4px solid ${ACC};border-bottom:1.5px solid ${ACC};break-after:avoid}
+  .num,.sn{font-weight:700;font-size:10pt} .num{white-space:nowrap;color:${ACC}}
   .after{margin-left:auto;font-size:8.5pt;font-style:italic;white-space:nowrap}
   table{width:100%;border-collapse:collapse;font-size:9pt}
   .st table{table-layout:fixed}
-  th{font-weight:400;color:#333;font-size:7pt;text-transform:uppercase;letter-spacing:.3px;text-align:left;padding:3px 5px 2px;border-bottom:.75px solid #000}
+  th{font-weight:400;color:#333;font-size:7pt;text-transform:uppercase;letter-spacing:.3px;text-align:left;padding:3px 5px 2px;border-bottom:.75px solid #000;background:${TINT2}}
   td{padding:3px 5px;border-bottom:.5px solid #bbb;vertical-align:top}
   tr{break-inside:avoid}
   .r{text-align:right;white-space:nowrap} .c{text-align:center;white-space:nowrap} .tt{white-space:nowrap}
@@ -135,7 +138,7 @@
   .stt td{border:0;padding-top:3px;font-weight:700} .stt td.l{font-weight:400;font-size:8.5pt;text-align:right}
   .tot{margin-top:10px;display:flex;justify-content:flex-end;break-inside:avoid}
   .tot table{width:auto;min-width:75mm} .tot td{border:0;padding:2px 6px}
-  .tot .big td{font-size:12pt;font-weight:700;border-top:1.5px solid #000;padding-top:4px}
+  .tot .big td{font-size:12pt;font-weight:700;border-top:2px solid ${ACC};padding-top:4px;color:${ACC}}
   .tot .mut td{font-size:8.5pt;color:#222}
   .tot .pay td{font-size:10.5pt;font-weight:700;border-top:.75px solid #000}
   .note{margin-top:10px;font-size:7.8pt;color:#222;line-height:1.45;break-inside:avoid;white-space:pre-line}
@@ -147,10 +150,32 @@
   .sig .hint{font-size:7pt;color:#444;display:flex;justify-content:space-between;margin-top:2px}
   .sig .e{visibility:hidden}
   .words{text-align:right;font-size:8.5pt;margin-top:4px;break-inside:avoid}
-  .info{display:flex;flex-wrap:wrap;gap:4px 24px;border:1px solid #000;padding:5px 10px;margin:4px 0 8px;font-size:9.5pt}
+  .info{display:flex;flex-wrap:wrap;gap:4px 24px;border:1px solid ${ACC};border-left:4px solid ${ACC};background:${TINT2};padding:5px 10px;margin:4px 0 8px;font-size:9.5pt}
   .info span{color:#444;font-size:7pt;display:block;text-transform:uppercase;letter-spacing:.4px}
   .ac td.n,.ac th.n{width:8mm;text-align:center}
+  .fsec{margin:8px 0 6px;break-inside:avoid} .fsec h2{margin:0 0 4px;font-size:10.5pt;color:${ACC};border-left:4px solid ${ACC};padding-left:6px}
+  .fsec .ds{font-size:8.5pt;margin:3px 0 0;line-height:1.4}
+  .fpair{display:grid;grid-template-columns:1fr;gap:6px;width:132mm;margin:0 auto}
+  .fone{width:165mm;margin:0 auto}
+  .omap{display:block;width:100%;height:auto;border:.75px solid ${ACC};border-radius:2mm;background:#fff}
+  .omap .otb{fill:none} .omap .otn{font-size:9.5px;fill:#000;font-weight:700} .omap .otl{font-size:10.5px;fill:#000;font-weight:800}
+  .ftab table{width:auto;margin:6px auto 0;font-size:9pt} .ftab td{border:.75px solid #000!important;padding:1px 3px} .ftab p{font-size:8pt;margin:4px 0 0}
+  .fleg{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:7.5pt;margin-top:4px;justify-content:center} .fleg i{display:inline-block;width:9px;height:9px;border:1px solid #333;margin-right:3px;vertical-align:-1px;border-radius:2px}
+  .dg{font-size:9pt;white-space:pre-line;margin-top:6px}
   `;
+  // схема зубов для печати: те же цвета, что в панели; подписи и рамки — чёрные
+  function legHtml() {
+    const TD = globalThis.SQNSMZ_TEETH; if (!TD) return '';
+    const C2 = TD.COL, it = (bg, bd, l, r) => '<span><i style="background:' + bg + ';border-color:' + bd + (r ? ';border-radius:50%' : '') + '"></i>' + l + '</span>';
+    return '<div class="fleg">' + it(C2.zr[0], C2.zr[1], 'цирконий') + it(C2.em[0], C2.em[1], 'керамика') + it(C2.mk[0], '#475569', 'МК') + it(C2.metal[0], C2.metal[1], 'металл') +
+      it(C2.plast[0], C2.plast[1], 'пластмасса') + it(C2.ex[0], C2.ex[1], 'ИК (материал не указан)') + it(C2.fill[0], C2.fill[1], 'пломба') + it(C2.car, C2.car, 'кариес', 1) +
+      it(C2.pulp, '#7f1d1d', 'пульпит', 1) + it('#fff', C2.perio, 'периодонтит', 1) + it(C2.endo, C2.endo, 'эндо') + it('#fff', '#475569', 'временная (пунктир)') + it(C2.base[0], C2.base[1], 'съёмный протез') + '</div>';
+  }
+  function planFormulaHtml(FF) {
+    const M = globalThis.SQNSMZ_FORMULA; if (!FF || !M) return '';
+    const one = (m, t) => '<div><h2>' + t + '</h2>' + M.staticSvg(m) + '<div class="ds">' + esc(M.descrOf(m)) + '</div></div>';
+    return '<div class="fsec"><div class="fpair">' + one(FF.now, 'Зубная формула — сейчас') + one(FF.after, 'После лечения') + '</div>' + legHtml() + '</div>';
+  }
   const cssStr = (s) => '"' + String(s || '').replace(/[\\"]/g, '\\$&').replace(/[\r\n]+/g, ' ') + '"';
   function headerHtml(s) {
     const o = s.org, lines = [o.inn, o.addr, [o.phone, o.lic ? 'Лицензия ' + o.lic.replace(/^\s*лицензия\s*/i, '') : ''].filter(Boolean).join(' · '), o.extra].filter((x) => String(x || '').trim());
@@ -159,13 +184,13 @@
   }
   // подписи: сетка 2 колонки × 3 строки (подпись над линией, линия, «подпись»): линии всегда на одном уровне,
   // что бы ни было написано над ними; место под ФИО — фиксированной ширины, линии одной длины
-  function sigHtml(capLeft, whoLeft, sg) {
+  function sigHtml(capLeft, whoLeft, sg, noLeft) {
     const mp = sg && sg.pos && /директор|руковод|главн/i.test(sg.pos) ? 'М. П.' : '';
     const cell = (c, x) => '<div class="' + c + (x ? '' : ' e') + '">';
     return '<div class="sig">' +
-      cell('cap', 1) + esc(capLeft) + '</div>' + cell('cap', sg) + esc(sg ? sg.pos : '') + '</div>' +
-      cell('line', 1) + '<i></i><span class="who">' + esc(whoLeft) + '</span></div>' + cell('line', sg) + '<i></i><span class="who">' + esc(sg ? sg.fio : '') + '</span></div>' +
-      cell('hint', 1) + '<span>подпись</span></div>' + cell('hint', sg) + '<span>подпись</span><span>' + mp + '</span></div></div>';
+      cell('cap', !noLeft) + esc(capLeft) + '</div>' + cell('cap', sg) + esc(sg ? sg.pos : '') + '</div>' +
+      cell('line', !noLeft) + '<i></i><span class="who">' + esc(whoLeft) + '</span></div>' + cell('line', sg) + '<i></i><span class="who">' + esc(sg ? sg.fio : '') + '</span></div>' +
+      cell('hint', !noLeft) + '<span>подпись</span></div>' + cell('hint', sg) + '<span>подпись</span><span>' + mp + '</span></div></div>';
   }
   // сумма прописью: «Сорок пять тысяч восемьсот рублей 00 копеек»
   function words(n) {
@@ -182,7 +207,7 @@
     const R = Math.floor(n), t = parts.join(' ').replace(/\s+/g, ' ').trim();
     return t[0].toUpperCase() + t.slice(1) + ' ' + pl(R, 'рубль', 'рубля', 'рублей') + ' ' + String(kop).padStart(2, '0') + ' ' + pl(kop, 'копейка', 'копейки', 'копеек');
   }
-  function planHtml(D, pt, s) {
+  function planHtml(D, pt, s, FF) {
     const nonU = !D.uniform, showT = D.teeth;
     const cols = '<colgroup><col>' + (showT ? '<col style="width:21mm">' : '') + '<col style="width:13mm"><col style="width:17mm">' + (nonU ? '<col style="width:15mm">' : '') + '<col style="width:25mm"></colgroup>';
     const head = '<tr><th>Услуга</th>' + (showT ? '<th>Зубы</th>' : '') + '<th class="c">Кол-во</th><th class="r">Цена</th>' + (nonU ? '<th class="r">Скидка</th>' : '') + '<th class="r">Сумма</th></tr>';
@@ -213,7 +238,7 @@
       '@page{size:A4;margin:12mm 12mm 14mm 12mm;@bottom-left{content:' + cssStr(foot) + ';font:7.5pt Arial,sans-serif;color:#444}@bottom-right{content:"стр. " counter(page) " из " counter(pages);font:7.5pt Arial,sans-serif;color:#444}}' +
       PCSS + '</style></head><body>' + headerHtml(s) +
       '<div class="ttl"><h1>План лечения</h1><div class="dt">от ' + esc(D.date) + '</div></div>' + (D.title ? '<div class="sub">' + esc(D.title) + '</div>' : '') + ptH +
-      body + '<div class="tot"><table>' + tot + '</table></div>' + (text(s, 'planNote') ? '<div class="note">' + esc(text(s, 'planNote')) + '</div>' : '') +
+      (FF ? planFormulaHtml(FF) : '') + body + '<div class="tot"><table>' + tot + '</table></div>' + (text(s, 'planNote') ? '<div class="note">' + esc(text(s, 'planNote')) + '</div>' : '') +
       sigHtml(text(s, 'planConsent'), who, signer(s, 'plan')) + '</body></html>';
   }
 
@@ -290,14 +315,51 @@
     try { fr.contentWindow.focus(); fr.contentWindow.print(); } finally { setTimeout(() => fr.remove(), 1500); }
   }
   // печать плана: план открывается в SQNS (если ещё не открыт), данные — из формы плана
-  async function printPlan(p, API) {
+  // withF — «Распечатать с формулой»: формула сейчас и после лечения (по рецепту плана) над этапами
+  async function printPlan(p, API, withF) {
     const P = PLANV(); if (!P || !P.sq) { API.toast('Модуль плана не загружен', 'bad'); return; }
     try {
       const f = await P.sq.loadSqnsPlan(p);
       const D = planData(f);
       if (!D.groups.some((g) => g.rows.length)) { API.toast('В плане нет услуг', 'warn'); return; }
-      await printHtml(planHtml(D, patientOf(), getSet()));
+      let FF = null;
+      if (withF) {
+        try { FF = P.sq.planFormulas ? P.sq.planFormulas(P.sq.splitComment(f.comment).recipe, API) : null; } catch (e) { console.warn('[Медзапись] формула плана', e); }
+        if (!FF) API.toast('Зубная формула пациента не найдена — план печатается без неё', 'warn');
+      }
+      await printHtml(planHtml(D, patientOf(), getSet(), FF));
     } catch (e) { API.toast('Печать: ' + ((e && e.message) || e), 'bad'); }
+  }
+  /* ---------------- зубная формула (вкладка «Первичный приём») ---------------- */
+  function patientAny() {
+    const sc = visitScope(), c = sc && sc.form && sc.form.clientInfo;
+    if (c && (c.fullName || c.name)) {
+      const by = c.birthDay && c.birthMonth && c.birthYear ? String(c.birthDay).padStart(2, '0') + '.' + String(c.birthMonth).padStart(2, '0') + '.' + c.birthYear : '';
+      return { fio: c.fullName || c.name || '', ini: c.initialsName || '', birth: dmy(c.birthDate) || by, card: c.medicalRecord || '' };
+    }
+    return PLANV() && PLANV().sq ? patientOf() : {};
+  }
+  function formulaHtml(M, pt, s, date) {
+    const FM = globalThis.SQNSMZ_FORMULA;
+    const cur = DOCS() ? DOCS().current() : null, doc = cur && cur.mode === 'doc' ? cur.doc.short || cur.doc.fio || '' : '';
+    const who = pt.ini || pt.fio || '', foot = 'Зубная формула' + (who ? ' · ' + who : '') + ' · ' + date;
+    const info = '<div class="info">' + (pt.fio ? '<div><span>Пациент</span>' + esc(pt.fio) + '</div>' : '') + (pt.birth ? '<div><span>Дата рождения</span>' + esc(pt.birth) + '</div>' : '') +
+      (pt.card ? '<div><span>Медкарта</span>№ ' + esc(pt.card) + '</div>' : '') + (doc ? '<div><span>Врач</span>' + esc(doc) + '</div>' : '') + '</div>';
+    const dg = FM.diagOf(M);
+    return '<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>' + esc('Зубная формула' + (who ? ' — ' + who : '') + ' — ' + date) + '</title><style>' +
+      '@page{size:A4;margin:12mm 12mm 14mm 12mm;@bottom-left{content:' + cssStr(foot) + ';font:7.5pt Arial,sans-serif;color:#444}@bottom-right{content:"стр. " counter(page) " из " counter(pages);font:7.5pt Arial,sans-serif;color:#444}}' +
+      PCSS + '</style></head><body>' + headerHtml(s) +
+      '<div class="ttl"><h1>Зубная формула</h1><div class="dt">от ' + esc(date) + '</div></div>' + info +
+      '<div class="fsec"><div class="fone">' + FM.staticSvg(M) + '</div>' + legHtml() + '</div>' +
+      '<div class="fsec ftab"><h2>Формула</h2>' + FM.tableOf(M) + '</div>' +
+      '<div class="fsec"><h2>Описание</h2><div class="ds">' + esc(FM.descrOf(M)) + '</div>' + (dg ? '<div class="dg"><b>Диагноз:</b>\n' + esc(dg) + '</div>' : '') + '</div>' +
+      sigHtml('', '', signer(s, 'formula'), true) + '</body></html>';
+  }
+  async function printFormula(API) {
+    const FM = globalThis.SQNSMZ_FORMULA; if (!FM) { API.toast('Модуль «Первичный приём» не загружен', 'bad'); return; }
+    const M = FM.current(API && API.page && API.page());
+    if (!M) { API.toast('Зубная формула не найдена — откройте визит пациента', 'warn'); return; }
+    try { await printHtml(formulaHtml(M, patientAny(), getSet(), new Date().toLocaleDateString('ru-RU'))); } catch (e) { API.toast('Печать: ' + ((e && e.message) || e), 'bad'); }
   }
   /* ---------------- вкладка «Печать» в панели ---------------- */
   const CSS = `
@@ -323,6 +385,9 @@
     const A = (() => { try { return actData(); } catch (e) { return null; } })();
     if (A && A.rows.length) h += '<div class="sec"><h2>Акт выполненных работ</h2><div class="pr-doc"><span class="pr-t"><b>Акт по визиту от ' + esc(A.date) + '</b><small>услуг: ' + A.rows.length + ' · к оплате ' + rub(A.sum) +
       (A.paid > 0.004 ? ' · оплачено ' + rub(A.paid) + (A.due > 0.004 ? ' · к доплате ' + rub(A.due) : '') : '') + '</small></span><button class="pr-btn" data-pr="act"' + (BUSY ? ' disabled' : '') + '>🖨 Печать</button></div></div>';
+    // зубная формула пациента
+    const FMm = globalThis.SQNSMZ_FORMULA, hasF = !!(FMm && (() => { try { return FMm.current(API && API.page && API.page()); } catch (e) { return null; } })());
+    if (hasF) h += '<div class="sec"><h2>Зубная формула</h2><div class="pr-doc"><span class="pr-t"><b>Зубная формула пациента</b><small>схема, таблица, описание' + ((FMm.diags() || []).length ? ', диагноз' : '') + '</small></span><button class="pr-btn" data-pr="formula"' + (BUSY ? ' disabled' : '') + '>🖨 Печать</button></div></div>';
     // планы лечения — под спойлером (их бывает много)
     const P = PLANV(), tab = P && P.sq ? P.sq.tabScope() : null;
     const plans = tab ? P.sq.visiblePlans(tab).filter((p) => p.id).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) : [];
@@ -331,7 +396,8 @@
       if (!P || !P.sq) h += '<div class="card"><div class="hint">Модуль плана не загружен.</div></div>';
       else if (!tab) h += '<div class="card empty">Откройте карточку пациента — здесь появятся его планы лечения.</div>';
       else h += plans.length ? plans.map((p) => '<div class="pr-doc"><span class="pr-t"><b>' + esc(p.title || 'Без названия') + '</b><small>' + esc(p.dateFormatted || '') + ' · ' + rub(+p.totalPrice || 0) + '</small></span>' +
-        (+p.applied ? badge('ok', 'активный') : '') + '<button class="pr-btn" data-prp="' + esc(p.__id__) + '"' + (BUSY ? ' disabled' : '') + '>🖨 Печать</button></div>').join('') : '<div class="hint">У пациента пока нет планов</div>';
+        (+p.applied ? badge('ok', 'активный') : '') + '<button class="pr-btn" data-prp="' + esc(p.__id__) + '"' + (BUSY ? ' disabled' : '') + '>🖨 Печать</button>' +
+        (FMm ? '<button class="pr-btn" data-prp="' + esc(p.__id__) + '" data-prf2="1"' + (BUSY ? ' disabled' : '') + ' title="С зубной формулой: сейчас и после лечения">🖨 С формулой</button>' : '') + '</div>').join('') : '<div class="hint">У пациента пока нет планов</div>';
     }
     h += '</div>';
     if (!A) h += '<div class="hint" style="margin:0 4px 12px">Акт выполненных работ появится здесь, когда открыт визит с услугами.</div>';
@@ -369,9 +435,9 @@
     const rr = () => API.rerender();
     on('input,textarea', 'keydown', (e) => e.stopPropagation());   // горячие клавиши SQNS не должны ловить ввод
     on('[data-prp]', 'click', async (e) => {
-      const P2 = PLANV(), id = e.currentTarget.dataset.prp, p = P2.sq.visiblePlans(P2.sq.tabScope()).find((x) => String(x.__id__) === id);
+      const wf = !!e.currentTarget.dataset.prf2, P2 = PLANV(), id = e.currentTarget.dataset.prp, p = P2.sq.visiblePlans(P2.sq.tabScope()).find((x) => String(x.__id__) === id);
       if (!p || BUSY) return; BUSY = true; rr();
-      try { await printPlan(p, API); } finally { BUSY = false; rr(); }
+      try { await printPlan(p, API, wf); } finally { BUSY = false; rr(); }
     });
     on('[data-pro]', 'input', (e) => { DRAFT.org[e.target.dataset.pro] = e.target.value; });
     on('[data-prf]', 'input', (e) => { DRAFT.fixed[e.target.dataset.prf] = e.target.value; });
@@ -387,6 +453,7 @@
       if (a === 'demo') { await printHtml(demoHtml(DRAFT)); return; }
       if (a === 'plans') { PLOPEN = !PLOPEN; rr(); return; }
       if (a === 'demoact') { await printHtml(demoActHtml(DRAFT)); return; }
+      if (a === 'formula') { if (BUSY) return; BUSY = true; rr(); try { await printFormula(API); } finally { BUSY = false; rr(); } return; }
       if (a === 'act') { if (BUSY) return; BUSY = true; rr(); try { await printAct(API); } finally { BUSY = false; rr(); } return; }
       if (a === 'save') { const sv = Object.assign({}, DRAFT); Object.keys(sv.texts).forEach((k) => { if (String(sv.texts[k]).trim() === '' || sv.texts[k] === DEF_TEXTS[k]) delete sv.texts[k]; });
         if (putSet(sv)) { API.toast('Настройки печати сохранены', 'ok'); VW = 'list'; DRAFT = null; } else API.toast('Не удалось сохранить: место в браузере закончилось (уменьшите логотип)', 'bad'); rr(); return; }
@@ -437,5 +504,5 @@
   }
   function leave() { VW = 'list'; DRAFT = null; }
 
-  globalThis.SQNSMZ_PRINT = { css: CSS, render, bind, leave, printPlan, printAct, _test: { planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
+  globalThis.SQNSMZ_PRINT = { css: CSS, render, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
 })();

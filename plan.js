@@ -413,8 +413,47 @@
     return { permanentTeeth: lean(j.permanentTeeth), deciduousTeeth: lean(j.deciduousTeeth), unremovableLocationsDueToothRemoval: (j.unremovableLocationsDueToothRemoval || ['gum', 'bone', 'default']).slice() };
   }
 
+  /* ---------------- зубная формула плана: сейчас / после лечения (схема — formula.js + teeth-draw.js) ---------------- */
+  const FM = () => globalThis.SQNSMZ_FORMULA || null;
+  const omapsOf = (blocks) => blocks.filter((st) => st && st.scn === 'ortho' && st.params && st.params.omap).map((st) => st.params.omap);
+  // по рецепту плана (для печати): формула пациента + изменения всех блоков всех этапов
+  function planFormulas(R, API) {
+    const M = FM(); if (!M) return null;
+    const base = baseFormula(API); if (!base) return null;
+    const after = clone(base), om = [];
+    ((R && R.stages) || []).forEach((s2) => (s2.blocks || []).forEach((b) => {
+      const st = E.stateFrom(b); if (!st.scn) return;
+      E.applyToJson(after, E.withState(st, () => E.formulaOps()));
+      om.push(...omapsOf([st]));
+    }));
+    const T = M.anamTable();
+    return { now: M.modelFromJson(base, T, []), after: M.modelFromJson(after, T, om) };
+  }
+  // в открытом плане — по текущим этапам (в том числе несохранённым)
+  let FV = { key: null, now: null, after: null };
+  function liveFormulas() {
+    const M = FM(); if (!M || !PS.base) return null;
+    const j = formulaAt(PS.stages.length, 0), om = omapsOf([].concat(...PS.stages.filter((s2) => !s2.ro).map((s2) => s2.blocks)));
+    const key = JSON.stringify(om) + '|' + (FMEMO.key || '');
+    if (FV.key !== key || FV.base !== PS.base) { const T = M.anamTable(); FV = { key, base: PS.base, now: M.modelFromJson(PS.base, T, []), after: M.modelFromJson(j, T, om) }; }
+    return FV;
+  }
+  function formulaCard() {
+    const M = FM(); if (!M || !PS.base) return '';
+    const v = PS.fview || null;
+    let h = '<div class="sec"><div class="card"><div class="pl-fh"><b>Зубная формула</b><div class="seg">' +
+      [['now', 'Сейчас'], ['after', 'После лечения']].map(([k, l]) => '<button data-plfv="' + k + '" class="' + (v === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>' +
+      (v ? '<button class="link" data-plfv="">Свернуть</button>' : '') + '</div>';
+    if (v) {
+      const F2 = liveFormulas(), m = F2 && F2[v];
+      h += m ? '<div class="pl-fm">' + M.staticSvg(m) + '</div><div class="hint" style="margin:6px 2px 0">' + esc(M.descrOf(m)) + '</div>' : '<div class="hint">Формула пациента не найдена</div>';
+    }
+    return h + '</div></div>';
+  }
+
   /* ---------------- рендер ---------------- */
   const CSS = `
+  .pl-fh{display:flex;align-items:center;gap:10px} .pl-fh b{flex:1;font-size:13px;color:#0f172a} .pl-fm{margin-top:8px}
   .pl-plan{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1.5px solid #e2e8f0;background:#fff;border-radius:12px;padding:10px 12px;margin:6px 0;cursor:pointer}
   .pl-plan:hover{border-color:#a5b4fc;background:#fafbff} .pl-plan .pl-pt{flex:1;min-width:0} .pl-plan b{display:block;font-size:13.5px;color:#0f172a}
   .pl-plan small{color:#64748b;font-size:11.5px} .pl-plan .pl-ps{font-weight:700;color:#334155;white-space:nowrap}
@@ -488,6 +527,7 @@
       (PS.planId ? '' : '<div class="hint" style="margin-top:6px">План появится в SQNS при сохранении первого этапа.</div>') +
       (PS.verifying ? '<div class="hint" style="margin-top:6px">⏳ Сверяю с планом в SQNS — правка станет доступна через пару секунд</div>' : '') +
       (PS.planId && !PS.hadRecipe && PS.stages.some((s) => s.ro) ? '<div style="margin-top:6px">' + badge('warn', 'план собран не здесь — его этапы только для просмотра, новые этапы добавлять можно') + '</div>' : '') + '</div></div>';
+    if (openSi < 0) h += formulaCard();
     let total = 0, missing = false;
     PS.stages.forEach((s, si) => {
       const c = calcs[si];
@@ -516,7 +556,8 @@
       foot = '<button class="btn sec2" data-pl="cancel"' + (B ? ' disabled' : '') + '>Отмена</button><button class="btn pri" data-pl="save"' + (B || !c || c.bad ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '💾 Сохранить этап') + '</button>';
     } else {
       foot = '<div class="pl-act2"><button class="tg ' + (PS.applied ? 'on' : '') + '" data-pl="applied" id="plap"' + (B ? ' disabled' : '') + '></button><label for="plap">Сделать план активным</label></div>' +
-        (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? '<button class="btn sec2" data-pl="print"' + (B ? ' disabled' : '') + ' title="Печать плана лечения">🖨 Распечатать</button>' : '') +
+        (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? '<button class="btn sec2" data-pl="print"' + (B ? ' disabled' : '') + ' title="Печать плана лечения">🖨 Распечатать</button>' +
+          (FM() && PS.base ? '<button class="btn sec2" data-pl="printf"' + (B ? ' disabled' : '') + ' title="План с зубной формулой: сейчас и после лечения">🖨 С формулой</button>' : '') : '') +
         '<button class="btn pri" data-pl="finish" style="flex:none"' + (B ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '✓ Завершить') + '</button>';
     }
     // в конце: движок должен смотреть на редактируемый блок (события полей меняют именно его)
@@ -590,6 +631,7 @@
       s.snap = JSON.stringify({ name: s.name, nameTouched: s.nameTouched, after: s.after, blocks: s.blocks.map(E.stateJSON) });
       s.open = true; PS.confirm = null; PS.peek = null; activate(si, 0); rr();
     });
+    on('[data-plfv]', 'click', (e) => { PS.fview = e.currentTarget.dataset.plfv || null; rr(); });
     on('[data-plp]', 'click', (e) => { if (e.target.closest('button')) return; const si = +e.currentTarget.dataset.plp; PS.peek = PS.peek === si ? null : si; PS.confirm = null; rr(); });
     on('[data-plu]', 'click', (e) => { PS.peek = null; } );
     on('[data-plu]', 'click', (e) => moveStage(API, +e.currentTarget.dataset.plu, -1));
@@ -618,11 +660,11 @@
       if (a === 'applied') { PS.applied = !PS.applied; rr(); return; }
       if (a === 'finish') { finish(API); return; }
       if (a === 'disc') { applyDiscount(API); return; }
-      if (a === 'print') {
+      if (a === 'print' || a === 'printf') {
         const p = visiblePlans(tabScope()).find((x) => x.id === PS.planId);
         if (!p) { API.toast('План не найден в списке планов пациента', 'bad'); return; }
         PS.busy = true; rr();
-        Promise.resolve(globalThis.SQNSMZ_PRINT.printPlan(p, API)).finally(() => { PS.busy = false; rr(); });
+        Promise.resolve(globalThis.SQNSMZ_PRINT.printPlan(p, API, a === 'printf')).finally(() => { PS.busy = false; rr(); });
         return;
       }
     });
@@ -633,6 +675,6 @@
   function leave() { E.leave(); }
 
   // для печати (print.js): план и карточка пациента на странице
-  const sq = { tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment };
+  const sq = { tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, planFormulas };
   globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, MARK, reset: () => { PS = null; ACT = null; } } };
 })();

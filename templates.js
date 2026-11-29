@@ -370,7 +370,14 @@
     why += ' (визит от ' + fmtD(vd) + ')';
     return { plans, pending, ready: pending.length > 0, why };
   }
+  // данные «Первичного приёма» (formula.js) для блока «Зубная формула»
+  const fdia = (pg) => { const M = globalThis.SQNSMZ_FORMULA; try { return M && M.forDiary ? M.forDiary(pg) : null; } catch (e) { console.warn('[Медзапись] формула для дневника', e); return null; } };
+  const PRIMARY_CODES = ['B01.065.001', 'B01.066.001', 'B01.067.001'];
   function postBuild(blocks, E) {
+    // первичный приём (терапевт, ортопед, хирург) — блок «Зубная формула» сам
+    if ((E.services || []).some((s) => PRIMARY_CODES.some((c) => s.code.startsWith(c))) && !blocks.some((b) => b.tpl === 'dentalFormula')) {
+      const nb = E.newBlock('dentalFormula', [], 'auto'); nb.autoNote = 'первичный приём'; blocks.push(nb);
+    }
     const ops = orthoPlanState(E.page);
     // этапы: принятый план уже записан → блоки «Ортопедия: этап» по маршрутам плана
     const stageBlocks = () => {
@@ -1014,13 +1021,46 @@
         { key: 'vitaeExtra', label: 'Сопутствующие / аллергия', type: 'text', placeholder: 'например: гипертоническая болезнь' },
         { key: 'hygiene', label: 'Гигиена', type: 'seg', options: [opt('хорошая', 'Хорошая'), opt('удовлетворительная', 'Удовл.'), opt('неудовлетворительная', 'Неудовл.')], default: 'удовлетворительная' },
       ],
-      fields: (p) => ({
+      // анамнез и общий осмотр берёт блок «Зубная формула», если включено «из Первичного приёма»
+      fields: (p, T, P, X) => ((X && X.blocks || []).some((b) => b.tpl === 'dentalFormula' && b.params.anam) ? { prognosis: 'Благоприятный.' } : {
         anamnesisVitae: p.vitae.replace('{vitaeExtra}', p.vitaeExtra || '___'),
         objective: 'Общее состояние удовлетворительное. Конфигурация лица не изменена, кожные покровы обычной окраски. ' +
           'Регионарные лимфатические узлы не пальпируются. Открывание рта в полном объёме. ' +
           'Слизистая оболочка полости рта бледно-розовая, умеренно увлажнена. Гигиена полости рта ' + p.hygiene + '.',
         prognosis: 'Благоприятный.',
       }),
+    },
+
+    // Зубная формула из вкладки «Первичный приём» (formula.js): таблица в начало «Объективно» (только дневник),
+    // текст формулы — в «Объективно» дневника и протокола; жалобы, анамнез, осмотр — из полей «Анамнеза».
+    // Включается сам на первичных приёмах (postBuild), можно добавить в любую медзапись.
+    {
+      id: 'dentalFormula', title: 'Зубная формула', icon: '🦷', order: 2,
+      params: [
+        { key: 'fNote', label: 'Формула', type: 'note', text: (b, pg) => { const D = fdia(pg); return D ? esc2(D.descr) : '⚠️ Зубная формула не найдена — откройте визит пациента.'; } },
+        { key: 'table', label: 'Таблица формулы в дневнике', type: 'toggle', default: true },
+        { key: 'anam', label: 'Жалобы, анамнез, осмотр — из «Первичного приёма»', type: 'toggle', default: true },
+        { key: 'diag', label: 'Диагноз по формуле', type: 'toggle', default: false },
+      ],
+      // диагноз по формуле — сам, только если в медзаписи нет других лечебных блоков
+      finalize: (b, blocks) => { if (!b.touched.diag) { b.params.diag = !blocks.some((x) => x !== b && !['base', 'anesthesia', 'dentalFormula'].includes(x.tpl)); } },
+      mkb: (p) => { if (!p.diag) return null; const D = fdia(null); const d = D && D.diags[0]; return d ? [d[0], d[1]] : null; },
+      fields: (p, T, P, X) => {
+        const D = fdia(X && X.page); if (!D) return {};
+        const out = {}, A = D.anam;
+        if (p.table) out.objectiveHtml = D.html;
+        if (p.anam) {
+          if (A.complaints) out.complaints = A.complaints;
+          const vit = [A.diseases, A.allergicReactions].filter(Boolean).join(' ');
+          if (vit) out.anamnesisVitae = vit;
+          if (A.diseaseState) out.anamnesisMorbi = A.diseaseState;
+          const bite = String(A.bite || '').trim().replace(/\.$/, '');
+          out.objective = [A.external, bite ? 'Прикус ' + bite.charAt(0).toLowerCase() + bite.slice(1) + '.' : '', A.oralHealth, D.descr].filter(Boolean).join('\n');
+          if (A.laboratoryData) out.xray = A.laboratoryData;
+        } else out.objective = D.descr;
+        if (p.diag && D.diag) out.diagnosis = D.diag;
+        return out;
+      },
     },
 
     {

@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.11.0';
+  const ENGINE_VERSION = '1.12.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -360,6 +360,7 @@
     const J = (k) => (F[k] || []).join('\n');
     if (!F.complaints) F.complaints = ['Жалоб нет.'];
     const diary = {}; Object.keys(DIARY_MAP).forEach((k) => { diary[k] = J(k); });
+    diary.objectiveHtml = (F.objectiveHtml || []).join('');   // таблица зубной формулы — HTML в начало «Объективно» (только дневник)
     const egisz = {
       patientComplaints: J('complaints'),
       anamnesisDisease: J('anamnesisMorbi') || 'Обратился для планового лечения.',
@@ -445,7 +446,8 @@
       // дневник
       Object.keys(DIARY_MAP).forEach((k) => {
         const it = j.journalItems.find((x) => x.section && x.section.handle === DIARY_MAP[k]);
-        if (it && R.diary[k]) it.content = merge(it.content, textToHtml(R.diary[k]), true);
+        const pre = k === 'objective' ? R.diary.objectiveHtml || '' : '';
+        if (it && (R.diary[k] || pre)) it.content = merge(it.content, pre + textToHtml(R.diary[k] || ''), true);
       });
       const main = R.diags[0];
       const mkbItem = (j.uniqueJournalItems || []).find((u) => u.uniqueSectionID === 1 || (u.uniqueSection && u.uniqueSection.type === 'mkb_disease'));
@@ -645,6 +647,7 @@
     font-size:13.5px;font-weight:600;box-shadow:0 10px 30px rgba(15,23,42,.25);transition:all .25s;pointer-events:none}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   .hint{font-size:11.5px;color:#64748b;margin:2px 4px 0}
+  .ftab{overflow-x:auto} .ftab table{font-size:10.5px;color:#0f172a} .ftab td{padding:1px 2px!important;min-width:0!important} .ftab p{margin:6px 0 0;font-size:11.5px}
   .auto{font-size:10.5px;color:#15803d;font-weight:600}
   `;
 
@@ -992,6 +995,7 @@
     const fields = S.tab === 'diary' ? Object.keys(DIARY_LABELS).map((k) => [k, DIARY_LABELS[k]]) : EGISZ_FIELDS;
     fields.forEach(([k, label]) => {
       const key = S.tab + ':' + k; const val = (S.tab === 'diary' ? R.diary : R.egisz)[k] || ''; const old = cur[key];
+      if (S.tab === 'diary' && k === 'objective' && R.diary.objectiveHtml) h += '<div class="pf"><div class="lb">Объективно — таблица зубной формулы</div><div class="note ftab">' + R.diary.objectiveHtml + '</div></div>';
       if (!val && !old) return;
       h += '<div class="pf"><div class="lb">' + esc(label) + '<span class="sp"></span>' +
         (S.edits[key] != null ? badge('warn', 'правлено') + '<button class="rs" data-reset="' + key + '" title="Вернуть из шаблона">↺</button>' : '') +

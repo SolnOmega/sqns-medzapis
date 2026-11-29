@@ -27,11 +27,13 @@
 
   /* ---------------- материалы, кисти ---------------- */
   // [ключ, подпись, группа цвета, сокращение в таблице «Анамнеза»]
-  const MATS = [['mk', 'МК', 'mk', 'мк'], ['zr', 'Цирконий', 'zr', 'ц'], ['em', 'Керамика (E-max)', 'em', 'к'], ['cl', 'Цельнолитая', 'metal', 'цл'],
+  // 'nd' — материал не определён: в таблице «ИК», в модели m = null
+  const MATS = [['nd', 'Не определён', 'ex', ''], ['mk', 'МК', 'mk', 'мк'], ['zr', 'Цирконий', 'zr', 'ц'], ['em', 'Керамика (E-max)', 'em', 'к'], ['cl', 'Цельнолитая', 'metal', 'цл'],
     ['mp', 'Металлопластмасса', 'plast', 'мп'], ['pl', 'Пластмасса', 'plast', 'пл'], ['st', 'Штампованная', 'stamp', 'шт']];
-  const MAT = {}; MATS.forEach(([k, l, g, a]) => { MAT[k] = { l, g, a }; });
-  const MAT_BY_A = {}; MATS.forEach(([k, , , a]) => { MAT_BY_A[a] = k; });
-  const matL = (m) => (MAT[m] ? MAT[m].l.replace(' (E-max)', '').toLowerCase().replace('мк', 'МК') : 'материал не указан');
+  const MAT = {}; MATS.forEach(([k, l, g, a]) => { if (k !== 'nd') MAT[k] = { l, g, a }; });
+  const MAT_BY_A = {}; MATS.forEach(([k, , , a]) => { if (a) MAT_BY_A[a] = k; });
+  const matL = (m) => (MAT[m] ? MAT[m].l.replace(' (E-max)', '').toLowerCase().replace('мк', 'МК') : 'искусственные');
+  const mOf = (v) => (v && v !== 'nd' ? v : null);
   const o = (v, l) => ({ v, l });
   const matOpts = MATS.map(([k, l]) => o(k, l));
   const GROUPS = [
@@ -106,11 +108,11 @@
   function fromCell(x, txt) {
     const parts = String(txt || '').split('/').map((s) => s.trim()).filter(Boolean);
     parts.forEach((p) => {
-      const m = p.match(/^(К|И|Вр)\s+(\S+)$/i);
+      const m = p.match(/^(К|И)\s+(\S+)$/i);
       if (m && MAT_BY_A[m[2].toLowerCase()] && x.cons && (x.cons.k === 'crown' || x.cons.k === 'pont')) x.cons.m = MAT_BY_A[m[2].toLowerCase()];
       if (/^Ш[мc]$/i.test(p) && x.post === 'gen') x.post = /м$/i.test(p) ? 'met' : 'fib';
     });
-    if (x.root === 'impl' && parts.length) x.cons = parts.some((p) => /^К(\s|$)/i.test(p)) ? (x.cons && x.cons.k === 'crown' ? x.cons : { k: 'crown' }) : null;
+    if (x.root === 'impl' && parts.length) x.cons = parts.some((p) => /^(К|ИК)(\s|$)/i.test(p)) ? (x.cons && x.cons.k === 'crown' ? x.cons : { k: 'crown' }) : null;
   }
   function load(API) {
     H = { past: [], fut: [] }; MENU = null; DONE = null;
@@ -153,7 +155,7 @@
       case 'car': return x.car === v;
       case 'pulp': case 'perio': case 'fill': case 'endo': case 'core': return !!x[k];
       case 'post': return x.post === v;
-      case 'crown': return c.k === 'crown' && c.m === v;
+      case 'crown': return c.k === 'crown' && (c.m || null) === mOf(v);
       case 'temp': return c.k === 'temp';
       case 'ven': return c.k === 'ven';
       case 'impl': return x.root === 'impl';
@@ -181,7 +183,7 @@
       case 'crown':
         if (!on) { x.cons = null; break; }
         if (x.root === 'none' || x.root === 'frag') x.root = 'nat';
-        x.cons = { k: 'crown', m: v }; break;
+        x.cons = { k: 'crown', m: mOf(v) }; break;
       case 'temp': if (!on) { x.cons = null; break; } if (x.root === 'none' || x.root === 'frag') x.root = 'nat'; x.cons = { k: 'temp' }; break;
       case 'ven': x.cons = on ? { k: 'ven' } : null; break;
       case 'impl':
@@ -199,8 +201,8 @@
         const s = SEQ[J], a = s.indexOf(F.anchor), b = s.indexOf(t), span = s.slice(Math.min(a, b), Math.max(a, b) + 1);
         span.forEach((u, i) => {
           const y = get(u), end = i === 0 || i === span.length - 1;
-          if (end || y.root === 'nat' || y.root === 'impl') { if (y.root !== 'impl') y.root = 'nat'; y.cons = { k: 'crown', m: v }; }
-          else { F.t[u] = blank('none'); F.t[u].cons = { k: 'pont', m: v }; }
+          if (end || y.root === 'nat' || y.root === 'impl') { if (y.root !== 'impl') y.root = 'nat'; y.cons = { k: 'crown', m: mOf(v) }; }
+          else { F.t[u] = blank('none'); F.t[u].cons = { k: 'pont', m: mOf(v) }; }
           if (i) F.links[lk(span[i - 1], u)] = true;
         });
         F.anchor = null; break;
@@ -257,13 +259,15 @@
 
   /* ---------------- буквы, описание, диагнозы ---------------- */
   const ab = (x) => (x.cons && MAT[x.cons.m] ? ' ' + MAT[x.cons.m].a : '');
+  // коронка: материал указан — «К мк», не указан — «ИК»; на схеме (коротко) — «К»
+  const kr = (x, full) => (!full ? 'К' : x.cons && MAT[x.cons.m] ? 'К' + ab(x) : 'ИК');
   function letters(x, full) {
     x = norm(x); const L = [], c = x.cons || {}, m = full ? ab(x) : '';
     if (x.root === 'none') L.push(c.k === 'pont' ? 'И' + m : c.k === 'rem' ? 'Сп' : 'О');
-    else if (x.root === 'impl') { L.push('Им'); if (c.k === 'crown') L.push('К' + m); if (c.k === 'temp') L.push('Вр'); }
+    else if (x.root === 'impl') { L.push('Им'); if (c.k === 'crown') L.push(kr(x, full)); if (c.k === 'temp') L.push('Вр'); }
     else {
       if (x.root === 'frag') L.push('R');
-      if (c.k === 'crown' || c.k === 'unrem') L.push('К' + m);
+      if (c.k === 'crown' || c.k === 'unrem') L.push(kr(x, full));
       if (c.k === 'temp') L.push('Вр');
       if (c.k === 'ven') L.push('В');
       if (x.core) L.push('Кв');
@@ -276,7 +280,7 @@
     }
     return L.join('/');
   }
-  const LEGEND_TXT = 'О — отсутствует, R — корень, С — кариес, Р — пульпит, Pt — периодонтит, П — пломба, Э — каналы запломбированы, Шс / Шм — штифт стекловолоконный / металлический, Кв — культевая вкладка, К — коронка, И — искусственный зуб (промежуточная часть), Им — имплантат, Вр — временная коронка, В — винир / вкладка, Сп — зуб в съёмном протезе; мк, ц, к, цл, мп, пл, шт — материал коронки (МК, цирконий, керамика, цельнолитая, металлопластмасса, пластмасса, штампованная).';
+  const LEGEND_TXT = 'О — отсутствует, R — корень, С — кариес, Р — пульпит, Pt — периодонтит, П — пломба, Э — каналы запломбированы, Шс / Шм — штифт стекловолоконный / металлический, Кв — культевая вкладка, ИК — искусственная коронка (материал не указан), К — коронка с указанием материала, И — искусственный зуб (промежуточная часть), Им — имплантат, Вр — временная коронка, В — винир / вкладка, Сп — зуб в съёмном протезе; мк, ц, к, цл, мп, пл, шт — материал коронки (МК, цирконий, керамика, цельнолитая, металлопластмасса, пластмасса, штампованная).';
   const by = (fn) => ALL.filter((t) => fn(norm(F.t[t]))).sort();
   function descr() {
     if (!F) return '';
@@ -295,15 +299,15 @@
     add('штифты', by((x) => x.post === 'gen'));
     add('культевые вкладки', by((x) => x.core));
     const crowns = ALL.filter((t) => { const x = norm(F.t[t]); return x.cons && x.cons.k === 'crown' && x.root !== 'impl' && !inBridge.has(t); });
-    if (crowns.length) {
-      const g = {}; crowns.forEach((t) => { const m = matL(F.t[t].cons.m); (g[m] = g[m] || []).push(t); });
-      P.push('коронки: ' + Object.keys(g).map((m) => m + ' — ' + fmtL(g[m])).join(', '));
-    }
-    CH.forEach((c) => { const tt = c.teeth.slice().sort(); P.push('мостовидный протез ' + fmt(tt[0]) + '–' + fmt(tt[tt.length - 1]) + ' (' + matL(peek(c.abut[0] || c.teeth[0]).cons.m) + '; опоры ' + (c.abut.length ? fmtL(c.abut) : '—') + ', промежуточная часть ' + fmtL(c.pont) + ')'); });
+    const grp = (arr) => { const g = {}; arr.forEach((t) => { const m = MAT[peek(t).cons.m] ? peek(t).cons.m : ''; (g[m] = g[m] || []).push(t); }); return g; };
+    const gc = grp(crowns);
+    Object.keys(gc).forEach((m) => P.push((m ? 'коронки ' + matL(m) : 'искусственные коронки') + ' ' + fmtL(gc[m])));
+    CH.forEach((c) => { const tt = c.teeth.slice().sort(); const mm = peek(c.abut[0] || c.teeth[0]).cons.m; P.push('мостовидный протез ' + fmt(tt[0]) + '–' + fmt(tt[tt.length - 1]) + ' (' + (MAT[mm] ? matL(mm) + '; ' : '') + 'опоры ' + (c.abut.length ? fmtL(c.abut) : '—') + ', промежуточная часть ' + fmtL(c.pont) + ')'); });
     const im = by((x) => x.root === 'impl');
     if (im.length) {
       const wc = im.filter((t) => (peek(t).cons || {}).k === 'crown'), nc = im.filter((t) => !wc.includes(t));
-      if (wc.length) { const g = {}; wc.forEach((t) => { const m = matL(peek(t).cons.m); (g[m] = g[m] || []).push(t); }); P.push('коронки на имплантатах: ' + Object.keys(g).map((m) => m + ' — ' + fmtL(g[m])).join(', ')); }
+      const gi = grp(wc);
+      Object.keys(gi).forEach((m) => P.push('коронки на имплантатах' + (m ? ' (' + matL(m) + ')' : '') + ' ' + fmtL(gi[m])));
       add('имплантаты без коронок', nc);
     }
     add('временные коронки', by((x) => x.cons && x.cons.k === 'temp'));
@@ -392,6 +396,81 @@
       try { s.save({}, () => fin(true), () => fin(false)); } catch (e) { fin(false); }
       setTimeout(() => fin(null), 20000);
     });
+  }
+
+  /* ---------------- для медзаписи (templates.js, блок «Зубная формула») ---------------- */
+  const TOK = [[/^О$/, 'отсутствует'], [/^R$/, 'корень'], [/^С$/, 'кариес'], [/^Р$/, 'пульпит'], [/^Pt$/, 'периодонтит'], [/^П$/, 'пломба'], [/^Э$/, 'каналы запломбированы'],
+    [/^Шс$/, 'стекловолоконный штифт'], [/^Шм$/, 'металлический штифт'], [/^Ш$/, 'штифт'], [/^Кв$/, 'культевая вкладка'], [/^ИК$/, 'искусственная коронка'],
+    [/^Им$/, 'имплантат'], [/^Вр$/, 'временная коронка'], [/^В$/, 'винир / вкладка'], [/^Сп$/, 'зуб в съёмном протезе']];
+  function tokMeaning(tk) {
+    const m = tk.match(/^(К|И)\s+(\S+)$/);
+    if (m) { const k = MAT_BY_A[m[2]]; return (m[1] === 'К' ? 'коронка ' : 'искусственный зуб ') + (k ? matL(k) : m[2]); }
+    if (tk === 'К') return 'коронка'; if (tk === 'И') return 'искусственный зуб (промежуточная часть)';
+    const f = TOK.find(([re]) => re.test(tk)); return f ? f[1] : '';
+  }
+  // классическая таблица: буквы над верхними и под нижними зубами; строка подвижности — только если заполнена в «Анамнезе»
+  function tableHtml() {
+    const A = anamData() || {}, T = A.dentalFormulaTable || {};
+    const L = {}; ALL.forEach((t) => { L[t] = letters(F.t[t], true); });
+    const mob = (t) => String(((T[colOf(t)] || {})['0']) || '').trim();
+    const hasMob = ALL.some((t) => mob(t));
+    const td = (t, v, bold) => '<td style="border:1px solid #000;padding:1px 3px;min-width:20px;text-align:center' + (t === '21' || t === '31' ? ';border-left:3px solid #000' : '') + (bold ? ';font-weight:bold' : '') + '">' + esc(v) + '</td>';
+    const row = (A2, fn, bold) => '<tr>' + A2.map((t) => td(t, fn(t), bold)).join('') + '</tr>';
+    const U = SEQ.U, D = SEQ.L;
+    const rows = (hasMob ? row(U, mob) : '') + row(U, (t) => L[t], true) + row(U, (t) => t) + row(D, (t) => t) + row(D, (t) => L[t], true) + (hasMob ? row(D, mob) : '');
+    const used = [...new Set([].concat(...ALL.map((t) => (L[t] ? L[t].split('/') : []))))];
+    const leg = used.map((tk) => [tk, tokMeaning(tk)]).filter((x) => x[1]).map(([tk, m]) => tk + ' — ' + m).join(', ');
+    return '<table border="1" style="border-collapse:collapse;text-align:center;font-size:11px"><tbody>' + rows + '</tbody></table>' + (leg ? '<p>Обозначения: ' + esc(leg) + '.</p>' : '');
+  }
+  const visRest = () => { const st = FS.visualInspection || {}; return st.src === 'user' ? String(st.v || '').replace(VIS_RE, '').trim() : (st.rest || EXT); };
+  // данные «Первичного приёма» для дневника: формула (текст, таблица, диагнозы) и поля «Анамнеза» (с несохранёнными правками на вкладке)
+  function forDiary(page) {
+    if (!F) load({ page: () => page || null });
+    if (!F || !F.src.j) return null;
+    const v = (k) => fieldVal(FIELDS.find((f) => f.k === k));
+    return {
+      descr: descr(), html: tableHtml(), diag: diagText(), diags: diags(),
+      anam: { complaints: v('complaints'), allergicReactions: v('allergicReactions'), diseases: v('diseases'), diseaseState: v('diseaseState'),
+        external: visRest(), bite: v('bite'), oralHealth: v('oralHealth'), laboratoryData: v('laboratoryData') },
+    };
+  }
+
+  /* ---------------- модель без вкладки: план лечения и печать ---------------- */
+  // временно подменить модель (описание, буквы, таблица, схема считаются по F)
+  function withModel(M, fn) { const prev = F; F = { t: M.t, links: M.links || {}, base: M.t, anchor: null, src: prev ? prev.src : {} }; try { return fn(); } finally { F = prev; } }
+  const OMAT = { zr: 'zr', zrc: 'zr', em: 'em', mkp: 'mk', mk: 'mk', mkl: 'mk', mklp: 'mk', cl: 'cl' };
+  // формула (JSON SQNS или облегчённая копия) + таблица «Анамнеза» + ортопедия из плана (omap: материалы, штифты, мосты)
+  function modelFromJson(j, table, omaps) {
+    const M = { t: {}, links: {} }; if (!j) return null;
+    const T = table || {};
+    ALL.forEach((t) => { const x = fromStates(activeStates(j, t)); fromCell(x, ((T[colOf(t)] || {})['1'])); M.t[t] = x; });
+    (omaps || []).forEach((om) => {
+      if (!om || !om.t) return;
+      Object.keys(om.t).forEach((t) => {
+        const o2 = om.t[t], x = M.t[t]; if (!x || !o2) return;
+        if (o2.perm && (o2.perm.k === 'crown' || o2.perm.k === 'pont') && x.cons && (x.cons.k === 'crown' || x.cons.k === 'pont')) x.cons.m = OMAT[o2.perm.m] || null;
+        if (o2.post && (x.root === 'nat' || x.root === 'frag')) x.post = o2.post;
+      });
+      Object.keys(om.links || {}).forEach((k) => { if (om.links[k]) M.links[k] = true; });
+    });
+    ['U', 'L'].forEach((J) => SEQ[J].forEach((t, i) => {
+      const n = SEQ[J][i + 1]; if (!n) return;
+      const a = M.t[t], b = M.t[n];
+      if (hasFix(a) && hasFix(b) && (a.cons.k === 'pont' || b.cons.k === 'pont')) M.links[lk(t, n)] = true;
+    }));
+    Object.keys(M.links).forEach((k) => { const [a, b] = k.split('-'); if (!hasFix(norm(M.t[a])) || !hasFix(norm(M.t[b]))) delete M.links[k]; });
+    return M;
+  }
+  // неподвижная схема (план, печать): без точек «изменено» и без кружков-перемычек
+  const staticSvg = (M) => withModel(M, () => TD.map({ view: (t) => Object.assign(view(t), { chg: false }), linked: (a, b) => !!F.links[lk(a, b)], cls: 'omap pmap', attr: 'data-pt',
+    labels: (t) => esc(letters(F.t[t], false)) }));
+  const anamTable = () => { const A = anamData(); return (A && A.dentalFormulaTable) || {}; };
+  // текущая формула пациента (с правками на вкладке, если открывали)
+  function current(page) { if (!F) load({ page: () => page || null }); return F && F.src.j ? { t: F.t, links: F.links } : null; }
+  async function printNow(API) {
+    const PR = globalThis.SQNSMZ_PRINT; if (!PR || !PR.printFormula) { API.toast('Модуль печати не загружен', 'bad'); return; }
+    if (!F || !F.src.j) { API.toast('Зубная формула не найдена', 'warn'); return; }
+    await PR.printFormula(API);
   }
 
   /* ---------------- запись ---------------- */
@@ -529,13 +608,15 @@
     if (!F.src.j) iss.push({ lvl: 'bad', text: 'Зубная формула пациента не найдена — откройте карточку пациента с визитом' });
     else if (!comp) iss.push({ lvl: 'warn', text: 'Формула только для просмотра: откройте визит пациента, чтобы записать изменения' });
     if (comp && !hasVisit) iss.push({ lvl: 'warn', text: 'Визит не открыт — изменения формулы сохранятся только вместе с визитом' });
+    // предупреждения — сверху: без открытого визита формулы нет
+    if (iss.length) h += '<div class="sec"><h2>Проверка</h2><div class="iss">' + iss.map((i) => '<div class="' + i.lvl + '">' + (i.lvl === 'bad' ? '⛔' : '⚠️') + ' ' + esc(i.text) + '</div>').join('') + '</div></div>';
     // формула
     const b = brush(BR.act) || brush('car');
     const hint = F.anchor ? '<div class="ohint">Мост от ' + fmt(F.anchor) + ': нажмите последнюю опору · <button class="link" data-fanc="1">отмена</button></div>'
       : BR.act === 'bridge' ? '<div class="ohint">Мост: нажмите первую и последнюю опору — между ними отсутствующие зубы станут промежуточной частью</div>'
         : '<div class="ohint">«' + esc(b.l) + '»: нажмите на зуб или проведите по ряду. Правый клик (долгое нажатие) — меню зуба.</div>';
     const msg = MSG ? '<div style="margin:6px 0">' + badge('warn', MSG) + '</div>' : ''; MSG = '';
-    const leg = '<div class="oleg">' + TD.LEGEND.map(([g, l]) => '<span><i style="background:' + TD.COL[g][0] + ';border-color:' + TD.COL[g][1] + '"></i>' + l + '</span>').join('') +
+    const leg = '<div class="oleg">' + TD.LEGEND.map(([g, l]) => [g, g === 'ex' ? 'ИК (материал не указан)' : l]).map(([g, l]) => '<span><i style="background:' + TD.COL[g][0] + ';border-color:' + TD.COL[g][1] + '"></i>' + l + '</span>').join('') +
       '<span><i style="background:' + TD.COL.fill[0] + ';border-color:' + TD.COL.fill[1] + '"></i>пломба</span><span><i style="background:' + TD.COL.car + ';border-color:' + TD.COL.car + ';border-radius:50%"></i>кариес</span>' +
       '<span><i style="background:' + TD.COL.pulp + ';border-color:#7f1d1d;border-radius:50%"></i>пульпит</span><span><i style="border:2px solid ' + TD.COL.perio + ';border-radius:50%;background:#fff"></i>периодонтит</span>' +
       '<span><i style="background:' + TD.COL.endo + ';border-color:' + TD.COL.endo + ';width:4px"></i>эндо</span><span><i style="background:#4f46e5;border-color:#4f46e5;border-radius:50%;width:8px;height:8px"></i>изменено</span></div>';
@@ -552,9 +633,9 @@
       (DONE && DONE.fText && DONE.fText.length ? '<div class="flbl" style="margin-top:8px">Внесено в формулу</div><div class="fdiff">' + fx.fDiffH(DONE.fText) + '</div>' : '') + '</div></div>';
     // анамнез
     h += '<div class="sec"><h2>Анамнез · карточка пациента</h2><div class="card">' + fieldsHtml() + '<details class="flegd"><summary>Буквы в таблице формулы</summary><div class="hint">' + esc(LEGEND_TXT) + '</div></details></div></div>';
-    if (iss.length) h += '<div class="sec"><h2>Проверка</h2><div class="iss">' + iss.map((i) => '<div class="' + i.lvl + '">' + (i.lvl === 'bad' ? '⛔' : '⚠️') + ' ' + esc(i.text) + '</div>').join('') + '</div></div>';
     const nothing = !ch.length && !C.fields.length && !C.cells.length;
     const foot = (DONE ? '<div class="ftnote">✓ Записано. Формулу сохраните кнопкой «Сохранить» в визите; «Анамнез» уже сохранён.</div><button class="btn sec2" id="fundo"' + (BUSY ? ' disabled' : '') + '>↶ Отменить запись</button>' : '') +
+      (globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) && F.src.j ? '<button class="btn sec2" id="fprint" title="Печать зубной формулы">🖨</button>' : '') +
       '<button class="btn pri" id="fwrite"' + (BUSY || nothing || !F.src.j ? ' disabled' : '') + '>' + (BUSY ? 'Записываю…' : nothing ? 'Изменений нет' : 'Записать в формулу и «Анамнез»') + '</button>';
     return { body: h, foot };
   }
@@ -633,6 +714,7 @@
     on('[data-fbite]', 'click', (e) => { const st = FS.bite; st.v = e.currentTarget.dataset.fbite + '.'; st.src = 'chips'; API.rerender(); });
     const w = P.querySelector('#fwrite'); if (w) w.onclick = () => doWrite(API);
     const u = P.querySelector('#fundo'); if (u) u.onclick = () => doUndo(API);
+    const pr = P.querySelector('#fprint'); if (pr) pr.onclick = () => printNow(API);
     const fit = (t) => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; };
     P.querySelectorAll('textarea[data-ff]').forEach((t) => { fit(t); t.addEventListener('input', () => fit(t)); });
   }
@@ -664,7 +746,9 @@
 
   globalThis.SQNSMZ_FORMULA = {
     css: CSS + TD.CSS, render, bind, leave, reload, fresh,
-    descr: () => (F ? descr() : ''), diags: () => diags(), letters: (t, full) => (F ? letters(F.t[t], full) : ''), LEGEND_TXT, colOf,
+    descr: () => (F ? descr() : ''), diags: () => diags(), forDiary,
+    modelFromJson, staticSvg, anamTable, current,
+    descrOf: (M) => withModel(M, descr), tableOf: (M) => withModel(M, tableHtml), diagOf: (M) => withModel(M, diagText), letters: (t, full) => (F ? letters(F.t[t], full) : ''), LEGEND_TXT, colOf,
     _test: { model: () => F, setBrush, clickTooth, allOps, opsFor, fromStates, fromCell, letters, descr, diagText, anamChanges, tableRow, FS: () => FS, load },
   };
 })();

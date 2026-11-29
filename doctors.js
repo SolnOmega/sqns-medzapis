@@ -314,5 +314,7 @@
     P.addEventListener('click', (e) => e.stopPropagation());
   }
 
-  globalThis.SQNSMZ_DOCTORS = { css: CSS, boot, current, allowed, allowedPos, renderPop, bindPop, POP, _test: { capture, all, identify, ST } };
+  // врач из настроек по id сотрудника SQNS (для истории медзаписей): { name, ini, color }
+  function who(eid) { if (eid == null || eid === '') return null; const d = all().find((x) => String(x.eid) === String(eid)); return d ? { name: label(d), ini: initials(label(d)), color: d.color } : null; }
+  globalThis.SQNSMZ_DOCTORS = { css: CSS, boot, current, allowed, allowedPos, renderPop, bindPop, POP, who, _test: { capture, all, identify, ST } };
 })();

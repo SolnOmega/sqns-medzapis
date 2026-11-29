@@ -165,6 +165,17 @@
     X.fc = { key, ops };
     return ops;
   }
+  // сценарий блока рецепта, из которого взята строка плана (для подбора блоков дневника)
+  function scnFor(c) {
+    const E = V().plan; if (!c.g || !c.g.blocks) return null;
+    for (const b of c.g.blocks) {
+      let st; try { st = E.stateFrom(b); } catch (e) { continue; }
+      if (!st || !st.scn) continue;
+      let lines = []; try { lines = E.withState(st, () => E.cartOf().lines) || []; } catch (e) { continue; }
+      if (lines.some((l) => +l.id === +c.it.sid && (!c.teeth.length || (l.teeth || []).some((t) => c.teeth.includes(String(t)))))) return st.scn;
+    }
+    return null;
+  }
   function fPlan(C) {
     const fx = V().fx, comp = fx.fComp(), j = comp && fx.fJson(comp);
     const ops = opsFor(C);
@@ -270,6 +281,7 @@
         const NEW = await VA.addOne(vf, { teeth: c.teeth, qty: c.qty }, c.it.service);
         created.push(NEW);
         link(NEW, c.it);
+        if (VA.tagScn) { try { VA.tagScn(NEW, scnFor(c)); } catch (e) { /* */ } }
         if (X.fixed && Math.abs((+NEW.sellPrice || 0) - c.it.price) > 0.004 && !setPrice(NEW, c.it.price)) priceWarn++;
         if (typeof NEW.sync === 'function') { try { NEW.sync(); } catch (e) { /* */ } }
       }

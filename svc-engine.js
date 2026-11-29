@@ -58,6 +58,11 @@
     return CARD_LOAD[id];
   }
 
+  // строка визита → сценарий, которым она добавлена (для подбора блоков дневника). Объекты SQNS не трогаем — только WeakMap.
+  const SCN = new WeakMap();
+  const tagScn = (it, scn) => { if (it && scn) { try { SCN.set(it, scn); } catch (e) { /* */ } } };
+  const scnOf = (it) => { try { return (it && SCN.get(it)) || null; } catch (e) { return null; } };
+
   /* ---------------- визит на странице ---------------- */
   function visitForm() {
     const el = document.querySelector('[ng-controller="VisitFormController"]');
@@ -794,7 +799,7 @@
         const l = a.line, rec = await loadCard(l.id);
         if (!rec) throw new Error('Не нашёл в SQNS услугу ' + l.code + ' (id ' + l.id + ')');
         const NEW = await addOne(vf, l, rec);
-        created.push(NEW);
+        created.push(NEW); tagScn(NEW, SS.scn);
         if (a.item) { PX().link(NEW, a.item, LK); nLink++; } else if (LK) nExtra++;
       }
       SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null;
@@ -874,9 +879,9 @@
   // запись в зубную формулу SQNS — для вкладки «Первичный приём» (formula.js)
   const FX = { fComp, fJson, formulaChanges, applyChanges, invert, changesText, fDiffH, toothOf };
   // строки визита — для plan-exec.js (вставка из плана лечения)
-  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up,
+  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up, tagScn,
     // открыть блок плана в «Услугах» с привязкой к плану
     enterLinked: (st, info) => { SS = st; OPEN_CAT = (scnById(st.scn) || {}).cat || null; LINK = Object.assign({}, info, { st }); },
     unlink: () => { LINK = null; }, refresh: (st) => autoParams(st), lines: (st) => withState(st, () => lines()) };
-  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, plan: PLAN, fx: FX, visit: VISIT_API, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
+  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, plan: PLAN, fx: FX, visit: VISIT_API, scnOf, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
 })();

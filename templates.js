@@ -126,11 +126,32 @@
     { code: 'A16.07.030', name: /конусност/i, block: { tpl: 'endo', merge: true, params: { stages: ['shaping'], instr: 'rotary' }, hint: (b, s) => canalHint(b, s.qty) }, label: 'Эндо: обработка NiTi' },
     { code: 'A16.07.030', block: { tpl: 'endo', merge: true, params: { stages: ['shaping'] }, hint: (b, s) => canalHint(b, s.qty) }, label: 'Эндо: обработка каналов' },
     { code: 'A16.07.008.002', block: { tpl: 'endo', merge: true, params: { stages: ['obtur'] }, hint: (b, s) => canalHint(b, countFromName(s.name) || s.qty) }, label: 'Эндо: пломбирование каналов' },
+    { code: 'A22.07.004', block: { tpl: 'endo', merge: true, params: { stages: ['frag'] } }, label: 'Эндо: УЗ-расширение, извлечение фрагмента' },
+    { code: 'A16.07.008.003', block: { tpl: 'endo', merge: true, params: { stages: ['perf'], perfAt: 'wall' } }, label: 'Эндо: закрытие перфорации' },
+    { code: 'A16.07.008', name: /перфорац/i, block: { tpl: 'endo', merge: true, params: { stages: ['perf'], perfAt: 'floor' } }, label: 'Эндо: закрытие перфорации' },
     { code: 'A16.07.082', mod: { tpl: ['caries', 'endo'], set: { grind: true } }, label: 'Сошлифовывание' },
     { code: 'B01.003.004.004', block: { tpl: 'anesthesia', params: { kind: 'Аппликационная', drug: 'гель Lidocaini 10%' }, sort: 1 }, label: 'Аппликационная' },
     { code: 'B01.003.004.005', block: { tpl: 'anesthesia', params: { kind: 'Инфильтрационная' }, sort: 2 }, label: 'Инфильтрационная' },
     { code: 'B01.003.004.002', block: { tpl: 'anesthesia', params: { kind: 'Проводниковая мандибулярная' }, sort: 3 }, label: 'Проводниковая' },
+    // ортопедия: услуги не создают блоков сами — по ним postBuild собирает блок «Ортопедия: этап» (маршрут, зубы, снятие, оттиски)
+    { code: 'A16.07.006', name: /хирургическ\S* ша?блон/i, mod: { tpl: ['surgery'], set: { guide: 'pilot' } }, label: 'Хирургический шаблон' },
+    { code: 'A02.07.001', name: /ретракц/i, info: true, ortho: true, label: 'Ортопедия: ретракция десны' },
+    { code: 'A16.07.053', info: true, ortho: true, label: 'Ортопедия: снятие конструкции' },
+    { code: 'A16.07.094', info: true, ortho: true, label: 'Ортопедия: извлечение штифта / вкладки' },
+    { code: 'A16.07.049', info: true, ortho: true, label: 'Ортопедия: повторная фиксация' },
+    { code: 'A02.07.010', info: true, ortho: true, label: 'Ортопедия: оттиски / диагностика' },
+    { code: 'A23.07', info: true, ortho: true, label: 'Ортопедия: лабораторный этап' },
+    { code: 'A16.07.003', info: true, ortho: true, label: 'Ортопедия: вкладка / винир' },
+    { code: 'A16.07.004', info: true, ortho: true, label: 'Ортопедия: коронка' },
+    { code: 'A16.07.005', info: true, ortho: true, label: 'Ортопедия: мостовидный протез' },
+    { code: 'A16.07.006', info: true, ortho: true, label: 'Ортопедия: на имплантатах' },
+    { code: 'A16.07.023', info: true, ortho: true, label: 'Ортопедия: полный съёмный протез' },
+    { code: 'A16.07.035', info: true, ortho: true, label: 'Ортопедия: частичный съёмный протез' },
+    { code: 'A16.07.036', info: true, ortho: true, label: 'Ортопедия: бюгельный протез' },
   ];
+  const ruleOf = (s) => SERVICE_RULES.find((r) => s.code.startsWith(r.code) && (!r.name || r.name.test(s.name)));
+  const withPlanSvc = (pg) => ((pg && pg.services) || []).some((s) => s.code.startsWith('B01.066') && /состав\S* плана/i.test(s.name));
+  const isOrthoSvc = (s) => { const r = s && s.code ? ruleOf(s) : null; return !!(r && r.ortho); };
 
   const DEFAULT_DURATION = 60;           // минут: начало приёма = окончание − длительность
   const ADMISSION_CONDITION = '1';       // «Удовлетворительное»
@@ -379,20 +400,42 @@
       const nb = E.newBlock('dentalFormula', [], 'auto'); nb.autoNote = 'первичный приём'; blocks.push(nb);
     }
     const ops = orthoPlanState(E.page);
-    // этапы: принятый план уже записан → блоки «Ортопедия: этап» по маршрутам плана
+    if (E.page && !E.page.services) E.page.services = E.services || [];
+    // ортопедические услуги визита (коронки, мосты, вкладки, протезы, снятие, оттиски) → блок «Ортопедия: этап»
+    const oSvc = visitOrtho(E.page);
+    const svcRoutes = ROUTE_ORDER.filter((r) => oSvc.some((it) => routeOf(it) === r));
+    const remSvc = [...new Set(oSvc.filter(isRemoveItem).flatMap((it) => it.teeth))];
+    // маршруты: из услуг визита, иначе — те, что в работе по плану и истории
     const stageBlocks = () => {
-      const RR = detectRoutes(E.page), avail = ROUTE_ORDER.filter((r) => RR[r]); if (!avail.length) return [];
+      const RR = detectRoutes(E.page), avail = ROUTE_ORDER.filter((r) => RR[r]);
       const st = {}; avail.forEach((r) => { st[r] = routeStatus(r, E.page); });
-      let rs = avail.filter((r) => st[r].started && !st[r].finished);
-      if (!rs.length) { const f = avail.find((r) => !st[r].finished); if (f) rs = [f]; }
-      if (rs.includes('fixed') && st.fixed.suggest.includes('fix')) { const rem = ['removable', 'complete'].find((r) => RR[r] && !st[r].started); if (rem && !rs.includes(rem)) rs.push(rem); }
-      return rs.map((r) => { const nb = E.newBlock('orthoStage', [], 'auto'); nb.autoNote = 'по плану и истории'; nb.svcNames = (E.services || []).map((x) => x.name); stageInit(nb, E.page, r); return nb; });
+      let rs;
+      if (svcRoutes.length) rs = svcRoutes.slice();
+      else { rs = avail.filter((r) => st[r].started && !st[r].finished); if (!rs.length) { const f = avail.find((r) => !st[r].finished); if (f) rs = [f]; } }
+      if (rs.includes('fixed') && st.fixed && st.fixed.suggest.includes('fix')) { const rem = ['removable', 'complete'].find((r) => RR[r] && !st[r].started); if (rem && !rs.includes(rem)) rs.push(rem); }
+      if (!rs.length && oSvc.length) rs = [null];   // только снятие / оттиски — маршрут выберет stageInit
+      return rs.map((r) => {
+        const nb = E.newBlock('orthoStage', [], 'auto'); nb.autoNote = svcRoutes.length ? 'по услугам визита и истории' : 'по плану и истории';
+        nb.svcNames = (E.services || []).map((x) => x.name); stageInit(nb, E.page, r);
+        // снятие конструкций есть в услугах визита — значит, снимают сейчас
+        if (remSvc.length && nb.params.route === 'fixed') {
+          if (!nb.params.stages.includes('remove')) nb.params.stages = ['remove'].concat(nb.params.stages);
+          nb.params.remTeeth = [...new Set((nb.params.remTeeth || []).concat(remSvc))].sort(); nb.auto.stages = 1;
+        }
+        return nb;
+      });
     };
     const wantStage = !ops.ready && ops.plans.length > 0;
-    blocks.filter((b) => b.tpl === 'orthoConsult').forEach((b) => {
-      if (ops.ready) { const nb = E.newBlock('orthoExam', [], 'auto'); nb.autoNote = 'есть план лечения'; blocks.splice(blocks.indexOf(b), 1, nb); return; }
-      if (wantStage) { const sb = stageBlocks(); if (sb.length) blocks.splice(blocks.indexOf(b), 1, ...sb); }
-    });
+    const withPlan = withPlanSvc({ services: E.services });
+    const consults = blocks.filter((b) => b.tpl === 'orthoConsult');
+    const hasOrtho = blocks.some((b) => b.tpl === 'orthoStage' || b.tpl === 'orthoExam');
+    let repl = null;
+    if (consults.length && (ops.ready || withPlan)) { const nb = E.newBlock('orthoExam', [], 'auto'); nb.autoNote = ops.ready ? 'есть план лечения' : 'приём с составлением плана'; repl = [nb]; }
+    else if (!hasOrtho && (oSvc.length || (consults.length && wantStage))) { const sb = stageBlocks(); if (sb.length) repl = sb; }
+    if (repl) {
+      if (consults.length) { blocks.splice(blocks.indexOf(consults[0]), 1, ...repl); consults.slice(1).forEach((x) => blocks.splice(blocks.indexOf(x), 1)); }
+      else blocks.push(...repl);
+    }
     // визит без услуг: продолжение лечения предлагает движок через continuations() — здесь блоки не добавляем
     // абатменты из ортопедического раздела в ортопедическом визите (без приёма хирурга) — часть этапа протезирования, не хирургия
     const svcs = E.services || [];
@@ -726,12 +769,19 @@
     const out = []; plans.forEach((p) => (p.treatmentPlanItems || []).forEach((it) => out.push(it)));
     return { plans, items: out };
   }
+  // ортопедические услуги открытого визита как позиции плана: { name, teeth, qty, visit: true }
+  const visitOrtho = (pg) => ((pg && pg.services) || []).filter(isOrthoSvc).map((s) => ({ name: s.name, teeth: (s.teeth || []).map(String), qty: s.qty, visit: true }));
   function detectRoutes(pg) {
-    const { items } = acceptedItems(pg), R = {};
-    items.forEach((it) => {
+    const { items: planIt } = acceptedItems(pg), R = {};
+    const addR = (it) => {
       const r = routeOf(it); if (!r) return;
       R[r] = R[r] || { id: r, teeth: [], items: [] }; R[r].items.push(it); (it.teeth || []).forEach((t) => { if (!R[r].teeth.includes(String(t))) R[r].teeth.push(String(t)); });
-    });
+    };
+    planIt.forEach(addR);
+    // услуги визита дополняют план: маршрут, которого в плане нет, или зубы, которых в плане нет (иначе — уже есть в плане)
+    const vis = visitOrtho(pg).filter((it) => { const r = routeOf(it); return !r || !R[r] || it.teeth.some((t) => !R[r].teeth.includes(t)); });
+    vis.forEach(addR);
+    const items = planIt.concat(vis);
     // культевые вкладки, временные коронки, снятие — к несъёмному маршруту
     const posts = items.filter((it) => ncode(it.name).startsWith('A16.07.003') && /культев/i.test(it.name));
     const temps = items.filter((it) => /временн/i.test(it.name) && /^A16\.07\.00[45]/.test(ncode(it.name)));
@@ -742,7 +792,7 @@
       const nm = R.fixed.items.map((i) => i.name).join(' ');
       R.fixed.cem = /циркон/i.test(nm) ? 'rmgi' : /e-?max|керамическ|винир/i.test(nm) ? 'comp' : 'gic';
       R.fixed.mk = /цельнолит|металлокерам/i.test(nm) && !/циркон/i.test(nm);
-      R.fixed.remove = items.filter(isRemoveItem).flatMap((i) => (i.teeth || []).map(String));
+      R.fixed.remove = [...new Set(items.filter(isRemoveItem).flatMap((i) => (i.teeth || []).map(String)))];
       R.fixed.hasRemove = items.some(isRemoveItem);
     }
     if (R.implant) R.implant.screw = R.implant.items.some((i) => /винтов/i.test(i.name));
@@ -897,11 +947,13 @@
   }
   function stageWhy(b, pg) {
     const r = b.params.route, S = routeStatus(r, pg), lab = ROUTES[r].title;
-    if (!acceptedItems(pg).plans.length) return 'Принятого плана лечения нет — этапы выбирайте вручную.';
-    if (!detectRoutes(pg)[r]) return 'В принятом плане нет позиций для маршрута «' + lab + '» — этапы выбирайте вручную.';
+    const vo = visitOrtho(pg).length > 0;
+    if (!acceptedItems(pg).plans.length && !vo) return 'Принятого плана лечения нет — этапы выбирайте вручную.';
+    if (!detectRoutes(pg)[r]) return (vo ? 'Ни в плане, ни в услугах визита нет' : 'В принятом плане нет') + ' позиций для маршрута «' + lab + '» — этапы выбирайте вручную.';
+    const src = acceptedItems(pg).plans.length ? (vo ? 'по плану и услугам визита' : 'по плану') : 'по услугам визита (принятого плана нет)';
     const done = S.list.filter((s) => S.done[s.id]).map((s) => s.t + ' (' + fmtD(S.done[s.id]) + ')');
     const sg = S.list.filter((s) => S.suggest.includes(s.id)).map((s) => s.t);
-    return esc2('Маршрут «' + lab + '». Пройдено: ' + (done.length ? done.join('; ') : 'ничего') + '. ' + (sg.length ? 'Предложено сейчас: ' + sg.join(' + ') + '.' : 'Все этапы пройдены.'));
+    return esc2('Маршрут «' + lab + '» — ' + src + '. Пройдено: ' + (done.length ? done.join('; ') : 'ничего') + '. ' + (sg.length ? 'Предложено сейчас: ' + sg.join(' + ') + '.' : 'Все этапы пройдены.'));
   }
   function stageFields(p, X) {
     const pg = X.page || {}, r = p.route, R = (detectRoutes(pg)[r]) || {}, sel = p.stages || [], has = (id) => sel.includes(id);
@@ -1009,6 +1061,18 @@
     });
     b.params._post = !!T.removePost;
     b.miss = M; b.missQty = Q;
+  }
+  // диагноз эндодонтии из прошлых дневников по зубу (самая свежая запись с этим зубом и одним из четырёх диагнозов)
+  const ENDO_DX = [['chronic_ap', /хронический апикальный периодонтит/i], ['acute_ap', /острый апикальный периодонтит/i], ['acute_p', /острый пульпит/i], ['chronic_p', /хронический пульпит/i]];
+  function endoDiagFromHistory(pg, teeth) {
+    const tt = (teeth || []).map((t) => fmtTooth(String(t)));
+    const L = stageHistory(pg || {}).filter((h) => !h.cur).sort((a, b) => (b.date || 0) - (a.date || 0));
+    for (const h of L) {
+      const txt = h.raw || '';
+      if (!tt.some((t) => txt.includes(t))) continue;
+      const hit = ENDO_DX.find(([, re]) => re.test(txt)); if (hit) return hit[0];
+    }
+    return null;
   }
   const TEMPLATES = [
     {
@@ -1259,8 +1323,10 @@
         ], default: 'chronic_p' },
         { key: 'stages', label: 'Этапы', type: 'chips', options: [
           opt('wall', 'Восст. стенки'), opt('pulpotomy', 'Пульпотомия'), opt('extirp', 'Экстирпация'), opt('retreat', 'Распломбировка'),
+          opt('frag', 'УЗ-расширение / фрагмент'), opt('perf', 'Закрытие перфорации'),
           opt('shaping', 'Обработка каналов'), opt('tempfill', 'Врем. пломбир. каналов'), opt('obtur', 'Пломбирование каналов'),
         ], default: [] },
+        { key: 'perfAt', label: 'Перфорация', type: 'seg', options: [opt('wall', 'Стенки канала'), opt('floor', 'Дна полости зуба')], default: 'wall', show: (p) => (p.stages || []).includes('perf') },
         { key: 'canals', label: 'Каналы', type: 'chips', options: ['К', 'Щ', 'Н', 'В', 'Я', 'МЩ', 'МЩ2', 'МЯ', 'ДЩ', 'ДЯ', 'Д'].map((x) => opt(x)), default: [] },
         { key: 'wl', label: 'Рабочие длины', type: 'text', placeholder: 'необязательно, напр.: МЩ 20, МЯ 20,5, Д 21', show: (p) => (p.stages || []).some((x) => x === 'shaping' || x === 'obtur'), adv: true },
         { key: 'isol', label: 'Изоляция', type: 'select', options: [opt('', 'Нет'), opt('коффердамом', 'Коффердам'), opt('ретрактором OptraGate', 'OptraGate'), opt('ватными валиками и слюноотсосом', 'Ватные валики')], default: '' },
@@ -1300,11 +1366,19 @@
         { key: 'days', label: 'Явка через', type: 'seg', options: [opt('3–5 дней'), opt('7 дней'), opt('14 дней')], default: '7 дней', show: (p) => p.follow, adv: true },
       ],
       onTeeth: (b) => { if (!b.touched.canals) b.params.canals = b.teeth.length ? canalsForTooth(b.teeth[0]) : []; },
-      finalize: (b, blocks) => {
+      finalize: (b, blocks, page) => {
         const st = b.params.stages || [];
         if (st.some((x) => ['pulpotomy', 'extirp', 'retreat'].includes(x))) b.params.visit = 'first';
         else if (st.includes('obtur')) { b.params.visit = 'repeat'; b.auto.visit = 1; }
         if (st.includes('retreat')) { b.params.diag = 'chronic_ap'; b.auto.diag = 1; }
+        // услуги добавлены сценарием «Услуг»: сценарий знает диагноз и вид посещения
+        const scn = b.scn || [];
+        if (scn.includes('periodontitis') && !st.includes('retreat') && !b.touched.diag) { b.params.diag = 'chronic_ap'; b.auto.diag = 1; }
+        if ((scn.includes('recalc') || scn.includes('obturation')) && !b.touched.visit) { b.params.visit = 'repeat'; b.auto.visit = 1; }
+        // повторное посещение: диагноз — из прошлой записи по этому зубу
+        if (b.params.visit === 'repeat' && !b.touched.diag && !scn.includes('periodontitis') && b.teeth.length) {
+          const d = endoDiagFromHistory(page, b.teeth); if (d) { b.params.diag = d; b.auto.diag = 1; }
+        }
         if (b.hints.filled) { b.params.finish = 'perm'; b.auto.finish = 1; }
         else if (st.includes('tempfill') && !b.auto.finish) { b.params.finish = 'temp'; b.auto.finish = 1; }
       },
@@ -1366,6 +1440,8 @@
         if (has('pulpotomy')) t.push('Ампутация коронковой пульпы.');
         if (has('extirp')) t.push('Экстирпация пульпы из ' + C + '.');
         if (retreat) t.push('Распломбировка ' + C + ', ранее пломбированных ' + P.retreatMat.t + '.');
+        if (has('frag')) t.push('Ультразвуковое расширение корневого канала, извлечение фрагмента эндодонтического инструмента.');
+        if (has('perf')) t.push('Закрытие перфорации ' + (p.perfAt === 'floor' ? 'дна полости зуба' : 'стенки корневого канала') + ' биокерамическим материалом.');
         if (has('shaping')) t.push('Определение рабочей длины апекслокатором' + (p.wl ? ': ' + p.wl : '') + '. ' +
           (p.hard ? 'Каналы труднопроходимы, проходимость восстановлена с использованием хелатирующего геля. ' : '') +
           'Инструментальная обработка ' + C + ' ' + P.instr.t + '. Медикаментозная обработка ' + P.irrig.t + (p.us ? ' с ультразвуковой активацией' : '') + '.');
@@ -1394,7 +1470,7 @@
     },
 
     {
-      id: 'crown', title: 'Коронка', icon: '👑', position: 'orthopedist', order: 30, triggers: ['A16.07.004'], needTeeth: true, qtyIsTeeth: true,
+      id: 'crown', title: 'Коронка', icon: '👑', position: 'orthopedist', order: 30, needTeeth: true, qtyIsTeeth: true,
       params: [
         { key: 'stage', label: 'Этап', type: 'seg', options: [opt('prep', 'Препарирование'), opt('try', 'Примерка'), opt('fix', 'Фиксация')], default: 'prep' },
         { key: 'type', label: 'Коронка', type: 'select', options: [
@@ -1798,7 +1874,7 @@
     {
       id: 'orthoExam', title: 'Ортопедия: обследование и план', icon: '🦷', position: 'orthopedist', order: 50,
       params: [
-        { key: 'why', label: 'Почему этот блок', type: 'note', text: (b, pg) => esc2(orthoPlanState(pg).why) },
+        { key: 'why', label: 'Почему этот блок', type: 'note', text: (b, pg) => { const o = orthoPlanState(pg); return esc2(!o.ready && withPlanSvc(pg) ? 'В визите приём ортопеда «с составлением плана ортопедического лечения» → обследование и план.' : o.why); } },
         { key: 'fNote', label: 'Формула SQNS', type: 'note', text: (b, pg) => {
           if (!pg || !pg.formula) return '⚠️ Формула не найдена на странице — откройте визит пациента.';
           const F = readFormula(pg.formula), d = formulaText(F, pg.formula);
@@ -1864,9 +1940,9 @@
       id: 'orthoStage', title: 'Ортопедия: этап', icon: '🔧', position: 'orthopedist', order: 51,
       params: [
         { key: 'why', label: 'Ход лечения', type: 'note', text: (b, pg) => stageWhy(b, pg) },
-        { key: 'route', autoText: 'из плана', label: 'Конструкция', type: 'select', options: ROUTE_ORDER.map((r) => opt(r, ROUTES[r].title)) },
+        { key: 'route', autoText: 'из плана / услуг', label: 'Конструкция', type: 'select', options: ROUTE_ORDER.map((r) => opt(r, ROUTES[r].title)) },
         { key: 'stages', autoText: 'следующий по истории', label: 'Этапы визита', type: 'chips', optionsFn: (b, pg) => { const S = routeStatus(b.params.route, pg); return S.list.map((s) => opt(s.id, (S.done[s.id] ? '✓ ' : '') + s.t.charAt(0).toUpperCase() + s.t.slice(1))); } },
-        { key: 'teeth', autoText: 'из плана', label: 'Зубы', type: 'toothSet', show: (p) => ['fixed', 'implant', 'veneer'].includes(p.route), need: () => true, needText: 'укажите зубы' },
+        { key: 'teeth', autoText: 'из плана / услуг', label: 'Зубы', type: 'toothSet', show: (p) => ['fixed', 'implant', 'veneer'].includes(p.route), need: () => true, needText: 'укажите зубы' },
         { key: 'jaw', label: 'Челюсть', type: 'chips', options: [opt('upper', 'Верхняя'), opt('lower', 'Нижняя')], show: (p) => ['removable', 'complete', 'implRem'].includes(p.route) },
         { key: 'remTeeth', label: 'Снимаем с зубов', type: 'toothSet', show: (p) => (p.stages || []).includes('remove'), need: () => true, needText: 'укажите зубы' },
         { key: 'postTeeth', label: 'Вкладки / штифты', type: 'toothSet', show: (p) => (p.stages || []).some((x) => ['postLab', 'postFix', 'fiber'].includes(x)) },

@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.16.2';
+  const ENGINE_VERSION = '1.17.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -55,12 +55,15 @@
     return { sc: c.sc, j: c.j, d: c.j.signableDocJournalInfoData || null, idx: c.idx, list: L };
   }
 
-  function getServices() {
-    return [...document.querySelectorAll('tr[ng-controller="VisitServiceItemController"]')].map((tr) => {
-      const s = scopeOf(tr), it = s && s.item;
-      if (!it || !it.name) return null;
-      return { name: it.name, code: normCode(it.name), teeth: (it.teeth || []).map(String), qty: +it.qty || 1 };
-    }).filter(Boolean);
+  // Услуги визита — одинаково для строк, добавленных вручную в SQNS и вкладкой «Услуги».
+  // Строки, добавленные сценарием «Услуг», дополнительно несут id сценария (scn): по нему уточняются диагноз и вид посещения.
+  function getServices(items) {
+    const scnOf = (it) => { try { const V = globalThis.SQNSMZ_SVCVIEW; return V && V.scnOf ? V.scnOf(it) : null; } catch (e) { return null; } };
+    const map = (it) => (it && it.name ? { name: it.name, code: normCode(it.name), teeth: (it.teeth || []).map(String), qty: +it.qty || 1, scn: scnOf(it) } : null);
+    const rows = [...document.querySelectorAll('tr[ng-controller="VisitServiceItemController"]')].map((tr) => { const s = scopeOf(tr); return map(s && s.item); }).filter(Boolean);
+    if (rows.length || !Array.isArray(items)) return rows;
+    // строки визита ещё не отрисованы (или свёрнуты) — берём из модели визита
+    return items.filter((it) => it && (!it.type || it.type === 'service')).map(map).filter(Boolean);
   }
 
   function apply(sc, fn) {
@@ -167,6 +170,7 @@
           const jd = (fm.journals || []).map((j) => j.startDate).filter(Boolean);
           out.visitDate = jd[0] || fm.date || fm.startDate || fm.visitDate || fm.datetime || fm.start || null;
           out.visitJournals = fm.journals || [];
+          out.visitItems = Array.isArray(fm.visitItems) ? fm.visitItems : null;
         }
         if (Object.prototype.hasOwnProperty.call(sc, 'treatmentPlans') && Array.isArray(sc.treatmentPlans) && !out.plans.length) out.plans = sc.treatmentPlans;
         if (Object.prototype.hasOwnProperty.call(sc, 'caseHistory') && sc.caseHistory && !out.history) out.history = sc.caseHistory;
@@ -187,6 +191,7 @@
       if (!out.visitDate && cx && cx.j) out.visitDate = cx.j.startDate;
       // другие дневники этого же визита (например, план записан в первом, а сейчас открыт второй)
       out.otherJournals = (out.visitJournals || []).filter((j) => !(cx && cx.j === j));
+      out.services = getServices(out.visitItems);
     } catch (e) { console.warn('[Медзапись] не удалось прочитать данные страницы', e); }
     return out;
   }
@@ -211,9 +216,10 @@
     b.hints.noTeeth = true;
     if (tplById(b.tpl).qtyIsTeeth || (b.rule && b.rule.block && b.rule.block.qtyIsTeeth) || s.qtyIsTeeth) b.hints.teethQty = (b.hints.teethQty || 0) + s.qty;
   }
+  const tagScn = (b, s) => { if (b && s && s.scn) { b.scn = b.scn || []; if (!b.scn.includes(s.scn)) b.scn.push(s.scn); } };
   function buildInitialState() {
     PAGE = readPage();
-    const services = getServices();
+    const services = (PAGE.services || getServices()).map((x) => Object.assign({}, x));
     const blocks = [newBlock('base', [], 'fixed')];
     // блоки-переключатели (switchable): всегда строкой после «Общих данных», по умолчанию выключены
     TEMPLATES.filter((t) => t.switchable).forEach((t) => { const b = newBlock(t.id, [], 'fixed'); b.off = true; blocks.push(b); });
@@ -235,14 +241,14 @@
         if (!b) { b = newBlock(rb.tpl, s.teeth, 'service'); blocks.push(b); }
         Object.keys(rb.params || {}).forEach((k) => setParam(b, k, rb.params[k]));
         if (rb.hint) rb.hint(b, s);
-        noTeethHint(b, s);
+        noTeethHint(b, s); tagScn(b, s);
         return;
       }
       if (rule && rule.block && !rule.pass) {
         const rb = rule.block;
         const same = blocks.find((b) => b.rule === rule && b.teeth.join() === s.teeth.join());
-        if (same) { same.params.qty = (+same.params.qty || 0) + s.qty; return; }
-        const b = newBlock(rb.tpl, s.teeth, 'service'); b.rule = rule; b.sort = rb.sort || 0;
+        if (same) { same.params.qty = (+same.params.qty || 0) + s.qty; tagScn(same, s); return; }
+        const b = newBlock(rb.tpl, s.teeth, 'service'); b.rule = rule; b.sort = rb.sort || 0; tagScn(b, s);
         Object.assign(b.params, rb.params || {}); b.params.qty = s.qty;
         Object.keys(rb.params || {}).forEach((k) => { b.auto[k] = 1; });
         blocks.push(b); return;
@@ -250,8 +256,8 @@
       const tpl = TEMPLATES.find((t) => (t.triggers || []).some((c) => s.code.startsWith(c)));
       if (!tpl) { unmatched.push(s); return; }
       const same = blocks.find((b) => b.tpl === tpl.id && b.src === 'service' && b.teeth.join() === s.teeth.join());
-      if (same) { if (same.params.qty != null) same.params.qty = (+same.params.qty || 0) + s.qty; noTeethHint(same, s); (same.svc = same.svc || []).push(s); return; }
-      const b = newBlock(tpl.id, s.teeth, 'service'); if (b.params.qty != null) b.params.qty = s.qty; noTeethHint(b, s); b.svc = [s]; blocks.push(b);
+      if (same) { if (same.params.qty != null) same.params.qty = (+same.params.qty || 0) + s.qty; noTeethHint(same, s); (same.svc = same.svc || []).push(s); tagScn(same, s); return; }
+      const b = newBlock(tpl.id, s.teeth, 'service'); if (b.params.qty != null) b.params.qty = s.qty; noTeethHint(b, s); b.svc = [s]; tagScn(b, s); blocks.push(b);
     });
     // пломба на зубе с эндолечением → постоянная реставрация внутри блока «Эндодонтия»
     blocks.slice().forEach((b) => {
@@ -655,6 +661,24 @@
   .hint{font-size:11.5px;color:#64748b;margin:2px 4px 0}
   .ftab{overflow-x:auto} .ftab table{font-size:10.5px;color:#0f172a} .ftab td{padding:1px 2px!important;min-width:0!important} .ftab p{margin:6px 0 0;font-size:11.5px}
   .auto{font-size:10.5px;color:#15803d;font-weight:600}
+  .hseg{margin-bottom:12px} .hseg button{flex:1}
+  .hmk{display:flex;align-items:center;gap:10px;justify-content:space-between;font-size:13px;color:#334155} .hmk .btn{flex:none;padding:8px 14px}
+  .hsrch{display:flex;align-items:center;gap:8px;margin:0 0 8px} .hsrch input{flex:1} .hsrch .hint{white-space:nowrap}
+  .hlist{display:flex;flex-direction:column;gap:6px}
+  .he{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden} .he.open{border-color:#a5b4fc;box-shadow:0 4px 14px rgba(79,70,229,.12)}
+  .hr{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:transparent;padding:9px 11px;cursor:pointer;color:#0f172a}
+  .hr:hover{background:#f8fafc} .he.open .hr{background:linear-gradient(135deg,rgba(14,165,163,.07),rgba(99,102,241,.10))}
+  .hdt{flex:none;width:76px;font-size:12.5px;font-weight:700;color:#334155;display:flex;flex-direction:column;line-height:1.25} .hdt i{font-style:normal;font-weight:500;font-size:11px;color:#94a3b8}
+  .htt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px} .htt b{font-size:13px;line-height:1.3} .htt span{font-size:11.5px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hcur{flex:none;font-size:10.5px;font-weight:700;color:#4338ca;background:#eef2ff;border-radius:10px;padding:1px 7px}
+  .hdoc{flex:none;max-width:120px;display:flex;align-items:center;gap:5px;font-size:11.5px;color:#475569;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hdd{flex:none;width:9px;height:9px;border-radius:50%}
+  .hcv{flex:none;color:#94a3b8;font-size:12px}
+  .hbody{padding:4px 12px 12px;border-top:1px solid #eef2f7}
+  .hsec{margin-top:9px} .hl{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#6366f1;font-weight:800;margin-bottom:3px}
+  .hv{font-size:13px;line-height:1.5;color:#1e293b} .hv p{margin:0 0 4px} .hv table{border-collapse:collapse}
+  .hbody textarea{min-height:44px}
+  .hbtn{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap} .hbtn .sp{flex:1} .hbtn .btn{padding:8px 14px;font-size:12.5px} .hbtn .pri{flex:none}
   `;
 
   let host, root, wrap, isOpen = false;
@@ -674,7 +698,7 @@
     DOCK_HTML = ''; renderDock(); renderPopIfOpen();
   }
   // Открыть панель на нужной вкладке. Без указания: в визите нет услуг → «Услуги», есть → «Медзапись».
-  function openPanel(v) { buildInitialState(); undoSnap = undoSnap || null; togglePop(false);
+  function openPanel(v) { buildInitialState(); undoSnap = undoSnap || null; togglePop(false); HVIEW = null; HOPEN = null; HEDIT = null;
     if (v === 'prim' && PRIMV()) { VIEW = 'prim'; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
     else if (v === 'plan' && PLANV()) VIEW = 'plan';
     else if (v === 'print' && PRINTV()) VIEW = 'print';
@@ -924,6 +948,166 @@
     bindViews(P); SVCV().bind(P, SVC_API);
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }
+  /* =====================================================================
+   *  7а. ИСТОРИЯ МЕДЗАПИСЕЙ — прошлые дневники пациента строками (только дневник, без протокола ЕГИСЗ)
+   * ===================================================================== */
+  let HVIEW = null;            // null — само («История», если дневника в визите нет); 'new' / 'hist' — выбрал врач
+  let HOPEN = null, HEDIT = null, HQ = '';
+  const HCACHE = new WeakMap();
+  const HSEC = [['complaints', 'complaints'], ['dentalHistory', 'anamnesisMorbi'], ['generalAnamnesis', 'anamnesisVitae'], ['objectively', 'objective'], ['statusLocalis', 'statusLocalis'],
+    ['xray', 'xray'], ['diagnosis', 'diagnosis'], ['treatment', 'treatment'], ['recommendations', 'recommendations'], ['prognosis', 'prognosis']];
+  const hHandle = (it) => (it && it.section && it.section.handle) || '';
+  const hLabel = (it) => { const m = HSEC.find((x) => x[0] === hHandle(it)); return m ? DIARY_LABELS[m[1]] : String((it.section && (it.section.name || it.section.title)) || 'Раздел'); };
+  const hOrder = (it) => { const i = HSEC.findIndex((x) => x[0] === hHandle(it)); return i < 0 ? 99 : i; };
+  // HTML дневника разбираем в отдельном неактивном документе: ничего не выполняется и не загружается
+  const parseH = (h) => { try { return new DOMParser().parseFromString('<body>' + String(h || '') + '</body>', 'text/html').body; } catch (e) { return null; } };
+  function hText(h) {
+    const b = parseH(String(h || '').replace(/<table[\s\S]*?<\/table>/gi, ' ').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|tr|h\d)>/gi, '\n'));
+    return ((b && b.textContent) || '').replace(/ /g, ' ').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  }
+  const SAFE_TAGS = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'SPAN', 'DIV', 'SUP', 'SUB', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'COL', 'COLGROUP']);
+  const DROP_TAGS = /^(SCRIPT|STYLE|IFRAME|FRAME|OBJECT|EMBED|IMG|SVG|MATH|LINK|META|BASE|FORM|INPUT|BUTTON|TEXTAREA|SELECT|VIDEO|AUDIO|SOURCE|TEMPLATE)$/;
+  function safeHtml(h) {
+    const body = parseH(h); if (!body) return esc(hText(h));
+    const walk = (n) => [...n.childNodes].forEach((c) => {
+      if (c.nodeType === 3) return;
+      if (c.nodeType !== 1) { c.remove(); return; }
+      if (DROP_TAGS.test(c.tagName)) { c.remove(); return; }
+      walk(c);
+      if (!SAFE_TAGS.has(c.tagName)) { c.replaceWith(...c.childNodes); return; }
+      [...c.attributes].forEach((a) => { const k = a.name.toLowerCase();
+        if (k === 'colspan' || k === 'rowspan') return;
+        if (k === 'style' && !/url\s*\(|expression|javascript|@import|position\s*:/i.test(a.value)) return;
+        c.removeAttribute(a.name); });
+    });
+    walk(body);
+    return body.innerHTML;
+  }
+  const hDate = (x) => {
+    const m = String(x || '').match(/^(\d{2})\.(\d{2})\.(\d{4})/); if (m) return { s: m[0], t: new Date(+m[3], m[2] - 1, +m[1]).getTime() };
+    const d = x ? new Date(x) : null; if (!d || isNaN(d)) return { s: '', t: 0 };
+    const p2 = (n) => String(n).padStart(2, '0');
+    return { s: p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear(), t: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() };
+  };
+  // «Кариес дентина зуба 1.6 (I класс по Блэку), K02.1.» → «Кариес дентина 1.6»
+  function shortDiag(line) {
+    let x = String(line || '').trim();
+    const k081 = /^K08\.1 Потеря зубов вследствие несчастного случая, удаления или локальной периодонтальной болезни\.?\s*/i;
+    if (k081.test(x)) { x = x.replace(k081, ''); if (!x) return 'Вторичная адентия'; }
+    x = x.replace(/^K08\.8 Другие уточн[её]нные изменения зубов и их опорного аппарата:?\s*/i, '');
+    x = x.replace(/[.;]\s*$/, '').replace(/,?\s*[KZ]\d{2}(\.\d{1,2})?\.?\s*$/i, '').replace(/^[KZ]\d{2}(\.\d{1,2})?\s+/i, '');
+    x = x.replace(/\s*\([^)]*по Блэку\)/i, '').replace(/\s(зуба|зубов|зубе|зубах)\s(?=\d\.\d)/g, ' ').replace(/[.;,]\s*$/, '');
+    return x.charAt(0).toUpperCase() + x.slice(1);
+  }
+  const cut = (s, n) => { s = String(s || '').trim(); if (s.length <= n) return s; const c = s.slice(0, n); const i = c.lastIndexOf(' '); return (i > n * 0.6 ? c.slice(0, i) : c).replace(/[,.;:\s]+$/, '') + '…'; };
+  function hDoc(v, j) {
+    const ids = [v && v.employeeID, v && v.employee && v.employee.id, j && j.creatorID, j && j.creator && j.creator.id].filter((x) => x != null && x !== '');
+    for (const id of ids) { const w = DOCS() && DOCS().who ? DOCS().who(id) : null; if (w) return w; }
+    const o = [v && v.employee, j && j.creator].find((x) => x && typeof x === 'object');
+    let n = o && String(o.initialsName || o.shortName || o.fullName || o.name || '').trim();
+    if (n && !/\./.test(n)) { const w = n.split(/\s+/); if (w.length >= 2) n = w[0] + ' ' + w.slice(1, 3).map((x) => x[0] + '.').join(''); }   // «Фамилия Имя Отчество» → «Фамилия И.О.»
+    if (!n) return null;
+    const col = String(o.color || '').replace(/^#/, '');
+    return { name: n, ini: n.replace(/\./g, ' ').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase(), color: /^[0-9a-f]{6}$/i.test(col) ? '#' + col : null };
+  }
+  function hEntry(v, j, cur, i) {
+    const items = (j.journalItems || []).filter((it) => it && it.section);
+    const sig = items.map((it) => String(it.content || '').length).join(',') + '|' + (j.startDate || '') + (j.startTime || '');
+    const c = HCACHE.get(j); if (c && c.sig === sig) return c.e;
+    const filled = items.filter((it) => hText(it.content) || /<table/i.test(String(it.content || ''))).sort((a, b) => hOrder(a) - hOrder(b));
+    let e = null;
+    if (filled.length) {
+      const T = (h) => { const it = filled.find((x) => hHandle(x) === h); return it ? hText(it.content) : ''; };
+      const dx = T('diagnosis').split(/\n|;\s+/).map(shortDiag).filter(Boolean);
+      const mkb = [...new Set((T('diagnosis').match(/\b[KZ]\d{2}\.\d{1,2}\b/g) || []))];
+      const tr = T('treatment').split('\n').filter((x) => x && !/анестези/i.test(x.slice(0, 60)));
+      const first = tr.length ? tr[0].split(/(?<=[^.\s]{3}\.)\s+/)[0] : '';
+      const title = dx.length ? cut(dx.slice(0, 2).join(' · '), 90) : cut(first, 90) || 'Медзапись';
+      const sub = dx.length ? cut(first, 100) : '';
+      const D = hDate(j.startDate || v.date || v.startDate);
+      const all = filled.map((it) => hText(it.content)).join(' ').toLowerCase();
+      e = { key: String(v.id != null ? v.id : v.visitID) + ':' + (j.id != null ? j.id : i), v, j, cur, date: D.s, t: D.t, time: j.startTime || '', title, sub, mkb,
+        doc: hDoc(v, j), items: filled, search: all + ' ' + all.replace(/(\d)\.(\d)/g, '$1$2') + ' ' + D.s };
+    }
+    HCACHE.set(j, { sig, e });
+    return e;
+  }
+  function histEntries() {
+    const pg = PAGE || {}, vis = (pg.history && pg.history.visits) || [], out = [], cid = pg.visitId;
+    const isCur = (v) => cid != null && (v.id === cid || v.visitID === cid);
+    vis.forEach((v) => { if (!v) return; const cur = isCur(v); const js = cur && (pg.visitJournals || []).length ? pg.visitJournals : (v.journals || []);
+      js.forEach((j, i) => { if (j) { const e = hEntry(v, j, cur, i); if (e) out.push(e); } }); });
+    if (cid != null && !vis.some(isCur)) (pg.visitJournals || []).forEach((j, i) => { const e = j && hEntry({ id: cid, date: pg.visitDate }, j, true, i); if (e) out.push(e); });
+    return out.sort((a, b) => (b.t - a.t) || String(b.time).localeCompare(String(a.time)));
+  }
+  // правка дневника открытого визита: текст правится, таблицы (зубная формула) сохраняются как были
+  const tablesOf = (h) => (String(h || '').match(/<table[\s\S]*?<\/table>/gi) || []).join('');
+  function histOpen(e) {
+    const ed = HEDIT === e.key && e.cur;
+    let h = '<div class="hbody">';
+    if (ed) {
+      const secs = (e.j.journalItems || []).filter((it) => it && it.section && (hOrder(it) < 99 || hText(it.content))).sort((a, b) => hOrder(a) - hOrder(b));
+      h += secs.map((it) => { const n = (e.j.journalItems || []).indexOf(it), tb = tablesOf(it.content);
+        return '<div class="hsec"><div class="hl">' + esc(hLabel(it)) + (tb ? ' <span class="hint">· таблица формулы сохранится</span>' : '') + '</div><textarea data-hti="' + n + '">' + esc(hText(it.content)) + '</textarea></div>'; }).join('');
+      h += '<div class="hbtn"><button class="btn sec2" data-hcancel="1">Отмена</button><button class="btn pri" data-hsave="' + esc(e.key) + '">Сохранить в дневник</button></div>';
+    } else {
+      h += e.items.map((it) => { const c = String(it.content || ''), tb = /<table/i.test(c);
+        return '<div class="hsec"><div class="hl">' + esc(hLabel(it)) + '</div><div class="hv' + (tb ? ' ftab' : '') + '">' + safeHtml(c) + '</div></div>'; }).join('');
+      h += '<div class="hbtn">' + (e.mkb.length ? '<span class="hint">МКБ: ' + e.mkb.map(esc).join(', ') + '</span>' : '') + '<span class="sp"></span>' +
+        (e.cur ? '<button class="btn sec2" data-hedit="' + esc(e.key) + '">✏️ Править</button>' : '<span class="hint">только чтение · править можно медзаписи открытого визита</span>') + '</div>';
+    }
+    return h + '</div>';
+  }
+  function histBody(L, ctx) {
+    let h = '';
+    if (!ctx && document.querySelector('[ng-controller="VisitFormController"]')) h += '<div class="card hmk"><span>В визите ещё нет дневника приёма.</span><button class="btn pri" id="mkdiary">＋ Создать дневник</button></div>';
+    if (!L.length) return h + '<div class="card empty">Прошлых медзаписей у пациента не найдено.<br><span class="hint">Список берётся из истории болезни на странице пациента — откройте карточку пациента.</span></div>';
+    h += '<div class="hsrch"><input type="text" id="hq" placeholder="Поиск: зуб (3.6), диагноз, врач, дата…" value="' + esc(HQ) + '"><span class="hint" id="hqn"></span></div><div class="hlist">';
+    L.forEach((e) => {
+      const open = HOPEN === e.key, d = e.doc;
+      h += '<div class="he' + (open ? ' open' : '') + '" data-hs="' + esc(e.search + ' ' + (d ? d.name.toLowerCase() : '')) + '">' +
+        '<button class="hr" data-hopen="' + esc(e.key) + '"><span class="hdt">' + esc(e.date || '—') + (e.time ? '<i>' + esc(e.time) + '</i>' : '') + '</span>' +
+        '<span class="htt"><b>' + esc(e.title) + '</b>' + (e.sub ? '<span>' + esc(e.sub) + '</span>' : '') + '</span>' +
+        (e.cur ? '<span class="hcur">этот визит</span>' : '') +
+        (d ? '<span class="hdoc" title="' + esc(d.name) + '"><span class="hdd" style="background:' + esc(d.color || '#94a3b8') + '"></span>' + esc(d.name) + '</span>' : '') +
+        '<span class="hcv">' + (open ? '▴' : '▾') + '</span></button>' + (open ? histOpen(e) : '') + '</div>';
+    });
+    return h + '</div>';
+  }
+  function histFilter(P) {
+    const toks = HQ.toLowerCase().replace(/(\d)\.(\d)/g, '$1.$2').split(/\s+/).filter(Boolean);
+    let n = 0, all = 0;
+    P.querySelectorAll('.he').forEach((el) => { all++; const s = el.dataset.hs || ''; const ok = toks.every((t) => s.includes(t)); el.style.display = ok ? '' : 'none'; if (ok) n++; });
+    const c = P.querySelector('#hqn'); if (c) c.textContent = toks.length ? 'найдено: ' + n + ' из ' + all : '';
+  }
+  function histSave(key) {
+    const L = histEntries(), e = L.find((x) => x.key === key); if (!e || !e.cur) return;
+    const P = root.getElementById('panel'); const vals = {};
+    P.querySelectorAll('[data-hti]').forEach((t) => { vals[+t.dataset.hti] = t.value; });
+    const own = allJournals().find((x) => x.j === e.j);
+    let sc = own && own.sc;
+    if (!sc) { try { sc = ng().element(document.querySelector('[ng-app]')).injector().get('$rootScope'); } catch (er) { sc = null; } }
+    if (!sc) { toast('Дневник не найден на странице', 'bad'); return; }
+    let n = 0;
+    apply(sc, () => { Object.keys(vals).forEach((k) => { const it = e.j.journalItems[+k]; if (!it) return;
+      const nv = tablesOf(it.content) + textToHtml(vals[k]); if (hText(nv) !== hText(it.content)) { it.content = nv; n++; } }); });
+    HEDIT = null; render();
+    toast(n ? 'Изменено разделов: ' + n + '. Сохраните визит в SQNS.' : 'Изменений нет', n ? 'ok' : 'warn');
+  }
+  function bindHist(P) {
+    const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
+    on('[data-hv]', 'click', (e) => { HVIEW = e.currentTarget.dataset.hv; HEDIT = null; render(); });
+    on('[data-hopen]', 'click', (e) => { const k = e.currentTarget.dataset.hopen; if (HEDIT && HEDIT !== k) HEDIT = null; HOPEN = HOPEN === k ? null : k; if (!HOPEN) HEDIT = null; render();
+      const el = [...P.querySelectorAll('[data-hopen]')].find((x) => x.dataset.hopen === k); if (el && HOPEN) el.scrollIntoView({ block: 'nearest' }); });
+    on('[data-hedit]', 'click', (e) => { HEDIT = e.currentTarget.dataset.hedit; render(); });
+    on('[data-hcancel]', 'click', () => { HEDIT = null; render(); });
+    on('[data-hsave]', 'click', (e) => histSave(e.currentTarget.dataset.hsave));
+    const q = P.querySelector('#hq');
+    if (q) { q.addEventListener('input', () => { HQ = q.value; histFilter(P); }); q.addEventListener('keydown', (e) => e.stopPropagation()); }
+    P.querySelectorAll('.hbody textarea').forEach((t) => { const fit = () => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; }; fit(); t.addEventListener('input', fit); t.addEventListener('keydown', (e) => e.stopPropagation()); });
+    histFilter(P);
+  }
+
   function render() {
     const P = root.getElementById('panel'); const ctx = getCtx();
     if (!S) buildInitialState();
@@ -944,16 +1128,21 @@
     let h = '<div class="hd"><div style="font-size:26px">🦷</div><h1>Медзапись<small>' +
       (ctx ? (ctx.list.length > 1 ? 'Дневников в визите: ' + ctx.list.length : 'Дневник найден') + ' · услуг в визите: ' + S.services.length : 'Дневник не найден') + ' · v' + ENGINE_VERSION + '</small></h1><button class="x" id="refresh" title="Перечитать страницу (планы, формулу, услуги)">↻</button><button class="x" id="close">×</button></div><div class="body">' + viewTabs();
 
+    // «Новая медзапись» / «История»: по умолчанию история — если в визите нет дневника
+    const HL = histEntries(), hv = HVIEW || (ctx ? 'new' : 'hist');
+    if (HL.length || !ctx) h += '<div class="seg hseg"><button data-hv="new" class="' + (hv === 'new' ? 'on' : '') + '">📝 Новая медзапись</button><button data-hv="hist" class="' + (hv === 'hist' ? 'on' : '') + '">🗂 История · ' + HL.length + '</button></div>';
+    if (hv === 'hist') { h += histBody(HL, ctx) + '</div>'; P.innerHTML = h; bind(P); bindHist(P); const bd = P.querySelector('.body'); if (bd) bd.scrollTop = prevScroll; return; }
+
     // визит без услуг: продолжение лечения или шаблон вручную (дневник без услуг не запрещаем)
     if (!S.services.length) {
       h += contCard();
-      if (!S.contPick.size && !S.manualOk) { h += '</div>'; P.innerHTML = h; bind(P); return; }
+      if (!S.contPick.size && !S.manualOk) { h += '</div>'; P.innerHTML = h; bind(P); bindHist(P); return; }
     }
 
     if (!ctx) {
       h += '<div class="card empty">Откройте визит пациента.<br>Если дневника ещё нет — создам его со стандартным шаблоном.<br><br>' +
         '<button class="btn pri" id="mkdiary" style="flex:none">＋ Создать дневник приёма</button><br><br><button class="link" id="rescan">Обновить</button></div></div>';
-      P.innerHTML = h; bind(P); return;
+      P.innerHTML = h; bind(P); bindHist(P); return;
     }
     if (ctx.list.length > 1) {
       h += '<div class="card"><div class="subh" style="margin-top:0">В какой дневник вставлять</div><div class="seg">' + ctx.list.map((x, i) =>
@@ -1041,7 +1230,7 @@
       (ctx ? '<button class="btn sec2" id="mkdiary2" title="Добавить ещё один дневник приёма в этот визит">＋ Ещё дневник</button>' : '') +
       '<button class="btn pri" id="insert"' + (hasBad ? ' disabled title="Исправьте пункты с ⛔"' : '') + '>' + (undoSnap ? 'Вставить заново' : 'Вставить в визит') + '</button></div>';
 
-    P.innerHTML = h; bind(P);
+    P.innerHTML = h; bind(P); bindHist(P);
     const fit = (t) => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; };
     P.querySelectorAll('textarea').forEach((t) => { fit(t); t.addEventListener('input', () => fit(t)); });
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;

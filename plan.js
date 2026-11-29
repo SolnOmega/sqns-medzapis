@@ -341,7 +341,7 @@
     }, 'Порядок этапов изменён');
   }
   // план подготовки (prep.js): позиции по этапам подготовки, которых ещё нет в подготовке этого плана.
-  // Предлагается только для активного плана; переключатель — рядом с «Сделать план активным».
+  // Только для активного плана; кнопка в подвале (рядом с «Сделать план активным»).
   function prepNew(calcs) {
     const PR = globalThis.SQNSMZ_PREP, D2 = globalThis.SQNSMZ_DOCTORS;
     PS.prepHas = false;
@@ -358,16 +358,32 @@
     if (!PS.planId) { PS = null; API.rerender(); return; }
     PS.finishing = true;
     const calcs0 = PS.stages.map((x, i) => (x.ro ? null : calcStage(i)));
-    const PN = PS.prepOn !== false ? prepNew(calcs0) : [], pid = PS.planId;
+    void calcs0;
     return run(API, async () => {
       const fs = await ensurePlan();
       await commit(fs, PS.stages.map((x, i) => (x.ro ? null : calcStage(i))));
       const keep = PS.client; PS = blank(); PS.client = keep;
-      if (PN.length && API.openPrep) {   // дальше — «Подготовка» с черновиком по этапам плана
-        const p = visiblePlans(tabScope()).find((x) => x.id === pid);
-        if (p) setTimeout(() => { PN.forEach((x) => { delete x.text; }); globalThis.SQNSMZ_PREP.openDraft(p, PN, API); API.openPrep(); }, 0);
-      }
     }, 'План сохранён');
+  }
+  // кнопка «Создать / Дополнить план подготовки»: сначала план сохраняется (название, этапы, «активный» —
+  // как «✓ Завершить»), затем открывается «Подготовка» с черновиком по этапам; подготовка пишется в этот же план.
+  // Если новых позиций нет — просто открыть подготовку плана.
+  function toPrep(API) {
+    if (!PS.planId || !API.openPrep) return;
+    PS.finishing = true;
+    const PN = prepNew(PS.stages.map((x, i) => (x.ro ? null : calcStage(i)))), pid = PS.planId;
+    let ok = false;
+    return Promise.resolve(run(API, async () => {
+      const fs = await ensurePlan();
+      await commit(fs, PS.stages.map((x, i) => (x.ro ? null : calcStage(i))));
+      ok = true;
+    })).then(() => {
+      if (!ok) return;
+      const keep = PS.client; PS = blank(); PS.client = keep;
+      const p = visiblePlans(tabScope()).find((x) => x.id === pid);
+      if (p && PN.length) { PN.forEach((x) => { delete x.text; }); globalThis.SQNSMZ_PREP.openDraft(p, PN, API); }
+      API.openPrep();
+    });
   }
 
   /* ---------------- открыть существующий план ---------------- */
@@ -581,7 +597,8 @@
     } else {
       const PN = prepNew(calcs);
       foot = '<div class="pl-act2"><button class="tg ' + (PS.applied ? 'on' : '') + '" data-pl="applied" id="plap"' + (B ? ' disabled' : '') + '></button><label for="plap">Сделать план активным</label>' +
-        (PN.length ? '<button class="tg ' + (PS.prepOn !== false ? 'on' : '') + '" data-pl="prepon" id="plpp"' + (B ? ' disabled' : '') + ' style="margin-left:10px"></button><label for="plpp" title="' + esc(PN.map((x) => x.text).join(', ')) + '">' + (PS.prepHas ? 'Дополнить план подготовки (+' + PN.length + ')' : 'Создать план подготовки') + '</label>' : '') + '</div>' +
+        '</div>' + (PN.length || PS.prepHas ? '<button class="btn sec2" data-pl="prep"' + (B ? ' disabled' : '') + ' title="' + esc(PN.length ? 'По этапам плана: ' + PN.map((x) => x.text).join(', ') : 'Открыть подготовку этого плана') + '">🗂 ' +
+          (!PS.prepHas ? 'Создать план подготовки' : PN.length ? 'Дополнить подготовку (+' + PN.length + ')' : 'План подготовки') + '</button>' : '') +
         (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? '<button class="btn sec2" data-pl="print"' + (B ? ' disabled' : '') + ' title="Печать плана лечения">🖨 Распечатать</button>' +
           (FM() && PS.base ? '<button class="btn sec2" data-pl="printf"' + (B ? ' disabled' : '') + ' title="План с зубной формулой: сейчас и после лечения">🖨 С формулой</button>' : '') : '') +
         '<button class="btn pri" data-pl="finish" style="flex:none"' + (B ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '✓ Завершить') + '</button>';
@@ -684,7 +701,7 @@
       }
       if (a === 'save') { saveStage(API, openStage()); return; }
       if (a === 'applied') { PS.applied = !PS.applied; rr(); return; }
-      if (a === 'prepon') { PS.prepOn = PS.prepOn === false; rr(); return; }
+      if (a === 'prep') { toPrep(API); return; }
       if (a === 'finish') { finish(API); return; }
       if (a === 'disc') { applyDiscount(API); return; }
       if (a === 'print' || a === 'printf') {

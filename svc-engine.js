@@ -215,6 +215,18 @@
     return { ok: true, comp, j, ch: formulaChanges(j, ops) };
   }
 
+  /* ---------------- план подготовки (prep.js) ---------------- */
+  const PREP = () => globalThis.SQNSMZ_PREP || null;
+  const prepOk = () => { const D2 = globalThis.SQNSMZ_DOCTORS; return !!PREP() && (!D2 || D2.allowed('prep')); };
+  const prepMatches = () => { if (!prepOk() || CTX.plan) return []; try { return PREP().matches(lines(), SS.teeth.slice()); } catch (e) { return []; } };
+  function prepDoneH() {
+    const m = SS.pmark; if (!m) return '';
+    if (m.busy) return '<div class="fdiff" style="margin-top:8px"><div class="flbl">План подготовки</div><div class="hint">⏳ Отмечаю…</div></div>';
+    const L = (m.marks || []).map((x) => '<div class="fdr"><span class="fon">' + (x.st === 'done' ? '✓' : '◐') + '</span><span>' + esc(x.text) + (x.st === 'prog' ? ' — в процессе' : '') + '</span></div>').join('');
+    return '<div class="fdiff" style="margin-top:8px"><div class="flbl">' + (m.ok ? 'Отмечено в плане подготовки' : 'План подготовки: отметки не записаны') + '</div>' + L +
+      (m.ok ? '' : '<div class="hint" style="margin:4px 0 0">Форма плана SQNS не открылась без смены вкладки. После сохранения визита откройте «Подготовку» и нажмите «Записать отметки».</div>') + '</div>';
+  }
+
   /* ---------------- состояние вкладки ---------------- */
   let SS = null;
   // Режим плана лечения (plan.js): формула — виртуальная (пациент + предыдущие этапы), «уже есть» — по строкам этапа, а не визита
@@ -249,7 +261,7 @@
   }
   function fresh(id) {
     const sc = scnById(id);
-    const st = { scn: id, teeth: [], params: {}, touched: {}, ctouched: {}, more: {}, tsOpen: {}, busy: false, done: null, error: '', fon: true, fch: null, fText: null };
+    const st = { scn: id, teeth: [], params: {}, touched: {}, ctouched: {}, more: {}, tsOpen: {}, busy: false, done: null, error: '', fon: true, fch: null, fText: null, pon: true, pmark: null };
     (sc ? sc.params : []).forEach((pr) => {
       if (pr.type === 'perTooth' || pr.type === 'teethCards' || pr.type === 'canals' || pr.type === 'stock') st.params[pr.key] = {};
       else if (pr.default !== undefined) st.params[pr.key] = clone(pr.default);
@@ -570,6 +582,8 @@
     // свои типы полей (ортопедия): один раз подтянуть формулу SQNS
     if (sc) sc.params.forEach((pr) => { const TY = (D.TYPES || {})[pr.type]; if (TY && TY.prepare && TY.prepare(SS.params[pr.key], () => fInfo(API))) autoParams(SS); });
     let h = '';
+    // план подготовки пациента: невыполненные позиции (клик — сценарий с этим зубом)
+    if (!CTX.plan && prepOk()) { try { h += PREP().strip(catOk); } catch (e) { /* */ } }
     // выбор сценария: разделы → список шаблонов (подгруппы — sub)
     if (OPEN_CAT === undefined) OPEN_CAT = sc ? sc.cat : null;
     const PL = CTX.plan;
@@ -588,9 +602,9 @@
     h += '</div></div>';
     if (SS.done && !PL) {
       h += '<div class="sec"><div class="card done"><b>Добавлено в визит: ' + SS.done.length + '</b>' +
-        (SS.fText && SS.fText.length ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">Внесено в зубную формулу</div>' + fDiffH(SS.fText) + '</div>' : '') +
+        (SS.fText && SS.fText.length ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">Внесено в зубную формулу</div>' + fDiffH(SS.fText) + '</div>' : '') + prepDoneH() +
         '<div class="hint" style="margin:6px 0 0">Проверьте строки услуг' + (SS.fText && SS.fText.length ? ' и формулу' : '') + ' и нажмите «Сохранить» в визите. Дневник теперь можно заполнить по этим услугам.</div>' +
-        (globalThis.SQNSMZ_PRINT && catOk('print') ? '<div style="margin-top:8px"><button class="vd-b" id="svcact" title="Акт по всем услугам визита">🖨 Акт выполненных работ</button></div>' : '') + '</div></div>';
+        '</div></div>';
     }
     if (sc) {
       h += '<div class="sec"><h2>' + esc(sc.icon + ' ' + sc.title) + '</h2><div class="card">' + (sc.needTeeth && !sc.params.some((x) => x.type === 'teethPick') ? renderTeeth(API, sc.teethTitle) : '') + renderList(sc.params, API) + '</div></div>';
@@ -602,6 +616,12 @@
           ((l.teeth || []).length ? ' ' + l.teeth.slice().sort().map((t) => '<span class="tchip">' + API.fmtTooth(t) + '</span>').join(' ') : '') +
           (l.skip ? ' ' + badge('ok', l.skip) : l.dup ? ' ' + badge('warn', 'такая строка уже есть') : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
       }).join('') + '<div class="tot"><span>Итого</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') + '</div></div>';
+      // план подготовки: какие позиции отметятся выполненными (по услугам и зубам)
+      if (!SS.done && !PL) {
+        const PM = prepMatches();
+        if (PM.length) h += '<div class="sec"><h2>План подготовки</h2><div class="card"><div class="row" style="grid-template-columns:1fr auto;margin:0"><label>Отметить выполненное в плане подготовки</label><div><button class="tg ' + (SS.pon ? 'on' : '') + '" data-spon="1"></button></div></div>' +
+          (SS.pon ? '<div class="fdiff">' + PM.map((x) => '<div class="fdr"><span class="fon">' + (x.st === 'done' ? '✓' : '◐') + '</span><span>' + esc(x.text) + (x.st === 'done' ? ' — выполнено' : ' — в процессе') + '</span></div>').join('') + '</div>' : '') + '</div></div>';
+      }
       // зубная формула: переключатель (по умолчанию вкл.) и что изменится
       if (sc.formula && !SS.done && !PL) {
         const F = formulaPlan(), T = F.ok ? changesText(F.j, F.ch, API) : [];
@@ -620,7 +640,8 @@
     if (PL) return { body: h, foot: '', bad: !sc || !!SS._bad };
     // после добавления следующий шаг — дневник: он становится главной кнопкой
     const foot = SS.done && !SS.busy
-      ? '<button class="btn sec2" id="svcundo">↶ Отменить</button><button class="btn sec2" id="svcadd"' + (SS._bad ? ' disabled' : '') + '>＋ Добавить ещё</button><button class="btn pri" id="svcdiary">📝 Заполнить дневник →</button>'
+      ? '<button class="btn sec2" id="svcundo">↶ Отменить</button><button class="btn sec2" id="svcadd"' + (SS._bad ? ' disabled' : '') + '>＋ Добавить ещё</button>' +
+        (globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨 Акт</button>' : '') + '<button class="btn pri" id="svcdiary">📝 Заполнить дневник →</button>'
       : '<button class="btn pri" id="svcadd"' + (SS._bad || SS.busy ? ' disabled' : '') + '>' + (SS.busy ? 'Добавляю…' : 'Добавить в визит') + '</button>';
     return { body: h, foot };
   }
@@ -646,6 +667,12 @@
     on('[data-sstkm]', 'click', (e) => { const [k, id] = e.currentTarget.dataset.sstkm.split('|'); const m = SS.params[k] = SS.params[k] || {}; m[id] = (+m[id] || 0) - 1; if (m[id] <= 0) delete m[id]; touch(k); re(); });
     on('[data-sclear]', 'click', () => { SS.teeth = []; re(); });
     on('[data-sfon]', 'click', () => { SS.fon = !SS.fon; API.rerender(); });
+    on('[data-spon]', 'click', () => { SS.pon = !SS.pon; API.rerender(); });
+    on('[data-prepopen]', 'click', () => { if (API.openPrep) API.openPrep(); });
+    on('[data-prepgo]', 'click', (e) => {   // позиция плана подготовки → сценарий с этим зубом
+      const g = PREP() && PREP().goto(e.currentTarget.dataset.prepgo, fStates(API)); if (!g || !scnById(g.scn)) return;
+      SS = fresh(g.scn); SS.teeth = g.teeth.slice(); autoParams(SS); lsSet(SS.scn); OPEN_CAT = g.cat; API.rerender();
+    });
     on('[data-sseg]', 'click', (e) => { const k = e.currentTarget.dataset.sseg; SS.params[k] = e.currentTarget.dataset.v; touch(k); re(); });
     on('[data-stg]', 'click', (e) => { const k = e.currentTarget.dataset.stg; SS.params[k] = !SS.params[k]; touch(k); re(); });
     on('[data-sopt]', 'click', (e) => { const k = e.currentTarget.dataset.sopt, pr = prOf(k); SS.params[k] = SS.params[k] ? null : (pr.onDefault || pr.default || pr.options[0].v); touch(k); re(); });
@@ -709,6 +736,7 @@
     try {
       await showVisitTab();
       const vf = visitForm(); if (!vf) throw new Error('Визит не открыт');
+      const PM = SS.pon ? prepMatches() : [];
       const L = lines().filter((l) => !l.skip);
       for (const l of L) {
         const rec = await loadCard(l.id);
@@ -727,6 +755,12 @@
         } else if (!F.ok && F.why) fMsg = '. Формула на странице не найдена — не обновлена';
       }
       API.toast('Добавлено услуг: ' + created.length + fMsg + '. Проверьте и сохраните визит.', 'ok');
+      // план подготовки — после услуг, в фоне (запись плана SQNS идёт без смены вкладки)
+      if (PM.length && prepOk()) {
+        const st = SS; st.pmark = { busy: true };
+        PREP().mark(PM, API).then((r) => { st.pmark = r; if (SS === st) API.rerender();
+          API.toast(r.ok ? 'План подготовки: отмечено ' + r.marks.length : 'План подготовки: отметки не записаны — запишите в «Подготовке»', r.ok ? 'ok' : 'warn'); });
+      }
     } catch (e) {
       SS.error = String(e && e.message || e); SS.done = created.length ? created : null; SS.vf = visitForm();
       API.toast('Ошибка: ' + SS.error, 'bad');
@@ -743,7 +777,8 @@
       try { if (!comp) throw new Error('нет формулы'); applyChanges(comp, invert(SS.fch)); fMsg = ', изменения формулы отменены'; }
       catch (e) { fMsg = '. Формулу вернуть не удалось — проверьте её вручную'; }
     }
-    SS.done = null; SS.fch = null; SS.fText = null; API.rebuild(); API.rerender(); API.toast('Добавленные строки удалены' + fMsg, 'ok');
+    if (SS.pmark && SS.pmark.marks && prepOk()) { const pm = SS.pmark; PREP().unmark(pm).then(() => API.toast('Отметки плана подготовки сняты', 'ok')).catch((e) => API.toast('План подготовки: снимите отметки вручную (' + ((e && e.message) || e) + ')', 'warn')); }
+    SS.done = null; SS.fch = null; SS.fText = null; SS.pmark = null; API.rebuild(); API.rerender(); API.toast('Добавленные строки удалены' + fMsg, 'ok');
   }
 
   /* ---------------- для вкладки «План» (plan.js) ---------------- */

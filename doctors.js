@@ -14,7 +14,7 @@
   const AUTO_RE = /^[0-9a-f]{32}$/;
   const COLORS = ['#2563eb', '#059669', '#ea580c', '#7c3aed', '#db2777', '#ca8a04', '#0891b2', '#475569'];
   // Разделы, которые можно скрыть врачу. ther/surg/ortho — разделы «Услуг» и шаблоны дневника по специальности.
-  const FEATURES = [['prim', 'Первичный приём'], ['ther', 'Терапия'], ['surg', 'Хирургия'], ['ortho', 'Ортопедия'], ['plan', 'План лечения'], ['print', 'Печать']];
+  const FEATURES = [['prim', 'Первичный приём'], ['ther', 'Терапия'], ['surg', 'Хирургия'], ['ortho', 'Ортопедия'], ['plan', 'План лечения'], ['print', 'Печать'], ['prep', 'План подготовки']];
   const POS2F = { therapist: 'ther', surgeon: 'surg', orthopedist: 'ortho' };
 
   const lsJ = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };

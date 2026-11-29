@@ -504,7 +504,7 @@
   }
   function renderList(API, tab) {
     if (!tab) return { body: '<div class="card empty">Откройте карточку пациента — план лечения собирается для него.</div>', foot: '' };
-    const plans = visiblePlans(tab).filter((p) => p.id).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    const plans = visiblePlans(tab).filter((p) => p.id && !String(p.comment || '').includes('[sqnsmz-prep:')).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     let h = '<div class="sec"><button class="pl-add" data-pl="new"' + (PS.busy ? ' disabled' : '') + '>＋ Новый план лечения</button></div>';
     h += '<div class="sec"><h2>Планы пациента</h2>' + (plans.length ? plans.map((p) =>
       '<button class="pl-plan" data-plo="' + esc(p.__id__) + '"' + (PS.busy ? ' disabled' : '') + '><span class="pl-pt"><b>' + esc(p.title || 'Без названия') + '</b><small>' + esc(p.dateFormatted || '') +

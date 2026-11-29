@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.12.0';
+  const ENGINE_VERSION = '1.13.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -189,6 +189,7 @@
     return out;
   }
 
+  const live = (bl) => bl.filter((b) => !b.off);   // выключенные блоки-переключатели в текст не идут
   function newBlock(tplId, teeth, src) {
     const t = tplById(tplId);
     const b = { uid: uid++, tpl: tplId, teeth: (teeth || []).slice(), params: defaultParams(t), src: src || 'manual', pickerOpen: false, auto: {}, touched: {}, hints: {}, sort: 0 };
@@ -212,6 +213,8 @@
     PAGE = readPage();
     const services = getServices();
     const blocks = [newBlock('base', [], 'fixed')];
+    // блоки-переключатели (switchable): всегда строкой после «Общих данных», по умолчанию выключены
+    TEMPLATES.filter((t) => t.switchable).forEach((t) => { const b = newBlock(t.id, [], 'fixed'); b.off = true; blocks.push(b); });
     const unmatched = [], mods = [];
     services.forEach((s) => {
       const rule = ruleFor(s);
@@ -271,7 +274,7 @@
       });
     });
     if (C.postBuild) C.postBuild(blocks, { newBlock, tplById, setParam, page: PAGE, services });
-    blocks.forEach((b) => { const t = tplById(b.tpl); if (t.finalize) t.finalize(b, blocks, PAGE); });
+    blocks.forEach((b) => { const t = tplById(b.tpl); if (t.finalize) t.finalize(b, live(blocks), PAGE); });
     const recPos = services.map((s) => (POSITION_BY_CODE.find(([c]) => s.code.startsWith(c)) || [])[1]).find(Boolean) || null;
     S = { services, unmatched, blocks, recPos, position: null, posTouched: false, duration: LS.get('duration', DEFAULT_DURATION), mode: 'replace', edits: {}, tab: 'diary', conts: [], contPick: new Set(), manualOk: false };
     initConts();
@@ -304,7 +307,7 @@
     const c = S.conts.find((x) => x.id === id); if (!c || S.contPick.has(id)) return;
     let bl = [];
     try { bl = c.make({ newBlock, tplById, setParam, page: PAGE }) || []; } catch (e) { console.warn(e); }
-    bl.forEach((b) => { b.contId = id; const t = tplById(b.tpl); if (t.finalize) try { t.finalize(b, S.blocks.concat(bl), PAGE); } catch (e) { /* */ } });
+    bl.forEach((b) => { b.contId = id; const t = tplById(b.tpl); if (t.finalize) try { t.finalize(b, live(S.blocks.concat(bl)), PAGE); } catch (e) { /* */ } });
     S.blocks.push(...bl); S.contPick.add(id);
   }
   function toggleCont(id) {
@@ -349,11 +352,11 @@
   }
 
   function compose() {
-    const order = S.blocks.slice().sort((a, b) => (tplById(a.tpl).order - tplById(b.tpl).order) || (a.sort - b.sort));
+    const order = live(S.blocks).sort((a, b) => (tplById(a.tpl).order - tplById(b.tpl).order) || (a.sort - b.sort));
     const F = {}; const diags = [];
     order.forEach((b) => {
       const tpl = tplById(b.tpl), T = teethHelper(blockTeeth(b)), P = resolvedParams(tpl, b.params);
-      const out = tpl.fields(b.params, T, P, { b, blocks: S.blocks, page: PAGE }) || {};
+      const out = tpl.fields(b.params, T, P, { b, blocks: live(S.blocks), page: PAGE }) || {};
       Object.keys(out).forEach((k) => { if (out[k]) { F[k] = F[k] || []; if (!F[k].includes(out[k])) F[k].push(out[k]); } });
       if (tpl.mkb) { const m = tpl.mkb(b.params, P); if (m && !diags.some((x) => x[0] === m[0])) diags.push(m); }
     });
@@ -376,7 +379,7 @@
 
   function positionInfo() {
     if (S.posTouched && S.position) return { key: S.position, src: 'manual', lvl: 'ok', note: 'выбрано вручную' };
-    const fromTpl = [...new Set(S.blocks.map((b) => tplById(b.tpl).position).filter(Boolean))];
+    const fromTpl = [...new Set(live(S.blocks).map((b) => tplById(b.tpl).position).filter(Boolean))];
     if (fromTpl.length === 1) return { key: fromTpl[0], lvl: 'ok', note: 'из шаблона' };
     if (fromTpl.length > 1) return { key: null, lvl: 'bad', note: 'шаблоны разных специальностей — выберите' };
     if (S.recPos) return { key: S.recPos, lvl: 'ok', note: 'из услуги приёма' };
@@ -396,8 +399,8 @@
   function issues(ctx) {
     const list = [];
     if (!ctx) { list.push({ lvl: 'bad', text: 'Дневник приёма не создан или не открыт визит' }); return list; }
-    S.blocks.forEach((b) => { const t = tplById(b.tpl); if (t.needTeeth && !b.teeth.length) list.push({ lvl: 'bad', text: t.title + ': не выбран зуб' });
-      if (t.check) (t.check(b, S.blocks, PAGE) || []).forEach((x) => list.push(x)); });
+    live(S.blocks).forEach((b) => { const t = tplById(b.tpl); if (t.needTeeth && !b.teeth.length) list.push({ lvl: 'bad', text: t.title + ': не выбран зуб' });
+      if (t.check) (t.check(b, live(S.blocks), PAGE) || []).forEach((x) => list.push(x)); });
     const pi = positionInfo();
     if (!pi.key) list.push({ lvl: 'bad', text: 'Должность: ' + pi.note });
     else if (!POSITIONS[pi.key].id) list.push({ lvl: 'warn', text: POSITIONS[pi.key].name + ': код не подтверждён — должность выберите в протоколе вручную' });
@@ -406,7 +409,7 @@
     const svcTeeth = new Set(S.services.flatMap((s) => s.teeth));
     S.blocks.forEach((b) => { if (tplById(b.tpl).needTeeth && svcTeeth.size && !b.hints.noTeeth) b.teeth.forEach((t) => { if (!svcTeeth.has(t)) list.push({ lvl: 'warn', text: 'Зуб ' + fmtTooth(t) + ' не указан ни в одной услуге визита' }); }); });
     S.unmatched.forEach((s) => list.push({ lvl: 'warn', text: 'Нет шаблона для услуги: ' + s.name.slice(0, 60) }));
-    if (S.blocks.length === 1) list.push({ lvl: 'warn', text: 'Добавьте хотя бы один блок лечения' });
+    if (!S.blocks.some((b) => !b.off && b.tpl !== 'base')) list.push({ lvl: 'warn', text: 'Добавьте хотя бы один блок лечения' });
     return list;
   }
 
@@ -565,6 +568,7 @@
   .sec{margin-bottom:14px} .sec>h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#64748b;margin:4px 4px 8px;font-weight:700}
   .card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
   .ch{display:flex;align-items:center;gap:8px;margin-bottom:8px} .ch .ti{font-weight:700;font-size:14px;flex:1}
+  .offc{padding:8px 12px} .offc .ch{margin-bottom:0} .offc .ti{color:#94a3b8;font-weight:600} .offc .em{filter:grayscale(1);opacity:.6} .ch .tg{flex:none}
   .ch .em{font-size:18px} .del{border:0;background:#f1f5f9;color:#64748b;border-radius:8px;width:26px;height:26px;cursor:pointer}
   .del:hover{background:#fee2e2;color:#b91c1c}
   .svc{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;padding:6px 2px;border-bottom:1px dashed #e2e8f0}
@@ -658,7 +662,7 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis';
     document.body.appendChild(host);
     root = host.attachShadow({ mode: 'open' });
-    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + (DOCS() ? DOCS().css : '') + '</style>' +
+    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + (DOCS() ? DOCS().css : '') + '</style>' +
       '<div class="strip" id="strip"></div><div class="dock" id="dock"></div><div class="dpop" id="dpop"></div>' +
       '<div class="wrap" id="wrap"><div class="shade" id="shade"></div><div class="panel" id="panel"></div></div>' +
       '<div class="toast" id="toast"></div><div class="lock" id="lock"></div>';
@@ -672,6 +676,7 @@
     if (v === 'prim' && PRIMV()) { VIEW = 'prim'; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
     else if (v === 'plan' && PLANV()) VIEW = 'plan';
     else if (v === 'print' && PRINTV()) VIEW = 'print';
+    else if (v === 'prep' && PREPV()) VIEW = 'prep';
     else if (SVCV()) VIEW = v === 'svc' || v === 'diary' ? v : (S.services.length ? 'diary' : 'svc');
     render(); wrap.classList.add('open'); isOpen = true; }
   function closePanel() { wrap.classList.remove('open'); isOpen = false; }
@@ -698,8 +703,9 @@
       else if (cur.mode === 'login') doc = '<button class="di doc warn" data-dk="doc"><span class="av">→</span><span>' + esc(cur.text) + '</span><span class="cv">▾</span></button>';
       else if (cur.mode !== 'none') doc = '<button class="di doc gray" data-dk="doc" title="Врачи (Alt+D)"><span class="av">' + (cur.mode === 'wait' ? '…' : '?') + '</span><span>' + esc(cur.text) + '</span><span class="cv">▾</span></button>';
     }
-    const it = (k, ic, t, dot, extra) => '<button class="di' + (extra || '') + '" data-dk="' + k + '">' + (dot ? '<span class="nd"></span>' : '') + '<span class="ic">' + ic + '</span><span>' + t + '</span>' +  '</button>';
-    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🦷', 'Первичный приём') : '') + (SVCV() ? it('svc', '🧾', 'Услуги', st.svc) : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '');
+    const it = (k, ic, t, dot, extra, num) => '<button class="di' + (extra || '') + '" data-dk="' + k + '">' + (num ? '<span class="nb">' + num + '</span>' : dot ? '<span class="nd"></span>' : '') + '<span class="ic">' + ic + '</span><span>' + t + '</span>' +  '</button>';
+    const prepN = PREPV() && ok('prep') ? PREPV().count() : 0;
+    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🦷', 'Первичный приём') : '') + (SVCV() ? it('svc', '🧾', 'Услуги', st.svc) : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) { D.innerHTML = h; DOCK_HTML = h; }
     D.classList.toggle('pin', popOpen);
     const S2 = root.getElementById('strip');
@@ -732,6 +738,7 @@
       if (a) { closePanel(); a.click(); toast('Открыты «Планы лечения»'); } else toast('Откройте карточку пациента', 'warn');
       return;
     }
+    if (k === 'prep') { if (!PREPV() || (DOCS() && !DOCS().allowed('prep'))) return; if (isOpen && VIEW === 'prep') closePanel(); else openPanel('prep'); return; }
     if (k === 'print') { if (DOCS() && !DOCS().allowed('print')) return; if (!PRINTV()) { toast('Модуль печати не загружен', 'warn'); return; }
       if (isOpen && VIEW === 'print') closePanel(); else openPanel('print'); }
   }
@@ -851,12 +858,25 @@
   const SVCV = () => globalThis.SQNSMZ_SVCVIEW || null;
   const SVC_API = {
     toast: (m, l) => toast(m, l), rerender: () => render(), rebuild: () => buildInitialState(),
-    fmtTooth, marks: () => fMarks(), page: () => PAGE,
+    fmtTooth, marks: () => fMarks(), page: () => PAGE, freshPage: () => (PAGE = readPage()),
     gotoDiary: () => { VIEW = 'diary'; buildInitialState(); render(); },
   };
   const PLANV = () => globalThis.SQNSMZ_PLANVIEW || null;
   const PRINTV = () => globalThis.SQNSMZ_PRINT || null;
   const PRIMV = () => globalThis.SQNSMZ_FORMULA || null;
+  const PREPV = () => globalThis.SQNSMZ_PREP || null;
+  SVC_API.openPrep = () => { if (PREPV()) { VIEW = 'prep'; render(); } };
+  // вкладка «Подготовка» (prep.js): план подготовки к протезированию — терапия и хирургия по зубам
+  function renderPrep(P) {
+    const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
+    const v = PREPV().render(SVC_API);
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">🗂️</div><h1>План подготовки<small>терапия и хирургия до протезирования · v' + ENGINE_VERSION + '</small></h1>' +
+      '<button class="x" id="close">×</button></div><div class="body">' + v.body + '</div><div class="ft">' + v.foot + '</div>';
+    P.querySelector('#close').onclick = closePanel;
+    PREPV().bind(P, SVC_API);
+    const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
+    renderDock();
+  }
   // вкладка «Первичный приём» (formula.js): быстрая зубная формула и «Анамнез» карточки
   function renderPrim(P) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
@@ -907,6 +927,7 @@
     if (!S) buildInitialState();
     if (VIEW !== 'prim' && PRIMV()) PRIMV().leave();
     if (VIEW === 'prim' && PRIMV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); renderPrim(P); return; }
+    if (VIEW === 'prep' && PREPV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); renderPrep(P); return; }
     if (VIEW === 'plan' && PLANV()) { renderPlan(P); return; }
     if (VIEW !== 'print' && PRINTV()) PRINTV().leave();
     if (VIEW === 'print' && PRINTV()) { if (PLANV()) PLANV().leave(); renderPrint(P); return; }
@@ -939,10 +960,10 @@
     }
 
     // Шаблоны: что выбрано и быстрый выбор
-    const userBlocks = S.blocks.filter((b) => !tplById(b.tpl).fixed);
+    const userBlocks = S.blocks.filter((b) => !tplById(b.tpl).fixed && !tplById(b.tpl).switchable);
     h += '<div class="sec"><h2>Шаблоны</h2><div class="card">' +
       (userBlocks.length ? '' : '<div class="hint" style="margin:0 0 8px">Шаблон не выбран — услуги не распознаны или их ещё нет. Выберите вручную:</div>') +
-      '<div class="tiles">' + TEMPLATES.filter((t) => !t.fixed && tplAllowed(t)).map((t) => {
+      '<div class="tiles">' + TEMPLATES.filter((t) => !t.fixed && !t.switchable && tplAllowed(t)).map((t) => {
         const bs = userBlocks.filter((b) => b.tpl === t.id), n = bs.length, auto = bs.some((b) => b.src === 'service'), byPlan = bs.some((b) => b.src === 'auto');
         return '<button class="tile' + (n ? ' on' : '') + '" data-add="' + t.id + '" title="Добавить блок «' + esc(t.title) + '»">' +
           '<span class="ti-ic">' + t.icon + '</span><span class="ti-t">' + esc(t.title) + '</span>' +
@@ -966,8 +987,15 @@
     h += '<div class="sec"><h2>Блоки записи</h2>';
     S.blocks.forEach((b) => {
       const t = tplById(b.tpl);
+      if (t.switchable) {
+        h += '<div class="card' + (b.off ? ' offc' : '') + '"><div class="ch"><span class="em">' + t.icon + '</span><span class="ti">' + esc(t.title) + '</span>' +
+          (b.off ? '<span class="hint">' + esc(t.offNote || 'выключен') + '</span>' : b.src === 'auto' ? badge('ok', b.autoNote || 'подобран автоматически') : '') +
+          '<button class="tg' + (b.off ? '' : ' on') + '" data-swb="' + b.uid + '" title="' + (b.off ? 'Включить' : 'Выключить') + ' блок"></button></div>' +
+          (b.off ? '' : renderTeeth(b) + (t.params || []).map((pr) => renderParam(b, pr)).join('') + advLink(b)) + '</div>';
+        return;
+      }
       h += '<div class="card"><div class="ch"><span class="em">' + t.icon + '</span>' + (t.fixed ? '<span class="ti">' + esc(t.title) + '</span>' :
-        '<select class="tsel" data-switch="' + b.uid + '">' + TEMPLATES.filter((x) => !x.fixed && (tplAllowed(x) || x.id === b.tpl)).map((x) => '<option value="' + x.id + '"' + (x.id === b.tpl ? ' selected' : '') + '>' + esc(x.title) + '</option>').join('') + '</select>') +
+        '<select class="tsel" data-switch="' + b.uid + '">' + TEMPLATES.filter((x) => !x.fixed && !x.switchable && (tplAllowed(x) || x.id === b.tpl)).map((x) => '<option value="' + x.id + '"' + (x.id === b.tpl ? ' selected' : '') + '>' + esc(x.title) + '</option>').join('') + '</select>') +
         (b.src === 'service' ? badge('ok', 'из услуг') : b.src === 'auto' ? badge('ok', b.autoNote || 'подобран автоматически') : b.src === 'fixed' ? '' : badge('warn', 'добавлен вручную')) +
         (t.fixed ? '' : '<button class="del" data-del="' + b.uid + '" title="Удалить блок">×</button>') + '</div>' +
         renderTeeth(b) + (t.params || []).map((pr) => renderParam(b, pr)).join('') + advLink(b) + '</div>';
@@ -1065,6 +1093,8 @@
     on('[data-milk]', 'click', () => { S.showMilk = !S.showMilk; render(); });
     on('[data-plainf]', 'click', (e) => { S.plainFormula = e.currentTarget.dataset.plainf === '1'; render(); });
     on('[data-clear]', 'click', (e) => { const b = S.blocks.find((x) => x.uid === +e.currentTarget.dataset.clear); b.teeth = []; if (tplById(b.tpl).onTeeth) tplById(b.tpl).onTeeth(b); render(); });
+    on('[data-swb]', 'click', (e) => { const b = S.blocks.find((x) => x.uid === +e.currentTarget.dataset.swb); b.off = !b.off; if (!b.off && b.src === 'fixed') b.src = 'manual';
+      const t = tplById(b.tpl); if (t.finalize) t.finalize(b, live(S.blocks), PAGE); render(); });
     on('[data-del]', 'click', (e) => { S.blocks = S.blocks.filter((x) => x.uid !== +e.currentTarget.dataset.del); render(); });
     on('[data-add]', 'click', (e) => { const b = newBlock(e.currentTarget.dataset.add, [], 'manual'); S.blocks.push(b); render();
       const cards = P.querySelectorAll('.card'); const last = [...cards].find((c) => c.querySelector('[data-switch="' + b.uid + '"]')); if (last) last.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
@@ -1084,7 +1114,7 @@
   document.addEventListener('keydown', (e) => {
     if (!root) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', KeyD: 'doc' }[e.code];
+      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', Digit6: 'prep', KeyD: 'doc' }[e.code];
       if (k) { e.preventDefault(); if (k === 'toggle') { isOpen ? closePanel() : openPanel(); } else dockAction(k); }
     }
     if (e.key === 'Escape') { if (popOpen) togglePop(false); else if (isOpen) closePanel(); }

@@ -161,7 +161,7 @@
   function formulaAt(si, bi) {
     if (!PS.base) return null;
     const ops = [];
-    PS.stages.forEach((s, i) => { if (i > si || s.ro) return; s.blocks.forEach((st, k) => { if (i === si && k >= bi) return; if (st.scn) ops.push(E.withState(st, () => E.formulaOps())); }); });
+    PS.stages.forEach((s, i) => { if (i > si) return; (s.ro ? s.fblocks || [] : s.blocks).forEach((st, k) => { if (i === si && k >= bi) return; if (st.scn) ops.push(E.withState(st, () => E.formulaOps())); }); });
     const key = JSON.stringify(ops, (k, v) => (v instanceof RegExp ? String(v) : v));
     if (FMEMO.key === key && FMEMO.base === PS.base) return FMEMO.j;
     const j = clone(PS.base);
@@ -206,7 +206,7 @@
   function recipe(calcs) {
     return { v: 1, stages: chain().map((s) => {
       const i = PS.stages.indexOf(s);
-      if (s.ro) return { ro: true, name: s.name, after: s.after || '' };
+      if (s.ro) return s.keep ? Object.assign({}, s.keep, { after: s.after || s.keep.after || '' }) : { ro: true, name: s.name, after: s.after || '' };
       return { name: s.nameTouched ? s.name : '', nameTouched: !!s.nameTouched, after: s.after || '', fp: s.fp || fpLines(perTooth(calcs[i].lines)), blocks: s.blocks.filter((st) => st.scn).map(E.stateJSON) };
     }) };
   }
@@ -433,11 +433,17 @@
     return groups.map((g, k) => {
       const r = g.loose ? null : rs[k];
       const base = { saved: true, sq: g.sq || null, flat: !!g.flat, loose: !!g.loose, after: (r && r.after) || '', prov: provOf(g.items) };
-      if (r && !r.ro && Array.isArray(r.blocks) && r.fp === fpItems(g.items)) {
+      const fp = fpItems(g.items);
+      if (r && !r.ro && Array.isArray(r.blocks) && r.fp === fp) {
         return Object.assign(base, { name: r.nameTouched ? g.flat ? r.name : g.name : '', nameTouched: !!r.nameTouched, fp: r.fp, blocks: r.blocks.map((o) => E.stateFrom(o)) });
       }
-      return Object.assign(base, { ro: true, changed: !!(r && !r.ro), name: g.flat ? (r && r.name) || 'Этап' : g.name, nameTouched: true, blocks: [],
-        items: g.items.filter(isSvc).map((it) => ({ sid: +it.serviceID, name: it.name, teeth: it.teeth || [], qty: +it.qty || 0, sum: it.price != null ? r2((+it.qty || 0) * (+it.price || 0)) : +it.sum || 0, provided: +it.providedQty > 0 })) });   // без скидки — как у этапов из шаблонов; скидка — отдельной строкой
+      // изменён при выполнении (услугу заменили на сделанную): показываем строки SQNS с жёлтой отметкой,
+      // рецепт этапа (блоки — для формулы «после лечения») сохраняется как есть
+      const exec = !!(r && !r.ro && Array.isArray(r.blocks) && r.fpx && r.fpx === fp);
+      const chg = (exec && r.chg) || [];
+      return Object.assign(base, { ro: true, exec, keep: exec ? r : null, fblocks: exec ? r.blocks.map((o) => E.stateFrom(o)) : [], chg, changed: !exec && !!(r && !r.ro), name: g.flat ? (r && r.name) || 'Этап' : g.name, nameTouched: true, blocks: [],
+        items: g.items.filter(isSvc).map((it) => ({ sid: +it.serviceID, name: it.name, teeth: it.teeth || [], qty: +it.qty || 0, sum: it.price != null ? r2((+it.qty || 0) * (+it.price || 0)) : +it.sum || 0, provided: +it.providedQty > 0,
+          chg: chg.find((c) => c.id != null && String(c.id) === String(it.id)) || null })) });   // без скидки — как у этапов из шаблонов; скидка — отдельной строкой
     });
   }
   // открыть план в SQNS (если он ещё не открыт там) и дождаться состава
@@ -449,7 +455,43 @@
       tab.selectTreatmentPlan(p.__id__); applyRoot(tab);
       fs = await waitForm((f) => f.id === p.id); if (!fs) throw new Error('План не открылся');
     }
-    return getF(await settle(fs));
+    const f = getF(await settle(fs));
+    await freshProv(f);
+    return f;
+  }
+  // «оказано» в форме плана: SQNS считает его при сохранении визита, а уже открытая форма плана остаётся со старыми
+  // цифрами (визит удалили — галочки в форме остались; оказали заново — не появились). Берём providedQty и visitInfo
+  // с сервера и подставляем в строки формы (другие поля не трогаем, форма не становится «изменённой»).
+  function widNow() {
+    try { const e = (performance.getEntriesByType('resource') || []).map((x) => x.name).reverse().find((n) => /\/wid\/[A-Za-z0-9]+/.test(n)); const m = e && e.match(/\/wid\/([A-Za-z0-9]+)/); return m ? m[1] : null; } catch (e) { return null; }
+  }
+  function itemsIn(o, d) {
+    if (!o || typeof o !== 'object' || d > 7) return null;
+    if (Array.isArray(o.treatmentPlanItems) && o.treatmentPlanItems.length) return o.treatmentPlanItems;
+    for (const k of Object.keys(o)) { const r = itemsIn(o[k], d + 1); if (r) return r; }
+    return null;
+  }
+  async function freshProv(f) {
+    if (!f || !f.id || !(f.treatmentPlanItems || []).length) return false;
+    const w = widNow(), id = f.id;
+    const urls = (w ? ['/admin/treatmentPlan/getJson/page/0/wid/' + w + '/id/' + id + '/sessionKeyAction'] : []).concat(['/admin/treatmentPlan/getJson/page/0/id/' + id + '/sessionKeyAction', '/admin/treatmentPlan/getJson/id/' + id]);
+    for (const u of urls) {
+      try {
+        const r = await fetch(u, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
+        if (!r.ok) continue;
+        const L = itemsIn(await r.json(), 0); if (!L) continue;
+        const by = {}; L.forEach((x) => { if (x && x.id != null) by[String(x.id)] = x; });
+        let n = 0;
+        (f.treatmentPlanItems || []).forEach((it) => {
+          const x = by[String(it.id)]; if (!x) return;
+          const pq = +x.providedQty || 0, vi = Array.isArray(x.visitInfo) ? x.visitInfo : [];
+          if ((+it.providedQty || 0) !== pq || (it.visitInfo || []).length !== vi.length) { it.providedQty = pq; it.visitInfo = vi; n++; }
+        });
+        if (n) applyRoot(formScope() || tabScope());
+        return true;
+      } catch (e) { /* следующий адрес */ }
+    }
+    return false;
   }
   function openPlan(API, p) {
     const keep = PS.client, sp = splitComment(p.comment), R = sp.recipe;
@@ -520,11 +562,11 @@
   let FV = { key: null, now: null, after: null };
   function liveFormulas() {
     const M = FM(); if (!M || !PS.base) return null;
-    const j = formulaAt(PS.stages.length, 0), om = omapsOf([].concat(...PS.stages.filter((s2) => !s2.ro).map((s2) => s2.blocks)));
+    const j = formulaAt(PS.stages.length, 0), om = omapsOf([].concat(...PS.stages.map((s2) => (s2.ro ? s2.fblocks || [] : s2.blocks))));
     const key = JSON.stringify(om) + '|' + (FMEMO.key || '');
     if (FV.key !== key || FV.base !== PS.base) {
       const T = M.anamTable(), ops = [];
-      PS.stages.forEach((s2) => { if (!s2.ro) s2.blocks.forEach((st) => { if (st.scn) ops.push(...E.withState(st, () => E.formulaOps())); }); });
+      PS.stages.forEach((s2) => { (s2.ro ? s2.fblocks || [] : s2.blocks).forEach((st) => { if (st.scn) ops.push(...E.withState(st, () => E.formulaOps())); }); });
       FV = { key, base: PS.base, now: M.modelFromJson(PS.base, T, []), after: M.modelFromJson(j, afterTable(M, T, ops, om), om) };
     }
     return FV;
@@ -560,7 +602,7 @@
   .pl-ib.warn{border-color:#fca5a5;color:#b91c1c;background:#fef2f2}
   .pl-sb{padding:2px 12px 12px;border-top:1px dashed #e2e8f0}
   .pl-stage:not(.open) .pl-sh{cursor:pointer} .pl-stage:not(.open) .pl-sh:hover{background:#fafbff} .pl-stage.peek{border-color:#a5b4fc}
-  .pl-ro b{color:#0e7490}
+  .pl-ro b{color:#0e7490} .pl-chg{display:inline-block;font-size:11px;font-weight:600;color:#92400e;background:#fef3c7;border-radius:6px;padding:1px 6px}
   .pl-in{display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center;margin:8px 0} .pl-in label{font-size:12px;color:#475569;font-weight:600}
   .pl-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px} .pl-chips button{border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:3px 8px;font-size:11.5px;cursor:pointer;color:#334155}
   .pl-chips button.on{border-color:#818cf8;background:#eef2ff;color:#3730a3;font-weight:700}
@@ -640,12 +682,13 @@
       const peek = PS.peek === si;
       h += '<div class="pl-stage' + (peek ? ' peek' : '') + '"><div class="pl-sh" data-plp="' + si + '" title="' + (peek ? 'Свернуть' : 'Показать услуги этапа') + '"><div class="pl-pt"><div class="pl-pn">' + esc(nShown) + (s.after && k > 0 ? ' · ≈ через ' + esc(s.after) : '') + '</div><b>' + esc(stageName(s, c)) + '</b>' +
         (s.prov && s.prov.any ? '<div class="pl-pm">' + badge('ok', s.prov.done === s.prov.n ? '✓ выполнен' : 'оказано строк: ' + s.prov.done + ' из ' + s.prov.n) + '</div>' : '') +
-        (s.ro ? '<div class="pl-pm">' + (s.changed ? badge('warn', 'изменён в SQNS вручную — только просмотр') : s.loose ? '' : badge('warn', 'только просмотр')) + '</div>' : c.bad ? '<div class="pl-pm">' + badge('bad', 'есть незаполненные поля') + '</div>' : '') +
+        (s.ro ? '<div class="pl-pm">' + (s.exec ? '<span class="pl-chg">изменён при выполнении' + (s.chg.length ? ': ' + esc(s.chg.map((c) => (c.t && c.t.length ? c.t.map(FMT).join(', ') + ' — ' : '') + c.was + ' → ' + c.now).join('; ')) : '') + '</span>'
+          : s.changed ? badge('warn', 'изменён в SQNS вручную — только просмотр') : s.loose ? '' : badge('warn', 'только просмотр')) + '</div>' : c.bad ? '<div class="pl-pm">' + badge('bad', 'есть незаполненные поля') + '</div>' : '') +
         '</div><div><div class="pl-ps">' + (c && c.missing ? '…' : rub(sum)) + '</div><div class="pl-act" style="margin-top:6px">' +
         (s.ro || s.loose ? '' : '<button class="pl-ib" data-pls="' + si + '" title="Изменить"' + (B || openSi >= 0 ? ' disabled' : '') + '>✎</button>') +
         (!s.loose ? '<button class="pl-ib" data-plu="' + si + '" title="Выше"' + (canMove && k > 0 && ch[k - 1].sq ? '' : ' disabled') + '>↑</button><button class="pl-ib" data-pld="' + si + '" title="Ниже"' + (canMove && k < ch.length - 1 && ch[k + 1].sq ? '' : ' disabled') + '>↓</button>' : '') +
         (s.loose ? '' : '<button class="pl-ib del' + (conf ? ' warn' : '') + '" data-plx="' + si + '" title="Удалить этап"' + (B || openSi >= 0 ? ' disabled' : '') + '>' + (conf ? 'Удалить?' : '🗑') + '</button>') +
-        '</div></div></div>' + (peek ? '<div class="pl-sb pl-ro">' + peekRows(s, c).map((x) => '<div><span>' + esc(x.name) + (x.teeth.length ? ' <b>' + x.teeth.map(FMT).join(', ') + '</b>' : '') + (x.qty !== 1 ? ' × ' + x.qty : '') + (x.provided ? ' ' + badge('ok', 'оказано') : '') + '</span><span>' + (x.sum == null ? '…' : rub(x.sum)) + '</span></div>').join('') + '</div>' : '') + '</div>';
+        '</div></div></div>' + (peek ? '<div class="pl-sb pl-ro">' + peekRows(s, c).map((x) => '<div><span>' + esc(x.name) + (x.teeth.length ? ' <b>' + x.teeth.map(FMT).join(', ') + '</b>' : '') + (x.qty !== 1 ? ' × ' + x.qty : '') + (x.provided ? ' ' + badge('ok', 'оказано') : '') + (x.chg ? ' <span class="pl-chg">изменено при выполнении, было «' + esc(x.chg.was) + '»</span>' : '') + '</span><span>' + (x.sum == null ? '…' : rub(x.sum)) + '</span></div>').join('') + '</div>' : '') + '</div>';
     });
     if (openSi < 0) h += '<button class="pl-add" data-pl="stage"' + (B ? ' disabled' : '') + '>＋ Добавить этап</button>';
     if (PS.stages.length) h += '<div class="pl-tot"><span>' + (PS.discount || PS.discMixed ? 'Сумма без скидки' : 'Итого по плану') + '</span><span>' + (missing ? '…' : rub(total)) + '</span></div>';
@@ -785,6 +828,6 @@
   function leave() { E.leave(); }
 
   // для печати (print.js): план и карточка пациента на странице
-  const sq = { tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, joinComment, cutPrep, fpItems, perTooth, isSvc, planFormulas, addPlanItem, savePlan, showPlanTab };
+  const sq = { freshProv, tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, joinComment, cutPrep, fpItems, perTooth, isSvc, planFormulas, addPlanItem, savePlan, showPlanTab };
   globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, perTooth, provOf, MARK, reset: () => { PS = null; ACT = null; } } };
 })();

@@ -254,6 +254,29 @@
     } finally { BUSYW = false; }
   }
 
+  // подготовка с нуля удаляется целиком — вместе со служебным планом SQNS, в котором она хранилась.
+  // Удаление — штатной функцией SQNS (offTreatmentPlan, как кнопка удаления плана); план сначала выбирается,
+  // чтобы функция, берущая выбранный план, и функция, берущая план аргументом, удалили один и тот же план.
+  async function dropSys(plan) {
+    if (!isSys(plan)) throw new Error('Это не служебный план');
+    const tab = tabScope(); if (!tab) throw new Error('Откройте карточку пациента');
+    await showPlanTab();
+    if (!(formScope() && getF(formScope()) && getF(formScope()).id === plan.id)) { tab.selectTreatmentPlan(plan.__id__); applyRoot(tab); await waitForm((f) => f.id === plan.id, 6000); }
+    const fs = formScope(), f = fs && getF(fs);
+    if (!f || f.id !== plan.id) throw new Error('Служебный план не открылся в SQNS — удалите его вручную на вкладке «Планы лечения»');
+    const sc = [fs, tab].map((x) => x && up(x, 'offTreatmentPlan')).find(Boolean);
+    if (!sc) {   // функции нет — хотя бы убрать подготовку, план удалить вручную
+      await write((R) => { R.__drop = true; }, { allowSwitch: true, plan });
+      throw new Error('Подготовка удалена, а служебный план «' + SYS_TITLE + '» удалите вручную в SQNS (функция удаления плана не найдена)');
+    }
+    const obj = visiblePlans(tab).find((x) => x.id === plan.id) || plan;
+    sc.offTreatmentPlan(obj); applyRoot(sc);
+    const gone = () => !visiblePlans(tabScope() || tab).some((x) => x.id === plan.id && (x.visible === undefined || +x.visible !== 0) && x.visible !== false);
+    for (let i = 0; i < 60 && !gone(); i++) await sleep(150);
+    if (!gone()) throw new Error('SQNS не подтвердил удаление служебного плана — проверьте вкладку «Планы лечения» (возможно, ждёт подтверждения)');
+    const k = (plan.id || plan.__id__) + ''; delete PCM[k];
+  }
+
   /* ---------------- отметки из «Услуг» ---------------- */
   // lines — строки сценария (id услуги, зубы); teeth — зубы сценария (если у строки зубов нет)
   function matches(lines, teeth) {
@@ -632,6 +655,7 @@
       if (a === 'newprep') { const c = cur(); if (!c) return; PP.delConf = false;
         run(API, () => write((R, who) => { R.closed = { d: today(), by: who.n }; }, { allowSwitch: true, plan: c.plan }), 'Подготовка закрыта и перенесена в прошлые — создайте новую из плана лечения или с нуля'); return; }
       if (a === 'del') { const c = cur(); if (!c) return; if (!PP.delConf) { PP.delConf = true; rr(); return; } PP.delConf = false;
+        if (isSys(c.plan)) { run(API, () => dropSys(c.plan), 'Подготовка удалена вместе со служебным планом'); return; }
         run(API, () => write((R, who) => { if ((R.arch || []).length) Object.assign(R, { items: [], note: '', closed: { d: today(), by: who.n }, del: true }); else R.__drop = true; }, { allowSwitch: true, plan: c.plan }), 'Подготовка удалена'); return; }
     });
   }

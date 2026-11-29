@@ -58,7 +58,10 @@
   const key = (x) => { const n = norm(x); return JSON.stringify([n.root, n.car, n.pulp, n.perio, n.fill, n.endo, n.post, n.core, n.cons ? n.cons.k : null, n.cons ? n.cons.m || null : null]); };
   let F = null;            // { t, links, base, baseLinks, anchor, src: { j, comp }, ok, why }
   let H = { past: [], fut: [] };
-  let MSG = '', MENU = null, DONE = null, BUSY = false;
+  let MSG = '', MENU = null, DONE = null, BUSY = false, WIPE = null;
+  // MODE — какая вкладка рисуется: 'prim' — «Первичный приём» (формула + поля «Анамнеза»), 'formula' — «Зубная формула»
+  // (текущая формула: смотреть, менять, печатать; поля «Анамнеза» не трогаются). REFILL — «Первичный приём» открыт на правку
+  let MODE = 'prim', REFILL = false;
   const get = (t) => (F.t[t] = F.t[t] || blank());
   const peek = (t) => (F && F.t[t]) || blank();
   const hasFix = (x) => !!(x.cons && (x.cons.k === 'crown' || x.cons.k === 'pont'));
@@ -115,7 +118,7 @@
     if (x.root === 'impl' && parts.length) x.cons = parts.some((p) => /^(К|ИК)(\s|$)/i.test(p)) ? (x.cons && x.cons.k === 'crown' ? x.cons : { k: 'crown' }) : null;
   }
   function load(API) {
-    H = { past: [], fut: [] }; MENU = null; DONE = null;
+    H = { past: [], fut: [] }; MENU = null; DONE = null; WIPE = null;
     const fx = FXo(), comp = fx && fx.fComp(), j = comp && fx.fJson(comp);
     F = { t: {}, links: {}, base: {}, baseLinks: {}, anchor: null, src: { comp, j }, ok: !!j };
     if (!j) { const pg = API && API.page && API.page(); F.src.j = (pg && pg.formula && pg.formula.permanentTeeth) ? pg.formula : null; }
@@ -488,6 +491,7 @@
       } else if (allOps().length) res.msg.push('зубная формула на странице не найдена — в неё не внесено');
       // 2. «Анамнез»
       const C = anamChanges();
+      if (MODE === 'formula') C.fields = [];   // во вкладке «Зубная формула» поля «Анамнеза» не пишутся, только таблица формулы
       let prevA = null, s = null;
       if (C.fields.length || C.cells.length) {
         s = await ensureAnam();
@@ -561,6 +565,19 @@
     });
   }
 
+  // формула уже внесена в медзапись? — ищем таблицу формулы (строка 18…28 / 48…38) в дневниках пациента
+  const FTAB_RE = /<table[\s\S]*?>\s*18\s*<\/td>[\s\S]*?>\s*48\s*<\/td>/;
+  function diaryDates(pg) {
+    const out = [], hit = (j) => (j.journalItems || []).some((it) => FTAB_RE.test(String(it.content || '')));
+    ((pg && pg.history && pg.history.visits) || []).forEach((v) => (v.journals || []).forEach((j) => { if (hit(j)) out.push(j.startDate || v.date || v.startDate || ''); }));
+    ((pg && pg.visitJournals) || []).forEach((j) => { if (hit(j)) out.push(j.startDate || ''); });
+    return [...new Set(out.map((d) => String(d || '').split(' ')[0]))];
+  }
+  function wipeAll() { remember(); ALL.forEach((t) => { F.t[t] = blank(); }); F.links = {}; F.anchor = null; WIPE = null; }
+  const wipeHtml = () => !WIPE ? '' : '<div class="fwipe"><b>⚠️ Эта формула уже внесена в медзапись' + (WIPE.dates.filter(Boolean).length ? ' (дневник от ' + esc(WIPE.dates.filter(Boolean).join(', ')) + ')' : '') + '.</b> ' +
+    'Уверены, что хотите очистить формулу? Все зубы станут интактными; в SQNS и «Анамнез» это попадёт только после «Записать». Таблица в уже сделанной медзаписи не изменится.' +
+    '<div class="fwb"><button class="btn sec2" data-fwipe="no">Отмена</button><button class="btn dang" data-fwipe="yes">Да, очистить</button></div></div>';
+
   /* ---------------- панель ---------------- */
   function palette() {
     const cell = (b) => {
@@ -600,8 +617,12 @@
       return '<div class="pf"><div class="lb">' + esc(f.l) + '<span class="sp"></span>' + src + repl + reset + '</div>' + chips + '<textarea data-ff="' + f.k + '" placeholder="—">' + esc(v) + '</textarea></div>';
     }).join('') + (A ? '' : '<div style="margin-top:4px">' + badge('warn', 'карточка пациента не найдена — поля запишутся, когда откроется «Общая информация»') + '</div>');
   }
-  function render(API) {
+  // «Первичный приём» уже заполнен: в «Анамнезе» карточки есть хоть одно поле
+  function filled() { const A = anamData(); return !!A && FIELDS.some((f) => String(A[f.k] == null ? '' : A[f.k]).trim()); }
+  function render(API, mode) {
+    MODE = mode === 'formula' ? 'formula' : 'prim';
     if (!F) load(API);
+    if (MODE === 'prim' && !REFILL && !DONE && filled()) return renderPrimView(API);
     let h = '';
     const fx = FXo(), comp = fx && fx.fComp(), hasVisit = !!document.querySelector('[ng-controller="VisitFormController"]');
     const iss = [];
@@ -620,11 +641,14 @@
       '<span><i style="background:' + TD.COL.fill[0] + ';border-color:' + TD.COL.fill[1] + '"></i>пломба</span><span><i style="background:' + TD.COL.car + ';border-color:' + TD.COL.car + ';border-radius:50%"></i>кариес</span>' +
       '<span><i style="background:' + TD.COL.pulp + ';border-color:#7f1d1d;border-radius:50%"></i>пульпит</span><span><i style="border:2px solid ' + TD.COL.perio + ';border-radius:50%;background:#fff"></i>периодонтит</span>' +
       '<span><i style="background:' + TD.COL.endo + ';border-color:' + TD.COL.endo + ';width:4px"></i>эндо</span><span><i style="background:#4f46e5;border-color:#4f46e5;border-radius:50%;width:8px;height:8px"></i>изменено</span></div>';
-    h += '<div class="sec"><h2>Зубная формула</h2><div class="card">' + palette() + hint + msg + '<div class="fwrap">' + svg() + '</div>' + leg + menuHtml() + '</div></div>';
+    const empty = ALL.every((t) => key(F.t[t]) === key(blank())) && !Object.keys(F.links).length;
+    const clr = F.src.j ? '<div class="fclr"><button class="link" data-fwipe="ask"' + (empty ? ' disabled title="Формула уже пустая"' : ' title="Все зубы — интактные"') + '>🗑 Очистить формулу</button></div>' : '';
+    h += '<div class="sec"><h2>Зубная формула</h2><div class="card">' + palette() + hint + msg + '<div class="fwrap">' + svg() + '</div>' + leg + clr + wipeHtml() + menuHtml() + '</div></div>';
     // что изменится
     const ch = F.src.j && fx ? fx.formulaChanges(F.src.j, allOps()) : [];
     const T = ch.length && fx ? fx.changesText(F.src.j, ch, API) : [];
     const C = anamChanges();
+    if (MODE === 'formula') C.fields = [];
     const onlyMat = changedTeeth().filter((t) => sqnsKey(F.t[t]) === sqnsKey(F.base[t]));
     h += '<div class="sec"><h2>Будет записано</h2><div class="card">' +
       (T.length ? '<div class="flbl">В зубную формулу SQNS</div><div class="fdiff">' + fx.fDiffH(T) + '</div>' : '<div class="hint" style="margin:0">Зубная формула SQNS: без изменений' + (onlyMat.length ? ' (материал ' + fmtL(onlyMat) + ' — только в «Анамнез»)' : '') + '</div>') +
@@ -632,12 +656,25 @@
       (C.fields.length || C.cells.length ? (C.fields.length ? 'поля: ' + C.fields.map((f) => f.l.toLowerCase()).join(', ') : '') + (C.cells.length ? (C.fields.length ? '; ' : '') + 'таблица формулы: ' + C.cells.length + ' ' + (C.cells.length === 1 ? 'клетка' : 'клеток') : '') : 'без изменений') + '</div>' +
       (DONE && DONE.fText && DONE.fText.length ? '<div class="flbl" style="margin-top:8px">Внесено в формулу</div><div class="fdiff">' + fx.fDiffH(DONE.fText) + '</div>' : '') + '</div></div>';
     // анамнез
-    h += '<div class="sec"><h2>Анамнез · карточка пациента</h2><div class="card">' + fieldsHtml() + '<details class="flegd"><summary>Буквы в таблице формулы</summary><div class="hint">' + esc(LEGEND_TXT) + '</div></details></div></div>';
+    if (MODE === 'formula') C.fields = [];
+    else h += '<div class="sec"><h2>Анамнез · карточка пациента</h2><div class="card">' + fieldsHtml() + '<details class="flegd"><summary>Буквы в таблице формулы</summary><div class="hint">' + esc(LEGEND_TXT) + '</div></details></div></div>';
+    if (MODE === 'formula' && F.src.j) h = '<div class="sec"><div class="card"><div class="hint" style="margin:0">' + esc(descr() || 'В формуле нет отметок.') + '</div></div></div>' + h;
+    if (MODE === 'prim' && REFILL) h = '<div class="sec"><div class="card pp-pend"><b>Перезаполнение первичного приёма</b><div class="hint" style="margin:4px 0 0">Поля «Анамнеза» и формула — как при первом приёме. <button class="link" data-fview="1">Отмена — к просмотру</button></div></div></div>' + h;
     const nothing = !ch.length && !C.fields.length && !C.cells.length;
     const foot = (DONE ? '<div class="ftnote">✓ Записано. Формулу сохраните кнопкой «Сохранить» в визите; «Анамнез» уже сохранён.</div><button class="btn sec2" id="fundo"' + (BUSY ? ' disabled' : '') + '>↶ Отменить запись</button>' : '') +
-      (globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) && F.src.j ? '<button class="btn sec2" id="fprint" title="Печать зубной формулы">🖨</button>' : '') +
-      '<button class="btn pri" id="fwrite"' + (BUSY || nothing || !F.src.j ? ' disabled' : '') + '>' + (BUSY ? 'Записываю…' : nothing ? 'Изменений нет' : 'Записать в формулу и «Анамнез»') + '</button>';
+      (MODE === 'formula' && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) && F.src.j ? '<button class="btn sec2" id="fprint" title="Печать зубной формулы">🖨 Печать</button>' : '') +
+      '<button class="btn pri" id="fwrite"' + (BUSY || nothing || !F.src.j ? ' disabled' : '') + '>' + (BUSY ? 'Записываю…' : nothing ? 'Изменений нет' : MODE === 'formula' ? 'Записать в формулу' : 'Записать в формулу и «Анамнез»') + '</button>';
     return { body: h, foot };
+  }
+  // «Первичный приём» после заполнения: только просмотр — схема и поля «Анамнеза» текстом; «Перезаполнить» — правка как раньше
+  function renderPrimView(API) {
+    const A = anamData() || {};
+    let h = '<div class="sec"><h2>Зубная формула</h2><div class="card">' + (F.src.j ? '<div class="fwrap">' + staticSvg({ t: F.t, links: F.links }) + '</div><div class="hint" style="margin:6px 2px 0">' + esc(descr() || 'В формуле нет отметок.') + '</div>' : '<div class="hint">Зубная формула пациента не найдена</div>') +
+      '<div class="hint" style="margin:8px 2px 0">Посмотреть, изменить и распечатать текущую формулу — кнопка «Зубная формула».</div></div></div>';
+    h += '<div class="sec"><h2>Анамнез · карточка пациента</h2><div class="card">' + FIELDS.map((f) => { const v = String(A[f.k] == null ? '' : A[f.k]).trim();
+      return '<div class="pf"><div class="lb">' + esc(f.l) + '</div><div class="hv">' + (v ? esc(v).replace(/\n/g, '<br>') : '<span class="muted">—</span>') + '</div></div>'; }).join('') + '</div></div>';
+    void API;
+    return { body: h, foot: '<span class="hint" style="flex:1">Первичный приём заполнен</span><button class="btn sec2" id="fformula">🦷 Зубная формула</button><button class="btn pri" id="frefill">✎ Перезаполнить</button>' };
   }
 
   // протяжка кистью по ряду: первый зуб решает — ставим или снимаем
@@ -700,6 +737,17 @@
     on('[data-fredo]', 'click', () => { if (!H.fut.length) return; H.past.push(snap()); restoreSnap(H.fut.pop()); API.rerender(); });
     on('[data-fclr]', 'click', () => { remember(); F.t = clone(F.base); F.links = clone(F.baseLinks); F.anchor = null; API.rerender(); });
     on('[data-fanc]', 'click', () => { F.anchor = null; API.rerender(); });
+    on('[data-fwipe]', 'click', (e) => {
+      const a = e.currentTarget.dataset.fwipe;
+      if (a === 'no') WIPE = null;
+      else if (a === 'yes') wipeAll();
+      else {
+        let pg = null; try { pg = API.freshPage ? API.freshPage() : API.page && API.page(); } catch (x) { /* */ }
+        const dates = diaryDates(pg);
+        if (dates.length) WIPE = { dates }; else wipeAll();
+      }
+      API.rerender();
+    });
     // поля «Анамнеза»
     on('[data-ff]', 'input', (e) => { const k = e.target.dataset.ff; const st = FS[k]; st.v = e.target.value; st.src = 'user'; });
     on('[data-ff]', 'change', () => API.rerender());
@@ -715,6 +763,9 @@
     const w = P.querySelector('#fwrite'); if (w) w.onclick = () => doWrite(API);
     const u = P.querySelector('#fundo'); if (u) u.onclick = () => doUndo(API);
     const pr = P.querySelector('#fprint'); if (pr) pr.onclick = () => printNow(API);
+    const rf = P.querySelector('#frefill'); if (rf) rf.onclick = () => { REFILL = true; API.rerender(); };
+    on('[data-fview]', 'click', () => { REFILL = false; reload(API); API.rerender(); });
+    const fo = P.querySelector('#fformula'); if (fo) fo.onclick = () => { if (API.openFormula) API.openFormula(); };
     const fit = (t) => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; };
     P.querySelectorAll('textarea[data-ff]').forEach((t) => { fit(t); t.addEventListener('input', () => fit(t)); });
   }
@@ -723,8 +774,8 @@
     MENU = { t, x: Math.max(8, Math.min(x + 6, window.innerWidth - W - 8)), y: Math.max(8, Math.min(y + 6, window.innerHeight - Hh - 8)) };
   }
   // вход на вкладку: формулу читаем заново (если ничего не правили)
-  function leave() { MENU = null; DRAG = null; }
-  function reload(API) { F = null; load(API); }
+  function leave() { MENU = null; DRAG = null; WIPE = null; }
+  function reload(API) { F = null; REFILL = false; load(API); }
   const fresh = () => !F || (!changedTeeth().length && !DONE && !H.past.length);
 
   const CSS = `
@@ -741,6 +792,10 @@
   .fmi{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:8px;padding:5px 8px;font-size:12.5px;color:#334155;cursor:pointer}
   .fmi:hover{background:#eef2ff;color:#3730a3} .fmi.on{color:#3730a3;font-weight:700} .fmi.sub{padding-left:22px;font-size:12px;color:#475569}
   .fch{margin-bottom:5px} .fch .chip{padding:4px 8px;font-size:11.5px}
+  .fclr{display:flex;justify-content:flex-end;margin-top:4px} .fclr .link{color:#b91c1c} .fclr .link:disabled{color:#94a3b8;cursor:default}
+  .fwipe{margin-top:6px;padding:9px 11px;border:1px solid #fca5a5;background:#fef2f2;border-radius:10px;font-size:12.5px;line-height:1.45;color:#7f1d1d}
+  .fwb{display:flex;justify-content:flex-end;gap:6px;margin-top:8px} .fwb .btn{flex:none;padding:7px 12px}
+  .btn.dang{background:#dc2626;color:#fff;border-color:#dc2626}
   .flegd{margin-top:6px} .flegd summary{font-size:11.5px;color:#4f46e5;cursor:pointer;font-weight:600}
   `;
 

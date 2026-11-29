@@ -68,6 +68,7 @@
     let f = await settled(p.id, 2500);
     if (!f) { await sq.loadSqnsPlan(p); f = await settled(p.id, 6000); await V().visit.showVisitTab(); }
     if (!f) throw new Error('План не открылся в SQNS');
+    try { if (sq.freshProv) await sq.freshProv(f); } catch (e) { /* остаются цифры формы */ }
     return f;
   }
   // строки плана, уже вставленные в этот визит, но визит ещё не сохранён (SQNS их пока не посчитал)
@@ -89,15 +90,17 @@
     const sq = PV().sq, pend = pendingOf(), R = sq.splitComment(f.comment).recipe, rs = R && Array.isArray(R.stages) ? R.stages : [];
     const mk = (it) => {
       const teeth = (it.teeth || []).map(String).sort(), qty = +it.qty || 0, prov = +it.providedQty || 0, pd = pend[it.id] || 0;
-      return { id: it.id, sid: +it.serviceID, name: shortName(it.name || (it.service || {}).name), teeth, qty, prov, pend: pd, rem: Math.max(0, qty - prov - pd),
+      return { id: it.id, sid: +it.serviceID, name: shortName(it.name || (it.service || {}).name), code: V().plan.normCode(it.name || (it.service || {}).name || ''), teeth, qty, prov, pend: pd, rem: Math.max(0, qty - prov - pd),
         per: teeth.length && qty > 0 && qty % teeth.length === 0 && !AREA_SVC.includes(+it.serviceID) ? qty / teeth.length : 0,
         price: r2(it.price), cur: it.service && it.service.price != null ? r2(it.service.price) : null, service: it.service || null, raw: pick(it, IT_KEYS) };
     };
     const groups = groupsOf(f);
     groups.forEach((g, k) => {
       const r = g.loose ? null : rs[k];
-      g.blocks = r && !r.ro && Array.isArray(r.blocks) && r.fp === sq.fpItems(g.src) ? r.blocks : null;   // этап собран здесь и не правился в SQNS
-      g.items = g.src.map(mk); g.items.forEach((it) => { it.gk = g.key; }); delete g.src;
+      const fp = sq.fpItems(g.src);
+      g.blocks = r && !r.ro && Array.isArray(r.blocks) && (r.fp === fp || r.fpx === fp) ? r.blocks : null;   // этап собран здесь и не правился в SQNS (или изменён при выполнении)
+      g.chg = (r && r.chg) || [];
+      g.items = g.src.map(mk); g.items.forEach((it) => { it.gk = g.key; it.chg = g.chg.find((c) => c.id != null && String(c.id) === String(it.id)) || null; }); delete g.src;
     });
     return { id: f.id, __id__: f.__id__, title: f.title || 'План лечения', applied: !!+f.applied, fixed: !!f.fixedPriceItems, raw: pick(f, PL_KEYS), groups };
   }
@@ -240,7 +243,8 @@
     }
     if (R && Array.isArray(R.stages)) {
       let ch = false;
-      groupsOf(f).forEach((g, k) => { const r = R.stages[k]; if (g.loose || !r || r.ro || r.fp !== fpBefore[k]) return; const nf = sq.fpItems(g.src); if (nf !== r.fp) { r.fp = nf; ch = true; } });
+      groupsOf(f).forEach((g, k) => { const r = R.stages[k]; if (g.loose || !r || r.ro) return; const nf = sq.fpItems(g.src);
+        if (r.fp === fpBefore[k] && nf !== r.fp) { r.fp = nf; ch = true; } else if (r.fpx && r.fpx === fpBefore[k] && nf !== r.fpx) { r.fpx = nf; ch = true; } });
       if (ch) f.comment = sq.joinComment(sp.user, R) + (prep ? '\n' + prep : '');
     }
     if (fs.$emit) fs.$emit('formSetChanged', true);
@@ -343,57 +347,171 @@
   // строки сценария → строки плана этапа. Строка с несколькими зубами, если в плане они отдельными строками,
   // уходит в визит строками по зубу. Строка плана с несколькими зубами, из которой берётся часть, — в split
   // (её нужно поделить в плане). Нет подходящей строки плана — «сверх плана» (без привязки).
-  function allocSync(items, L) {
-    const left = new Map(items.map((it) => [it, it.rem])), split = new Set(), st = new Map(), res = new Map(), homes = new Set();
-    const take = (l, c) => { if (c) { left.set(c, left.get(c) - (+l.qty || 0)); homes.add(c.gk); } (res.get(l.__src || l) || res.set(l.__src || l, []).get(l.__src || l)).push({ line: l, item: c || null }); return !!c; };
-    const mark = (l, r) => { const p = st.get(l); st.set(l, p == null ? r : p === r ? r : 'part'); };
+  function allocSync(items, L, opt) {
+    opt = opt || {};
+    const left = new Map(items.map((it) => [it, it.rem])), split = new Set(), res = new Map(), homes = new Set(), bump = new Map(), info = new Map();
+    const key = (l) => l.__src || l;
+    const push = (l, e) => { (res.get(key(l)) || res.set(key(l), []).get(key(l))).push(e); };
+    const take = (l, c) => {
+      if (c) {
+        const lq = +l.qty || 0, lf = Math.max(0, left.get(c));
+        // врач сделал больше, чем в плане (4 канала вместо 3): строка плана получит новое количество
+        if (opt.repl && lq > lf && c.teeth.length <= Math.max(1, (l.teeth || []).length)) { const nq = (bump.get(c) || c.qty) + (lq - lf); bump.set(c, nq); info.set(key(l), 'в плане станет × ' + nq + ' (было × ' + c.qty + ')'); }
+        left.set(c, left.get(c) - lq); homes.add(c.gk);
+      }
+      push(l, { line: l, item: c || null }); return !!c;
+    };
     const withTeeth = (L || []).filter((l) => (l.teeth || []).length), noTeeth = (L || []).filter((l) => !(l.teeth || []).length);
     // сначала зубные строки: по ним видно, к какому этапу относится работа
     withTeeth.forEach((l) => {
       const teeth = (l.teeth || []).map(String).sort(), cands = items.filter((it) => it.sid === +l.id && left.get(it) > 0);
       const exact = cands.find((it) => it.teeth.length === teeth.length && teeth.every((t) => it.teeth.includes(t)));
-      if (exact) { mark(l, take(l, exact) ? 'plan' : 'extra'); return; }
+      if (exact) { take(l, exact); return; }
       const parts = teeth.length > 1 && (+l.qty || 0) % teeth.length === 0 && !AREA_SVC.includes(+l.id) ? teeth.map((t) => Object.assign({}, l, { teeth: [t], qty: l.qty / teeth.length, __src: l })) : [l];
       parts.forEach((pl) => {
         const pt = pl.teeth.map(String);
         const c = cands.find((it) => left.get(it) > 0 && it.teeth.length === pt.length && pt.every((t) => it.teeth.includes(t)))
           || cands.find((it) => left.get(it) > 0 && pt.every((t) => it.teeth.includes(t)));
         if (c && c.teeth.length > pt.length && !c.prov && !c.pend && c.per) split.add(c.id);
-        mark(l, take(pl, c) ? 'plan' : 'extra');
+        take(pl, c);
       });
     });
     // строки «на визит» (приём, анестезия, швы) — к строкам того же этапа, если он понятен
     noTeeth.forEach((l) => {
       const cands = items.filter((it) => it.sid === +l.id && left.get(it) > 0 && !it.teeth.length);
       const c = cands.find((it) => homes.has(it.gk)) || cands[0] || null;
-      mark(l, take(l, c) ? 'plan' : 'extra');
+      take(l, c);
     });
-    const out = [];
-    (L || []).forEach((l) => (res.get(l) || []).forEach((e) => { if (e.line.__src) { e.line = Object.assign({}, e.line); delete e.line.__src; } out.push(e); }));
-    return { entries: out, split, status: st };
+    // замена: врач поменял услугу в блоке плана (класс пломбы, число каналов, вид анестезии) — строка визита без пары
+    // встаёт на место невыполненной строки плана с теми же зубами и похожим кодом (общие первые 3 части кода);
+    // строка плана потом меняется на сделанную услугу, этап закрывается
+    const repl = [];
+    if (opt.repl) {
+      const free = (it) => it.rem > 0 && left.get(it) === it.rem && !it.prov && !it.pend;
+      const sig = (a) => (a || []).map(String).sort().join('.');
+      (L || []).forEach((l) => (res.get(l) || []).forEach((e) => {
+        if (e.item) return;
+        const code = codeParts(e.line.code), ts = sig(e.line.teeth);
+        let best = null, bs = 0, bc = 0;
+        items.forEach((it) => {
+          if (!free(it) || sig(it.teeth) !== ts || it.sid === +e.line.id) return;
+          const c2 = codeParts(it.code), n = segMatch(code, c2), ch = charMatch(e.line.code, it.code);
+          if (n >= 3 && (n > bs || (n === bs && ch > bc))) { best = it; bs = n; bc = ch; }
+        });
+        if (!best) return;
+        e.item = best; e.repl = true; left.set(best, 0); homes.add(best.gk);
+        repl.push({ item: best, line: e.line });
+        info.set(l, 'заменит в плане «' + best.name + '»');
+      }));
+    }
+    // по зубам, с которыми работают сейчас, в блоке плана остаётся невыполненное
+    const work = new Set(); (L || []).forEach((l) => (l.teeth || []).forEach((t) => work.add(String(t))));
+    const rest = opt.repl ? items.filter((it) => it.rem > 0 && left.get(it) === it.rem && !it.prov && !it.pend && it.teeth.length && it.teeth.every((t) => work.has(t))) : [];
+    const st = new Map(), out = [];
+    (L || []).forEach((l) => {
+      const E2 = res.get(l) || [];
+      const ss = [...new Set(E2.map((e) => (!e.item ? 'extra' : e.repl || bump.has(e.item) ? 'repl' : 'plan')))];
+      st.set(l, ss.length === 1 ? ss[0] : ss.includes('extra') ? 'part' : 'repl');
+      E2.forEach((e) => { if (e.line.__src) { e.line = Object.assign({}, e.line); delete e.line.__src; } out.push(e); });
+    });
+    st.info = info; st.rest = rest;
+    return { entries: out, split, status: st, repl, bump: [...bump].map(([item, qty]) => ({ item, qty })), rest };
   }
+  const codeParts = (c) => String(c || '').split('.').filter(Boolean);
+  const segMatch = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; };
+  const charMatch = (a, b) => { a = String(a || ''); b = String(b || ''); let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; };
   // строки этапа блока; для позиции подготовки (gkey null) — строки всего плана
-  const groupFor = (P, LK) => (LK.gkey == null ? { key: null, items: [].concat(...P.groups.map((g) => g.items)) } : P.groups.find((g) => g.key === LK.gkey) || null);
+  const groupFor = (P, LK) => {
+    if (LK.gkey != null) return P.groups.find((g) => g.key === LK.gkey) || null;
+    if (LK.si != null) { const g = P.groups.filter((x) => !x.loose)[LK.si]; if (g) return g; }   // позиция подготовки — этап блока плана
+    return { key: null, items: [].concat(...P.groups.map((g) => g.items)) };
+  };
+  const replOk = (LK) => !!LK && (LK.block || LK.si != null);
   function curGroup(LK) {
     const fs = PV().sq.formScope(), f = fs && PV().sq.getF(fs);
     const P = f && f.id === LK.planId ? snap(f) : X && X.plan && X.plan.id === LK.planId ? X.plan : null;
     return P ? groupFor(P, LK) : null;
   }
   // для корзины «Услуг»: строка → 'plan' / 'extra' / 'part'
-  function preview(LK, L) { const g = curGroup(LK); if (!g) return null; return allocSync(g.items, L).status; }
+  function preview(LK, L) { const g = curGroup(LK); if (!g) return null; return allocSync(g.items, L, { repl: replOk(LK) }).status; }
   // перед добавлением: свежий план, при необходимости — деление строк плана по зубам (план сохраняется)
   async function allocate(LK, L) {
     ensure();
     const p = plansOf(tabQuick()).find((x) => x.id === LK.planId); if (!p) throw new Error('План лечения не найден в списке планов пациента');
     X.plan = snap(await openPlanForm(p));
     let g = groupFor(X.plan, LK); if (!g) throw new Error('Этап плана не найден — откройте блок из плана заново');
-    let A = allocSync(g.items, L);
+    const opt = { repl: replOk(LK) };
+    let A = allocSync(g.items, L, opt);
     if (A.split.size) {
       await splitAndRemap([...A.split].map((id) => { const it = g.items.find((x) => x.id === id); return { it, g: groupOf(it), teeth: it.teeth.slice(0, 1), qty: it.per, split: true, bad: false }; }));
-      g = groupFor(X.plan, LK); A = allocSync(g.items, L);
+      g = groupFor(X.plan, LK); A = allocSync(g.items, L, opt);
+    }
+    // изменения при выполнении: строки плана меняются на сделанные услуги (кол-во; лишнее — по выбору врача убирается),
+    // план сохраняется, строки визита привязываются уже к изменённым строкам — этап закрывается целиком
+    if (A.repl.length || A.bump.length || (LK.dropRest && A.rest.length)) {
+      await execChange(A, LK);
+      g = groupFor(X.plan, LK); if (!g) throw new Error('Этап плана не найден после изменения плана');
+      A = allocSync(g.items, L, opt);
     }
     LK.raw = X.plan.raw;
     return A.entries;
+  }
+  const today = () => { const d = new Date(), p2 = (n) => String(n).padStart(2, '0'); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear(); };
+  // строки плана → сделанные услуги. Отметка «изменено при выполнении» — в рецепте этапа (chg), отпечаток после
+  // изменения — fpx: этап во вкладке «План» показывается по строкам SQNS с жёлтой отметкой, а не «изменён вручную»
+  async function execChange(A, LK) {
+    const sq = PV().sq, tab = sq.tabScope();
+    const p = sq.visiblePlans(tab).find((x) => x.id === X.plan.id); if (!p) throw new Error('План не найден в списке планов пациента');
+    await sq.showPlanTab();
+    const fs0 = sq.formScope();
+    if (!(fs0 && sq.getF(fs0) && sq.getF(fs0).id === p.id)) { tab.selectTreatmentPlan(p.__id__); applyRoot(tab); }
+    if (!(await settled(p.id, 9000))) throw new Error('План не открылся в SQNS');
+    const fs = sq.formScope(), f = sq.getF(fs);
+    const sp = sq.splitComment(f.comment), R = sp.recipe, prep = sq.cutPrep(f.comment).prep;
+    const G0 = groupsOf(f), fpBefore = G0.map((g) => (g.loose ? null : sq.fpItems(g.src))), gi = {};
+    G0.forEach((g, k) => g.src.forEach((it) => { gi[String(it.id)] = k; }));
+    const RSEL = '[ng-controller="ServiceTreatmentPlanItemController"]', chg = [], d = today();
+    const byId = (id) => (f.treatmentPlanItems || []).find((x) => String(x.id) === String(id));
+    const rowOf = async (it) => { const row = await waitRow(RSEL, it); if (!row) throw new Error('Строка плана не найдена на странице'); return scopeOf(row); };
+    const setQty = (rs, it, q) => { it.qty = q; if (typeof rs.onQtyChange === 'function') rs.onQtyChange(); const qc = up(rs, 'itemQtyChanged'); if (qc) qc.itemQtyChanged(); if (typeof it.sync === 'function') { try { it.sync(); } catch (e) { /* */ } } };
+    for (const r of A.repl) {
+      const old = byId(r.item.id); if (!old || +old.providedQty > 0) throw new Error('Строка плана изменилась — откройте блок заново');
+      const rec = await V().plan.loadCard(+r.line.id); if (!rec) throw new Error('Не нашёл в SQNS услугу ' + (r.line.code || r.line.id));
+      const rs = await rowOf(old), teeth = (old.teeth || []).map(String).sort(), disc = old.discount, stg = old.stageID, was = shortName(old.name || (old.service || {}).name);
+      rs.serviceChanged(rec); applyRoot(rs);
+      if (old.stageID !== stg) old.stageID = stg;
+      if (teeth.length) { const ts = up(rs, 'setTeeth'); if (ts) ts.setTeeth(teeth); }
+      setQty(rs, old, +r.line.qty || 1);
+      if (disc != null) { old.discount = disc; if (typeof old.sync === 'function') { try { old.sync('discount'); } catch (e) { /* */ } } }
+      applyRoot(rs);
+      chg.push({ id: old.id, g: gi[String(old.id)], t: teeth, was, now: shortName(old.name || rec.name), d });
+    }
+    for (const b of A.bump) {
+      const old = byId(b.item.id); if (!old) continue;
+      const rs = await rowOf(old), q0 = +old.qty || 0; setQty(rs, old, b.qty); applyRoot(rs);
+      chg.push({ id: old.id, g: gi[String(old.id)], t: (old.teeth || []).map(String), was: shortName(old.name) + ' × ' + q0, now: '× ' + b.qty, d });
+    }
+    if (LK.dropRest) for (const it of A.rest) {
+      const old = byId(it.id); if (!old || +old.providedQty > 0 || (old.visitInfo || []).length) continue;
+      chg.push({ id: null, g: gi[String(old.id)], t: (old.teeth || []).map(String), was: shortName(old.name), now: 'убрано из плана', d });
+      fs.removeTreatmentPlanItemRow(old);
+    }
+    applyRoot(fs);
+    if (R && Array.isArray(R.stages)) {
+      groupsOf(f).forEach((g, k) => {
+        const r = R.stages[k]; if (g.loose || !r || r.ro) return;
+        const nf = sq.fpItems(g.src), mine = chg.filter((c) => c.g === k);
+        if (nf !== fpBefore[k] && (r.fp === fpBefore[k] || r.fpx === fpBefore[k])) r.fpx = nf;
+        if (mine.length) r.chg = (r.chg || []).concat(mine.map((c) => { const o = Object.assign({}, c); delete o.g; return o; }));
+      });
+      f.comment = sq.joinComment(sp.user, R) + (prep ? '\n' + prep : '');
+    }
+    if (fs.$emit) fs.$emit('formSetChanged', true);
+    applyRoot(fs);
+    try { await sq.savePlan(fs); }
+    catch (e) { throw new Error('План не сохранился (' + msg(e) + '). Проверьте план на вкладке «Планы лечения» SQNS — в визит ничего не добавлено'); }
+    X.plan = snap(sq.getF(sq.formScope() || fs));
+    LK.dropRest = false;
   }
   // строка визита из блока → ссылка на строку плана (+ цена из плана, если включено)
   function linkLine(NEW, it, LK) {
@@ -403,8 +521,8 @@
   }
   function banner(LK, API) {
     return '<div class="px-bn"><div class="px-bh"><span class="px-bt">🧩 Из плана «<b>' + esc(LK.planTitle) + '</b>»</span><button class="link" data-pxlk="back">К плану</button><button class="link" data-pxlk="off">Без привязки</button></div>' +
-      '<div class="hint">' + (LK.prep ? 'Позиция плана подготовки' : esc((LK.stage ? LK.stage + ' · ' : '') + 'блок «' + LK.block + '»') + (LK.done && LK.done.length ? ' · уже оказано: ' + esc(LK.done.map((t) => API.fmtTooth(t)).join(', ')) : '')) +
-      (LK.prep ? '. Строки привяжутся к плану; то, чего в нём нет, — вне плана лечения.' : '. Строки привяжутся к плану; то, чего нет в плане, — «сверх плана».') + '</div>' +
+      '<div class="hint">' + (LK.prep ? 'Позиция плана подготовки' + (LK.block ? ' · блок «' + esc(LK.block) + '» как в плане' : '') : esc((LK.stage ? LK.stage + ' · ' : '') + 'блок «' + LK.block + '»') + (LK.done && LK.done.length ? ' · уже оказано: ' + esc(LK.done.map((t) => API.fmtTooth(t)).join(', ')) : '')) +
+      (LK.prep && !LK.block ? '. Строки привяжутся к плану; то, чего в нём нет, — вне плана лечения.' : '. Строки привяжутся к плану. Поменяли услугу (класс пломбы, каналы) — строка плана заменится на сделанную, этап закроется.') + '</div>' +
       '<div class="px-fx"><button class="tg ' + (LK.fixed ? 'on' : '') + '" data-pxlk="fixed" id="pxlfx"></button><label for="pxlfx">Цены из плана</label><span class="hint">' + (LK.fixed ? 'как на момент плана' : 'по текущему прайсу') + '</span></div></div>';
   }
 
@@ -433,7 +551,8 @@
   .px-ck:hover:not(:disabled){border-color:#6366f1} .px-ck.on{background:#6366f1;border-color:#6366f1} .px-ck.ok{background:#22c55e;border-color:#22c55e} .px-ck:disabled{cursor:default}
   .px-rt{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px} .px-n{font-size:12.5px;color:#0f172a;line-height:1.35}
   .px-tt{display:flex;flex-wrap:wrap;gap:4px} .px-tt button.tchip{cursor:pointer;opacity:.55} .px-tt button.tchip.on{opacity:1;background:#e0e7ff;border-color:#818cf8;color:#3730a3}
-  .px-rt small{font-size:11.5px;color:#64748b} .px-rt small.ok{color:#15803d;font-weight:600}
+  .px-rt small{font-size:11.5px;color:#64748b} .px-rt small.ok{color:#15803d;font-weight:600} .px-rt small.px-chg,.px-chg{color:#92400e;background:#fef3c7;border-radius:6px;padding:1px 6px;font-weight:600;align-self:flex-start}
+  .px-rest{margin-top:8px;padding:8px 10px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;font-size:12.5px;color:#78350f} .px-rest .px-fx{margin-top:6px}
   .px-rr{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
   .px-pr{font-size:12.5px;font-weight:700;color:#334155;white-space:nowrap}
   .px-bl{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:8px 12px 2px;border-top:1px dashed #e2e8f0} .px-blt{font-size:11.5px;color:#64748b;font-weight:700;margin-right:2px}
@@ -486,7 +605,7 @@
       const ov = T.filter((t) => hit.some((l) => (l.teeth || []).map(String).includes(t))).length;
       if (!best || ov > best.ov) best = { key: planId + ':' + si + ':' + bi, json: b, scn: st.scn, ov, trim: (MAIN_SCN[k] || []).includes(st.scn) };
     }));
-    return best ? { key: best.key, json: best.json, scn: best.scn, trim: best.trim } : null;
+    return best ? { key: best.key, json: best.json, scn: best.scn, trim: best.trim, si: +best.key.split(':')[1] } : null;
   }
   function planBtn(p) {
     return '<button class="pl-plan" data-pxp="' + esc(p.__id__) + '"' + (X.busy ? ' disabled' : '') + '><span class="pl-pt"><b>' + esc(p.title || 'Без названия') + '</b><small>' + esc(p.dateFormatted || '') + '</small></span>' +
@@ -510,7 +629,8 @@
     const pr = priceOf(it), diff = it.cur != null && Math.abs(it.cur - it.price) > 0.004;
     return '<div class="px-r' + (dis ? ' dis' : '') + '"><button class="px-ck' + (full ? ' ok' : on ? ' on' : '') + '" data-pxck="' + esc(it.id) + '"' + (dis || X.busy ? ' disabled' : '') + ' title="' + (dis ? (full ? 'Оказано' : 'Уже в визите') : on ? 'Убрать' : 'Добавить в визит') + '">' + (full || on ? '✓' : '') + '</button>' +
       '<div class="px-rt"><span class="px-n">' + esc(it.name) + '</span>' + teeth + (st.length ? '<small class="' + (full ? 'ok' : '') + '">' + esc(st.join(' · ')) + '</small>' : '') + need +
-      (diff ? '<small>в плане ' + rub(it.price) + ' · по прайсу ' + rub(it.cur) + '</small>' : '') + '</div>' +
+      (diff ? '<small>в плане ' + rub(it.price) + ' · по прайсу ' + rub(it.cur) + '</small>' : '') +
+      (it.chg ? '<small class="px-chg">изменено при выполнении ' + esc(it.chg.d || '') + ': было «' + esc(it.chg.was) + '»</small>' : '') + '</div>' +
       '<div class="px-rr">' + qty + '<span class="px-pr">' + (on || !dis ? (q !== 1 ? '× ' + q + ' · ' : '') + rub(pr * q) : '') + '</span></div></div>';
   }
   function groupH(g, API) {

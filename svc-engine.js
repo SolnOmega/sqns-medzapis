@@ -665,9 +665,13 @@
         return '<div class="cl' + (l.skip ? ' skip' : '') + '"><div><div class="cd">' + esc(l.code) + '</div>' + esc(l.name) +
           ((l.teeth || []).length ? ' ' + l.teeth.slice().sort().map((t) => '<span class="tchip">' + API.fmtTooth(t) + '</span>').join(' ') : '') +
           (l.skip ? ' ' + badge('ok', l.skip) : l.dup ? ' ' + badge('warn', 'такая строка уже есть') : '') +
-          (LS && LS.get(l) ? ' ' + (LS.get(l) === 'plan' ? badge('ok', 'из плана') : LK.prep ? '<span class="pp-out">' + (LS.get(l) === 'part' ? 'частично вне плана лечения' : 'вне плана лечения') + '</span>'
+          (LS && LS.get(l) ? ' ' + (LS.get(l) === 'plan' ? badge('ok', 'из плана') : LS.get(l) === 'repl' ? '<span class="px-chg">' + esc((LS.info && LS.info.get(l)) || 'изменит строку плана') + '</span>'
+            : LK.prep ? '<span class="pp-out">' + (LS.get(l) === 'part' ? 'частично вне плана лечения' : 'вне плана лечения') + '</span>'
             : LS.get(l) === 'part' ? badge('warn', 'частично сверх плана') : badge('warn', 'сверх плана')) : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
-      }).join('') + '<div class="tot"><span>Итого</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') + '</div></div>';
+      }).join('') + '<div class="tot"><span>Итого</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') +
+        (LS && Array.from(LS.values()).includes('repl') ? '<div class="hint" style="margin:6px 0 0">Жёлтое — сделано не так, как в плане: строка плана заменится на сделанную услугу, этап закроется; в плане она будет отмечена «изменено при выполнении».</div>' : '') +
+        (LS && LS.rest && LS.rest.length ? '<div class="px-rest">В плане по этим зубам остаётся невыполненным: ' + esc(LS.rest.map((it) => it.name + (it.teeth.length ? ' ' + it.teeth.map(API.fmtTooth).join(', ') : '')).join('; ')) +
+          '<div class="px-fx"><button class="tg ' + (LK.dropRest ? 'on' : '') + '" data-pxlk="drop" id="pxdrop"></button><label for="pxdrop">Убрать из плана — делать не будем</label></div></div>' : '') + '</div></div>';
       // план подготовки: какие позиции отметятся выполненными (по услугам и зубам)
       if (!SS.done && !PL) {
         const PM = prepMatches();
@@ -701,10 +705,11 @@
   function bind(P, API) {
     if (!CTX.plan && PX() && PX().active()) { PX().bind(P, API); return; }
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
-    const touch = (k) => { SS.touched[k] = 1; };
+    // поле с resetOn: ['k'] снова считается само, когда врач меняет поле k (балка — по количеству имплантатов)
+    const touch = (k) => { SS.touched[k] = 1; const sc = scnById(SS.scn); if (sc) sc.params.forEach((pr) => { if ((pr.resetOn || []).includes(k)) delete SS.touched[pr.key]; }); };
     on('[data-pxopen]', 'click', () => { if (PX()) PX().open(API); });
     on('[data-pxlk]', 'click', (e) => { const a = e.currentTarget.dataset.pxlk, LK = linked(); if (!LK) return;
-      if (a === 'off') LINK = null; else if (a === 'fixed') LK.fixed = !LK.fixed; else if (a === 'back') { LINK = null; if (PX()) { PX().open(API); return; } }
+      if (a === 'off') LINK = null; else if (a === 'fixed') LK.fixed = !LK.fixed; else if (a === 'drop') LK.dropRest = !LK.dropRest; else if (a === 'back') { LINK = null; if (PX()) { PX().open(API); return; } }
       API.rerender(); });
     const re = () => { autoParams(SS); API.rerender(); };
     // зубы поменялись — анестезия снова считается по зубам (ручная правка карпул действует до следующей смены зубов)
@@ -741,7 +746,7 @@
         if (!ids.length) { SS = fresh(B.scn); SS._prep = []; LINK = null; API.rerender(); return; }
         const T = new Set(); ids.forEach((pid) => { const g2 = PREP().goto(pid, st0); if (g2) g2.teeth.forEach((t) => T.add(String(t))); });
         SS = blockState(B, [...T]); SS._prep = ids; SS._blk = B; lsSet(SS.scn); OPEN_CAT = (scnById(B.scn) || {}).cat || g.cat;
-        LINK = null; try { const info = PX().prepLink(W.id); if (info) LINK = Object.assign({}, info, { st: SS }); } catch (e2) { LINK = null; }
+        LINK = null; try { const info = PX().prepLink(W.id); if (info) LINK = Object.assign({}, info, { st: SS, si: B.si, block: (scnById(B.scn) || {}).title || '' }); } catch (e2) { LINK = null; }
         API.rerender(); return;
       }
       // кнопки суммируются: позиция того же сценария добавляет (или убирает) свои зубы в уже открытый сценарий

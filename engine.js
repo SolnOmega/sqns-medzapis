@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.17.3';
+  const ENGINE_VERSION = '1.18.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -706,7 +706,7 @@
   }
   // Открыть панель на нужной вкладке. Без указания: в визите нет услуг → «Услуги», есть → «Медзапись».
   function openPanel(v) { buildInitialState(); undoSnap = undoSnap || null; togglePop(false); HVIEW = null; HOPEN = null; HEDIT = null; HK = '';
-    if (v === 'prim' && PRIMV()) { VIEW = 'prim'; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
+    if ((v === 'prim' || v === 'fview') && PRIMV()) { VIEW = v; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
     else if (v === 'plan' && PLANV()) VIEW = 'plan';
     else if (v === 'print' && PRINTV()) VIEW = 'print';
     else if (v === 'prep' && PREPV()) VIEW = 'prep';
@@ -738,7 +738,7 @@
     }
     const it = (k, ic, t, dot, extra, num) => '<button class="di' + (extra || '') + '" data-dk="' + k + '">' + (num ? '<span class="nb">' + num + '</span>' : dot ? '<span class="nd"></span>' : '') + '<span class="ic">' + ic + '</span><span>' + t + '</span>' +  '</button>';
     const prepN = PREPV() && ok('prep') ? PREPV().count() : 0;
-    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🦷', 'Первичный приём') : '') + (SVCV() ? it('svc', '🧾', 'Услуги', st.svc) : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Услуги', st.svc) : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) { D.innerHTML = h; DOCK_HTML = h; }
     D.classList.toggle('pin', popOpen);
     const S2 = root.getElementById('strip');
@@ -758,7 +758,7 @@
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
     if (k === 'svc' || k === 'diary') { if (isOpen && VIEW === k) closePanel(); else openPanel(k); return; }
-    if (k === 'prim') { if (!PRIMV() || (DOCS() && !DOCS().allowed('prim'))) return; if (isOpen && VIEW === 'prim') closePanel(); else openPanel('prim'); return; }
+    if (k === 'prim' || k === 'fview') { if (!PRIMV() || (DOCS() && !DOCS().allowed('prim'))) return; if (isOpen && VIEW === k) closePanel(); else openPanel(k); return; }
     if (k === 'plan' && DOCS() && !DOCS().allowed('plan')) return;
     if (k === 'plan' && PLANV()) {
       const a = document.querySelector('a[href="#treatmentPlan"]');
@@ -899,6 +899,7 @@
   const PRIMV = () => globalThis.SQNSMZ_FORMULA || null;
   const PREPV = () => globalThis.SQNSMZ_PREP || null;
   SVC_API.openPrep = () => { if (PREPV()) { VIEW = 'prep'; render(); } };
+  SVC_API.openFormula = () => { if (PRIMV()) { VIEW = 'fview'; render(); } };
   // вкладка «Подготовка» (prep.js): план подготовки к протезированию — терапия и хирургия по зубам
   function renderPrep(P) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
@@ -911,10 +912,10 @@
     renderDock();
   }
   // вкладка «Первичный приём» (formula.js): быстрая зубная формула и «Анамнез» карточки
-  function renderPrim(P) {
+  function renderPrim(P, mode) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
-    const v = PRIMV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">🦷</div><h1>Первичный приём<small>зубная формула и анамнез · v' + ENGINE_VERSION + '</small></h1>' +
+    const v = PRIMV().render(SVC_API, mode);
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (mode === 'formula' ? '🦷' : '🩺') + '</div><h1>' + (mode === 'formula' ? 'Зубная формула<small>текущая формула пациента · просмотр, правка, печать' : 'Первичный приём<small>зубная формула и анамнез') + ' · v' + ENGINE_VERSION + '</small></h1>' +
       '<button class="x" id="refresh" title="Перечитать формулу и карточку (несохранённое на схеме сбросится)">↻</button><button class="x" id="close">×</button></div><div class="body">' + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     P.querySelector('#refresh').onclick = () => { PRIMV().reload(SVC_API); render(); toast('Формула и карточка перечитаны'); };
@@ -1140,8 +1141,8 @@
   function render() {
     const P = root.getElementById('panel'); const ctx = getCtx();
     if (!S) buildInitialState();
-    if (VIEW !== 'prim' && PRIMV()) PRIMV().leave();
-    if (VIEW === 'prim' && PRIMV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); renderPrim(P); return; }
+    if (VIEW !== 'prim' && VIEW !== 'fview' && PRIMV()) PRIMV().leave();
+    if ((VIEW === 'prim' || VIEW === 'fview') && PRIMV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); renderPrim(P, VIEW === 'fview' ? 'formula' : 'prim'); return; }
     if (VIEW === 'prep' && PREPV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); renderPrep(P); return; }
     if (VIEW === 'plan' && PLANV()) { renderPlan(P); return; }
     if (VIEW !== 'print' && PRINTV()) PRINTV().leave();
@@ -1334,7 +1335,7 @@
   document.addEventListener('keydown', (e) => {
     if (!root) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', Digit6: 'prep', KeyD: 'doc' }[e.code];
+      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', Digit6: 'prep', Digit7: 'fview', KeyD: 'doc' }[e.code];
       if (k) { e.preventDefault(); if (k === 'toggle') { isOpen ? closePanel() : openPanel(); } else dockAction(k); }
     }
     if (e.key === 'Escape') { if (popOpen) togglePop(false); else if (isOpen) closePanel(); }

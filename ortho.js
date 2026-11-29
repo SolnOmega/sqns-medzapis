@@ -670,7 +670,7 @@
       seg('ls' + J, 'На имплантаты', [o('127', 'Шариковый абатмент'), o('128', 'O-Ring')], '127', (p) => isRem(p) && p['lr' + J] === 'ball', Object.assign({ sub: true }, g)),
       seg('lsup' + J, 'Супраструктуры', [o('tb', 'Ti-основания'), o('mu', 'Мультиюниты'), o('mix', 'Ti + мультиюниты'), o('bar', 'Балка')], 'tb', isFix, Object.assign({ wide: true }, g)),
       cnt('lmuN' + J, 'Из них мультиюнитов', 'шт.', 2, Object.assign({ min: 1, max: 7, sub: true, show: (p) => isFix(p) && p['lsup' + J] === 'mix' }, g)),
-      seg('lb' + J, 'Балка', [o('4', 'На 4 имплантатах'), o('6', 'На 6 имплантатах')], null, bar, Object.assign({ sub: true, auto: (teeth, p) => (lossN(p, J) >= 6 ? '6' : '4') }, g)),
+      seg('lb' + J, 'Балка', [o('4', 'На 4 имплантатах'), o('6', 'На 6 имплантатах')], null, bar, Object.assign({ sub: true, resetOn: ['ln' + J], auto: (teeth, p) => (lossN(p, J) >= 5 ? '6' : '4') }, g)),   // 2–4 имплантата — балка на 4, 5–8 — на 6; сменили количество — снова по умолчанию
     ];
   };
   const PART = (J) => {

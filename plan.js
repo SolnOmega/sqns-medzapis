@@ -122,6 +122,23 @@
   const fpLines = (L) => L.map((l) => fpOne(l.id, l.teeth, l.qty)).sort().join('|');
   const isSvc = (it) => (it.type ? it.type === 'service' : !!it.serviceID);
   const fpItems = (items) => items.filter(isSvc).map((i) => fpOne(i.serviceID, i.teeth, i.qty)).sort().join('|');
+  // в план SQNS зубные услуги пишутся строкой на зуб (SQNS считает «оказано» только количеством, без зубов —
+  // так видно, какой зуб уже сделан). Делится строка, у которой кол-во делится на число зубов поровну;
+  // услуги на область (синус-лифт с зубами области ×1) остаются одной строкой.
+  function perTooth(L) {
+    const out = [];
+    (L || []).forEach((l) => {
+      const t = (l.teeth || []).map(String), q = +l.qty || 0;
+      if (t.length > 1 && q > 0 && q % t.length === 0) { const k = q / t.length; t.slice().sort().forEach((x) => out.push(Object.assign({}, l, { teeth: [x], qty: k }))); }
+      else out.push(l);
+    });
+    return out;
+  }
+  // сколько строк этапа уже оказано (по данным SQNS)
+  function provOf(items) {
+    const L = (items || []).filter(isSvc), done = L.filter((i) => +i.providedQty > 0 && +i.providedQty >= +i.qty).length;
+    return { n: L.length, done, any: L.some((i) => +i.providedQty > 0) };
+  }
 
   /* ---------------- состояние вкладки ---------------- */
   // PS.stages[]: { name, nameTouched, after, blocks: [состояние svc-engine], saved, open, sq (id этапа SQNS), flat (строки без этапа),
@@ -129,7 +146,7 @@
   let PS = null, ACT = null;   // ACT — редактируемый блок { si, bi }
   let SET = null;              // какое состояние мы отдали движку в последний раз: { st, si, bi }
   function give(si, bi, st) { E.setState(st); SET = { st, si, bi }; }
-  const blank = () => ({ peek: null, view: 'list', client: null, planId: null, newKey: null, title: '', titleTouched: false, userComment: '', applied: false, stages: [], base: null, busy: false, error: '', confirm: null, discount: 0, discMixed: false, discIn: null, sqTot: null });
+  const blank = () => ({ peek: null, view: 'list', client: null, planId: null, newKey: null, title: '', titleTouched: false, userComment: '', applied: false, stages: [], base: null, busy: false, error: '', confirm: null, discount: 0, discMixed: false, discIn: null, sqTot: null, fixed: false, fixedTouched: false });
   const VERB = { caries: 'лечение кариеса', hygiene: 'профессиональная гигиена', pulpitis: 'лечение пульпита', periodontitis: 'лечение периодонтита', recalc: 'смена кальция',
     obturation: 'пломбирование каналов', extraction: 'удаление', implant: 'установка имплантатов', fdm: 'установка формирователей десны', sinus: 'синус-лифтинг', nkr: 'костная пластика', ortho: 'протезирование' };
   const CATN = { ther: 'Терапевтическая подготовка', surg: 'Хирургическая подготовка', ortho: 'Ортопедический этап' };
@@ -188,7 +205,7 @@
     return { v: 1, stages: chain().map((s) => {
       const i = PS.stages.indexOf(s);
       if (s.ro) return { ro: true, name: s.name, after: s.after || '' };
-      return { name: s.nameTouched ? s.name : '', nameTouched: !!s.nameTouched, after: s.after || '', fp: s.fp || fpLines(calcs[i].lines), blocks: s.blocks.filter((st) => st.scn).map(E.stateJSON) };
+      return { name: s.nameTouched ? s.name : '', nameTouched: !!s.nameTouched, after: s.after || '', fp: s.fp || fpLines(perTooth(calcs[i].lines)), blocks: s.blocks.filter((st) => st.scn).map(E.stateJSON) };
     }) };
   }
 
@@ -220,6 +237,7 @@
     const prep = cutPrep(f.comment).prep;   // подготовку, записанную в этот план, сохраняем как есть
     f.comment = joinComment(PS.userComment, recipe(calcs)) + (prep ? '\n' + prep : '');
     if (PS.finishing) f.applied = !!PS.applied;
+    if (PS.fixedTouched) f.fixedPriceItems = !!PS.fixed;   // «Зафиксировать стоимость» — как переключатель плана в SQNS
     fs.$emit('formSetChanged', true); applyRoot(fs);
     await savePlan(fs);
     fs = formScope() || fs; f = getF(fs);
@@ -302,9 +320,10 @@
           if (!s.sq) { const r = fs.addTreatmentPlanStage(null); r.name = 'Этап'; s.sq = r.id; made.push(r); applyRoot(fs); }
           stageID = s.sq;
         } else { s.flat = true; s.sq = null; }
-        for (const l of calc0.lines) added.push(await addPlanItem(fs, stageID, l, await E.loadCard(l.id)));
+        const L = perTooth(calc0.lines);   // зубные услуги — строкой на зуб
+        for (const l of L) added.push(await addPlanItem(fs, stageID, l, await E.loadCard(l.id)));
         if (PS.discount) setDisc(fs, PS.discount);   // новые строки — с той же скидкой, что у плана
-        s.fp = fpLines(calc0.lines); s.saved = true;
+        s.fp = fpLines(L); s.saved = true;
         const calcs = PS.stages.map((x, i) => (x.ro ? null : calcStage(i)));
         await commit(fs, calcs);
       } catch (e) {
@@ -396,7 +415,7 @@
     else if (loose.length) groups.push({ loose: true, name: 'Без этапа', items: loose });
     return groups.map((g, k) => {
       const r = g.loose ? null : rs[k];
-      const base = { saved: true, sq: g.sq || null, flat: !!g.flat, loose: !!g.loose, after: (r && r.after) || '' };
+      const base = { saved: true, sq: g.sq || null, flat: !!g.flat, loose: !!g.loose, after: (r && r.after) || '', prov: provOf(g.items) };
       if (r && !r.ro && Array.isArray(r.blocks) && r.fp === fpItems(g.items)) {
         return Object.assign(base, { name: r.nameTouched ? g.flat ? r.name : g.name : '', nameTouched: !!r.nameTouched, fp: r.fp, blocks: r.blocks.map((o) => E.stateFrom(o)) });
       }
@@ -419,7 +438,7 @@
     const keep = PS.client, sp = splitComment(p.comment), R = sp.recipe;
     // план собран здесь: этапы видны сразу по рецепту из списка планов, сверка с SQNS — в фоне
     if (R && Array.isArray(R.stages) && R.stages.length) {
-      const me = PS = Object.assign(blank(), { view: 'build', client: keep, planId: p.id, title: p.title || '', titleTouched: true, userComment: sp.user, applied: !!+p.applied, hadRecipe: true, verifying: true,
+      const me = PS = Object.assign(blank(), { view: 'build', client: keep, planId: p.id, title: p.title || '', titleTouched: true, userComment: sp.user, applied: !!+p.applied, fixed: !!p.fixedPriceItems, hadRecipe: true, verifying: true,
         stages: R.stages.map((r) => (r.ro ? { saved: true, ro: true, name: r.name || 'Этап', nameTouched: true, after: r.after || '', blocks: [], items: [] }
           : { saved: true, name: r.name || '', nameTouched: !!r.nameTouched, after: r.after || '', fp: r.fp, blocks: (r.blocks || []).map((o) => E.stateFrom(o)) })),
         base: baseFormula(API) });
@@ -429,7 +448,7 @@
           const f = await loadSqnsPlan(p);
           if (PS !== me) return;
           const sp2 = splitComment(f.comment);
-          Object.assign(me, { stages: stagesFromSqns(f, sp2.recipe), userComment: sp2.user, title: f.title || me.title, applied: !!f.applied, hadRecipe: !!sp2.recipe, sqTot: totOf(f) }, discOf(f));
+          Object.assign(me, { stages: stagesFromSqns(f, sp2.recipe), userComment: sp2.user, title: f.title || me.title, applied: !!f.applied, fixed: me.fixedTouched ? me.fixed : !!f.fixedPriceItems, hadRecipe: !!sp2.recipe, sqTot: totOf(f) }, discOf(f));
           if (me.peek != null && me.peek >= me.stages.length) me.peek = null;
         } catch (e) { if (PS === me) me.error = String((e && e.message) || e); }
         if (PS === me) { me.verifying = false; API.rerender(); }
@@ -438,7 +457,7 @@
     }
     return run(API, async () => {
       const f = await loadSqnsPlan(p), sp2 = splitComment(f.comment);
-      PS = Object.assign(blank(), { view: 'build', client: keep, planId: f.id, title: f.title || '', titleTouched: true, userComment: sp2.user, applied: !!f.applied, stages: stagesFromSqns(f, sp2.recipe), base: baseFormula(API), hadRecipe: !!sp2.recipe, sqTot: totOf(f) }, discOf(f));
+      PS = Object.assign(blank(), { view: 'build', client: keep, planId: f.id, title: f.title || '', titleTouched: true, userComment: sp2.user, applied: !!f.applied, fixed: !!f.fixedPriceItems, stages: stagesFromSqns(f, sp2.recipe), base: baseFormula(API), hadRecipe: !!sp2.recipe, sqTot: totOf(f) }, discOf(f));
       ACT = null;
     });
   }
@@ -524,6 +543,7 @@
   .pl-disc{margin-top:4px} .pl-dh{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:#334155;margin-bottom:8px} .pl-dh>b{font-size:13px;color:#0f172a}
   .pl-dr{display:flex;align-items:center;gap:6px;flex-wrap:wrap} .pl-dr input{width:76px;padding:6px 8px} .pl-dr input[data-plds]{width:120px} .pl-dr span{font-size:12.5px;color:#475569} .pl-dr .pl-or{margin:0 4px;color:#94a3b8}
   .pl-dr .pl-ib{margin-left:auto}
+  .pl-fx{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap} .pl-fx label{font-size:12.5px;color:#334155;font-weight:600;cursor:pointer} .pl-fx .hint{margin:0}
   .pl-act2{display:flex;align-items:center;gap:8px;flex:1} .pl-act2 label{font-size:12.5px;color:#334155;font-weight:600;cursor:pointer}
   `;
 
@@ -564,6 +584,8 @@
     const openSi = PS.stages.findIndex((s) => s.open), B = PS.busy || PS.verifying, ch = chain();
     let h = '<div class="sec"><button class="link" data-pl="back"' + (PS.busy || openSi >= 0 ? ' disabled' : '') + '>← Все планы</button></div>';
     h += '<div class="sec"><div class="card"><div class="pl-in" style="margin:0"><label>Название плана</label><input type="text" data-plt="1" value="' + esc(PS.titleTouched ? PS.title : '') + '" placeholder="' + esc(autoTitle(calcs)) + '"></div>' +
+      '<div class="pl-fx"><button class="tg ' + (PS.fixed ? 'on' : '') + '" data-pl="fixed" id="plfx"' + (B ? ' disabled' : '') + '></button><label for="plfx">Зафиксировать стоимость</label>' +
+        '<span class="hint">' + (PS.fixed ? 'цены строк — на момент плана' : 'цены пересчитаются по прайсу') + (PS.fixedTouched ? ' · запишется при сохранении' : '') + '</span></div>' +
       (PS.planId ? '' : '<div class="hint" style="margin-top:6px">План появится в SQNS при сохранении первого этапа.</div>') +
       (PS.verifying ? '<div class="hint" style="margin-top:6px">⏳ Сверяю с планом в SQNS — правка станет доступна через пару секунд</div>' : '') +
       (PS.planId && !PS.hadRecipe && PS.stages.some((s) => s.ro) ? '<div style="margin-top:6px">' + badge('warn', 'план собран не здесь — его этапы только для просмотра, новые этапы добавлять можно') + '</div>' : '') + '</div></div>';
@@ -578,6 +600,7 @@
       const conf = PS.confirm === si;
       const peek = PS.peek === si;
       h += '<div class="pl-stage' + (peek ? ' peek' : '') + '"><div class="pl-sh" data-plp="' + si + '" title="' + (peek ? 'Свернуть' : 'Показать услуги этапа') + '"><div class="pl-pt"><div class="pl-pn">' + esc(nShown) + (s.after && k > 0 ? ' · ≈ через ' + esc(s.after) : '') + '</div><b>' + esc(stageName(s, c)) + '</b>' +
+        (s.prov && s.prov.any ? '<div class="pl-pm">' + badge('ok', s.prov.done === s.prov.n ? '✓ выполнен' : 'оказано строк: ' + s.prov.done + ' из ' + s.prov.n) + '</div>' : '') +
         (s.ro ? '<div class="pl-pm">' + (s.changed ? badge('warn', 'изменён в SQNS вручную — только просмотр') : s.loose ? '' : badge('warn', 'только просмотр')) + '</div>' : c.bad ? '<div class="pl-pm">' + badge('bad', 'есть незаполненные поля') + '</div>' : '') +
         '</div><div><div class="pl-ps">' + (c && c.missing ? '…' : rub(sum)) + '</div><div class="pl-act" style="margin-top:6px">' +
         (s.ro || s.loose ? '' : '<button class="pl-ib" data-pls="' + si + '" title="Изменить"' + (B || openSi >= 0 ? ' disabled' : '') + '>✎</button>') +
@@ -701,6 +724,7 @@
       }
       if (a === 'save') { saveStage(API, openStage()); return; }
       if (a === 'applied') { PS.applied = !PS.applied; rr(); return; }
+      if (a === 'fixed') { PS.fixed = !PS.fixed; PS.fixedTouched = true; rr(); return; }
       if (a === 'prep') { toPrep(API); return; }
       if (a === 'finish') { finish(API); return; }
       if (a === 'disc') { applyDiscount(API); return; }
@@ -719,6 +743,6 @@
   function leave() { E.leave(); }
 
   // для печати (print.js): план и карточка пациента на странице
-  const sq = { tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, planFormulas, addPlanItem };
-  globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, MARK, reset: () => { PS = null; ACT = null; } } };
+  const sq = { tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, joinComment, cutPrep, fpItems, perTooth, isSvc, planFormulas, addPlanItem, savePlan, showPlanTab };
+  globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, perTooth, provOf, MARK, reset: () => { PS = null; ACT = null; } } };
 })();

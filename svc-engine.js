@@ -218,6 +218,8 @@
   /* ---------------- план подготовки (prep.js) ---------------- */
   const PREP = () => globalThis.SQNSMZ_PREP || null;
   const prepOk = () => { const D2 = globalThis.SQNSMZ_DOCTORS; return !!PREP() && (!D2 || D2.allowed('prep')); };
+  // выполнение плана лечения из «Услуг» (plan-exec.js)
+  const PX = () => globalThis.SQNSMZ_PLANEXEC || null;
   const prepMatches = () => { if (!prepOk() || CTX.plan) return []; try { return PREP().matches(lines(), SS.teeth.slice()); } catch (e) { return []; } };
   function prepDoneH() {
     const m = SS.pmark; if (!m) return '';
@@ -571,6 +573,7 @@
   // разделы, разрешённые текущему врачу (настройки врача в doctors.js)
   const catOk = (id) => { const D2 = globalThis.SQNSMZ_DOCTORS; return !D2 || D2.allowed(id); };
   function render(API) {
+    if (!CTX.plan && PX() && PX().active()) return PX().render(API);   // выбор из плана лечения
     const okScn = (x) => x && catOk(x.cat || 'all');
     if (CTX.plan) { if (!SS) SS = fresh(null); }
     else if (!SS || !okScn(scnById(SS.scn))) {
@@ -583,6 +586,7 @@
     if (sc) sc.params.forEach((pr) => { const TY = (D.TYPES || {})[pr.type]; if (TY && TY.prepare && TY.prepare(SS.params[pr.key], () => fInfo(API))) autoParams(SS); });
     let h = '';
     // план подготовки пациента: невыполненные позиции (клик — сценарий с этим зубом)
+    if (!CTX.plan && PX()) { try { h += PX().strip(); } catch (e) { /* */ } }
     if (!CTX.plan && prepOk()) { try { h += PREP().strip(catOk); } catch (e) { /* */ } }
     // выбор сценария: разделы → список шаблонов (подгруппы — sub)
     if (OPEN_CAT === undefined) OPEN_CAT = sc ? sc.cat : null;
@@ -647,8 +651,10 @@
   }
 
   function bind(P, API) {
+    if (!CTX.plan && PX() && PX().active()) { PX().bind(P, API); return; }
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     const touch = (k) => { SS.touched[k] = 1; };
+    on('[data-pxopen]', 'click', () => { if (PX()) PX().open(API); });
     const re = () => { autoParams(SS); API.rerender(); };
     const prOf = (k) => scnById(SS.scn).params.find((x) => x.key === k);
     // карточка зуба: "ключ|зуб|поле" → { c (значения зуба), f (описание поля) }
@@ -819,5 +825,7 @@
 
   // запись в зубную формулу SQNS — для вкладки «Первичный приём» (formula.js)
   const FX = { fComp, fJson, formulaChanges, applyChanges, invert, changesText, fDiffH, toothOf };
-  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, plan: PLAN, fx: FX, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
+  // строки визита — для plan-exec.js (вставка из плана лечения)
+  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up };
+  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, plan: PLAN, fx: FX, visit: VISIT_API, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
 })();

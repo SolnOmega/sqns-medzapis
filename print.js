@@ -390,7 +390,7 @@
     if (hasF) h += '<div class="sec"><h2>Зубная формула</h2><div class="pr-doc"><span class="pr-t"><b>Зубная формула пациента</b><small>схема, таблица, описание' + ((FMm.diags() || []).length ? ', диагноз' : '') + '</small></span><button class="pr-btn" data-pr="formula"' + (BUSY ? ' disabled' : '') + '>🖨 Печать</button></div></div>';
     // планы лечения — под спойлером (их бывает много)
     const P = PLANV(), tab = P && P.sq ? P.sq.tabScope() : null;
-    const plans = tab ? P.sq.visiblePlans(tab).filter((p) => p.id && !String(p.comment || '').includes('[sqnsmz-prep:')).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) : [];
+    const plans = tab ? P.sq.visiblePlans(tab).filter((p) => p.id && !(globalThis.SQNSMZ_PREP && globalThis.SQNSMZ_PREP.isSys(p))).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) : [];
     h += '<div class="sec"><button class="pr-sp" data-pr="plans"><span class="pr-spt">Планы лечения' + (plans.length ? ' <span class="pr-n">' + plans.length + '</span>' : '') + '</span><span class="pr-cv">' + (PLOPEN ? '▴' : '▾') + '</span></button>';
     if (PLOPEN) {
       if (!P || !P.sq) h += '<div class="card"><div class="hint">Модуль плана не загружен.</div></div>';

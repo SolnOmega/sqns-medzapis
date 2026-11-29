@@ -11,8 +11,7 @@
 (function () {
   'use strict';
   const MARK = '[sqnsmz-prep:v1]';
-  const TITLE = 'План подготовки';
-  const C = () => globalThis.SQNSMZ_CONFIG || {};
+    const C = () => globalThis.SQNSMZ_CONFIG || {};
   const PV = () => globalThis.SQNSMZ_PLANVIEW || null;
   const DOCS = () => globalThis.SQNSMZ_DOCTORS || null;
   const own = (o, k) => o && Object.prototype.hasOwnProperty.call(o, k);
@@ -78,19 +77,32 @@
     return s || null;
   }
   const clientOf = (tab) => { try { const c = tab.getClientInfo && tab.getClientInfo(); return c && c.id ? String(c.id) : null; } catch (e) { return null; } };
-  const isPrep = (p) => String((p && p.comment) || '').indexOf(MARK) >= 0;
+  // блок подготовки — отдельная строка в комментарии плана лечения (после рецепта плана, если он есть)
+  function prepAt(c) { c = String(c || ''); const i = c.indexOf(MARK); if (i < 0) return null; let j = c.indexOf('\n', i); if (j < 0) j = c.length; return { i, j }; }
   function parse(c) {
-    c = String(c || ''); const i = c.indexOf(MARK); if (i < 0) return null;
-    try { const R = JSON.parse(c.slice(i + MARK.length)); if (R && Array.isArray(R.items)) return R; } catch (e) { /* */ }
+    c = String(c || ''); const L = prepAt(c); if (!L) return null;
+    try { const R = JSON.parse(c.slice(L.i + MARK.length, L.j)); if (R && Array.isArray(R.items)) return R; } catch (e) { /* */ }
     return null;
   }
-  const PC = { key: null, val: null };   // разбор рецепта запоминается по тексту комментария
+  function withPrep(c, R) {
+    c = String(c || ''); const L = prepAt(c);
+    const rest = (L ? c.slice(0, L.i) + c.slice(L.j) : c).replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
+    return (rest ? rest + '\n' : '') + MARK + JSON.stringify(R);
+  }
+  const isPrep = (p) => !!PCget(p);
+  const SYS_TITLE = 'Служебный: план подготовки';
+  // служебный план (создан только ради подготовки, с одной услугой) — скрипт его больше нигде не показывает
+  const isSys = (p) => !!p && (/^Служебный: план подготовки/.test(String(p.title || '')) || !!((PCget(p) || {}).sys));
+  const PCM = {};   // разбор запоминается по тексту комментария
+  function PCget(p) {
+    const c = String((p && p.comment) || ''); if (c.indexOf(MARK) < 0) return null;
+    const k = (p.id || p.__id__) + ''; if (!PCM[k] || PCM[k].c !== c) PCM[k] = { c, R: parse(c) };
+    return PCM[k].R;
+  }
+  // где подготовка пациента: активные планы первыми, затем самый новый
   function latest(tab) {
-    const L = visiblePlans(tab).filter((p) => p.id && isPrep(p)).sort((a, b) => (+b.id || 0) - (+a.id || 0));
-    const p = L[0]; if (!p) return null;
-    const key = p.id + '|' + p.comment;
-    if (PC.key !== key) PC.key = key, PC.val = parse(p.comment);
-    return PC.val ? { plan: p, R: PC.val } : null;
+    const L = visiblePlans(tab).filter((p) => p.id && PCget(p) && !PCget(p).moved).sort((a, b) => (+!!+b.applied - +!!+a.applied) || (+b.id || 0) - (+a.id || 0));
+    const p = L[0]; return p ? { plan: p, R: PCget(p) } : null;
   }
   const blankR = () => ({ v: 1, made: null, upd: null, note: '', items: [] });
 
@@ -120,26 +132,39 @@
       try { fs.save(undefined, ok); applyRoot(fs); } catch (e) { done = true; clearInterval(iv); clearTimeout(to); rej(e); }
     });
   }
-  // открыть план подготовки в форме SQNS (или создать новый). Сначала — не переключая вкладку SQNS
+  // открыть план лечения с подготовкой в форме SQNS и дождаться его состава (без строк план не сохраняется,
+  // а сохранить недогруженный план — значит отправить его без услуг). Сначала — не переключая вкладку SQNS
   // (в визите с несохранёнными услугами вкладку лучше не трогать); если формы нет и можно — переключаем.
-  let NEWKEY = null;
   const NOFORM = 'Форма плана SQNS не открылась';
-  async function openForm(tab, cur, allowSwitch) {
-    const tryOpen = async () => {
-      let fs = formScope();
-      if (cur) {
-        if (fs && getF(fs) && getF(fs).id === cur.id) return fs;
-        tab.selectTreatmentPlan(cur.__id__); applyRoot(tab);
-        return waitForm((f) => f.id === cur.id, 1500);
-      }
-      const prev = NEWKEY && visiblePlans(tab).find((x) => x.__id__ === NEWKEY && !x.id);
-      if (prev) { if (!(fs && getF(fs) && !getF(fs).id && (tab.selectedTreatmentPlan || {}).__id__ === NEWKEY)) { tab.selectTreatmentPlan(prev.__id__); applyRoot(tab); } }
-      else { tab.addNewTreatmentPlan(); applyRoot(tab); NEWKEY = (tab.selectedTreatmentPlan || {}).__id__ || null; }
-      return waitForm((f) => !f.id, 1500);
+  async function waitItems(id, ms) {
+    let n = -1, same = 0;
+    for (let i = 0; i < ms / 120; i++) {
+      const fs = formScope(), f = fs && getF(fs);
+      if (f && f.id === id) { const k = (f.treatmentPlanItems || []).length; if (k > 0 && k === n) { if (++same >= 2) return fs; } else same = 0; n = k; }
+      await sleep(120);
+    }
+    return null;
+  }
+  async function openForm(tab, plan, allowSwitch) {
+    const tryOpen = async (ms) => {
+      const fs = formScope();
+      if (!(fs && getF(fs) && getF(fs).id === plan.id)) { tab.selectTreatmentPlan(plan.__id__); applyRoot(tab); }
+      return waitItems(plan.id, ms);
     };
-    let fs = await tryOpen();
-    if (!fs && allowSwitch) { await showPlanTab(); fs = await tryOpen(); }
+    let fs = await tryOpen(2000);
+    if (!fs && allowSwitch) { await showPlanTab(); fs = await tryOpen(9000); }
     if (!fs) throw new Error(NOFORM);
+    return fs;
+  }
+  // служебный план: новый план SQNS с одной услугой (приём ортопеда первичный) — только чтобы хранить подготовку
+  const SYS_SVC = 6;
+  async function createSys(tab) {
+    await showPlanTab();
+    tab.addNewTreatmentPlan(); applyRoot(tab);
+    const fs = await waitForm((f) => !f.id, 6000); if (!fs) throw new Error('SQNS не создал новый план');
+    const V = globalThis.SQNSMZ_SVCVIEW, rec = V && V.plan ? await V.plan.loadCard(SYS_SVC) : null;
+    if (!rec) throw new Error('Не нашёл в SQNS услугу «Приём ортопеда первичный»');
+    await PV().sq.addPlanItem(fs, null, { teeth: [], qty: 1 }, rec);
     return fs;
   }
   // свежий рецепт с сервера (другой врач мог отметить позиции с другого ПК)
@@ -180,34 +205,41 @@
     } catch (e) { /* */ }
     ME = { eid, n: n || 'врач' }; return ME;
   }
-  // запись: открыть план → свежий рецепт → изменение mut(R) → комментарий → сохранить
+  // запись: план с подготовкой (opt.plan, иначе тот, где она уже есть; opt.sys — создать служебный) →
+  // свежий рецепт с сервера → изменение mut(R) → строка подготовки в комментарии (рецепт плана и прочее не трогаем) → сохранить
   let BUSYW = false;
   async function write(mut, opt) {
+    opt = opt || {};
     if (BUSYW) throw new Error('Предыдущая запись плана подготовки ещё идёт');
     BUSYW = true;
     try {
       const tab = tabScope(); if (!tab) throw new Error('Откройте карточку пациента');
-      const cur0 = latest(tab), cur = cur0 ? cur0.plan : null;
-      const fs = await openForm(tab, cur, !!(opt && opt.allowSwitch));
+      const cur0 = latest(tab), plan = opt.plan || (cur0 && cur0.plan) || null;
+      let fs, R = null;
+      if (plan) {
+        fs = await openForm(tab, plan, !!opt.allowSwitch);
+        const fr = await fetchRecipe(plan.id);
+        R = fr.R || parse(getF(fs).comment) || (cur0 && cur0.plan === plan ? clone(cur0.R) : null);
+      } else if (opt.sys) fs = await createSys(tab);
+      else throw new Error('План подготовки не найден');
       const f = getF(fs);
-      let R = null;
-      if (cur) { const fr = await fetchRecipe(cur.id); R = fr.R || parse(f.comment) || (cur0 && clone(cur0.R)); }
+      if (!(f.treatmentPlanItems || []).length) throw new Error('Состав плана не загрузился — запись отменена');
       R = R || blankR();
+      if (!plan) { R.sys = true; f.title = SYS_TITLE; }
       const who = await me();
       mut(R, who);
       R.upd = { d: today(), by: who.n };
       if (!R.made) R.made = { d: today(), by: who.n };
-      f.title = TITLE;
-      f.comment = MARK + JSON.stringify(R);
+      f.comment = withPrep(f.comment, R);
       if (fs.$emit) fs.$emit('formSetChanged', true);
       applyRoot(fs);
+      const key = (tab.selectedTreatmentPlan || {}).__id__;
       await savePlan(fs);
       const f2 = getF(formScope() || fs) || f;
       // список планов SQNS может обновиться не сразу — поправляем свою копию
       const t2 = tabScope() || tab, id = f2.id;
-      const p = visiblePlans(t2).find((x) => x.id === id) || visiblePlans(t2).find((x) => x.__id__ === NEWKEY);
+      const p = visiblePlans(t2).find((x) => x.id === id) || visiblePlans(t2).find((x) => x.__id__ === key);
       if (p) { p.comment = f2.comment; p.title = f2.title; if (!p.id) p.id = id; }
-      NEWKEY = null;
       return R;
     } finally { BUSYW = false; }
   }
@@ -299,7 +331,7 @@
 
   /* ---------------- состояние вкладки ---------------- */
   let PP = null;
-  const blankPP = (client) => ({ client, mode: 'view', draft: null, base: null, brush: 'caries', busy: false, error: '', fst: null, other: { txt: '', cat: 'ther' }, confirm: null });
+  const blankPP = (client) => ({ client, mode: 'view', draft: null, base: null, target: null, brush: 'caries', busy: false, error: '', fst: null, other: { txt: '', cat: 'ther' }, confirm: null });
   function setErr(API, e) { PP.error = String((e && e.message) || e); API.toast('Ошибка: ' + PP.error, 'bad'); }
   async function run(API, fn, okMsg) {
     if (PP.busy) return;
@@ -383,14 +415,16 @@
       '<div class="hint" style="margin:4px 0 8px">' + esc(P.map((m) => m.text).join(', ')) + ' — по услугам визита. При записи откроется вкладка «Планы лечения» SQNS.</div>' +
       '<button class="btn sec2" data-pp="flush"' + (PP.busy ? ' disabled' : '') + '>💾 Записать отметки</button> <button class="link" data-pp="dropp">Не записывать</button></div></div>';
     if (!R) {
-      h += '<div class="sec"><div class="card empty">У пациента нет плана подготовки.<br><br><button class="btn pri" data-pp="new" style="flex:none"' + (PP.busy ? ' disabled' : '') + '>＋ Создать план подготовки</button>' +
-        '<div class="hint" style="margin-top:10px">Отметьте на схеме зубов, что нужно сделать до протезирования: кариес, эндо, удаления, имплантаты. Терапевт и хирург увидят план у пациента и отметят выполненное.</div></div></div>';
+      h += '<div class="sec"><div class="card empty">У пациента нет плана подготовки.<div class="hint" style="margin:8px 0 12px">Обычно он создаётся из плана лечения: «План» → откройте план → «Сделать план активным» → «Создать план подготовки» — пункты подставятся по этапам подготовки.</div>' +
+        '<button class="btn sec2" data-pp="new" style="flex:none"' + (PP.busy ? ' disabled' : '') + '>＋ Создать с нуля</button>' +
+        '<div class="hint" style="margin-top:10px">С нуля — без плана лечения: скрипт заведёт служебный план SQNS (одна услуга — приём ортопеда первичный) только для хранения подготовки.</div></div></div>';
       if (PP.error) h += '<div class="sec"><div class="iss"><div class="bad">⛔ ' + esc(PP.error) + '</div></div></div>';
       return { body: h, foot: '' };
     }
     const all = R.items.filter((it) => it.st !== 'skip'), done = all.filter((it) => it.st === 'done').length;
     const fin = all.length && done === all.length;
-    h += '<div class="sec"><div class="card' + (fin ? ' pp-done' : '') + '"><div class="pp-meta">Составлен <b>' + esc((R.made || {}).d || '—') + '</b>' + ((R.made || {}).by ? ' · ' + esc(R.made.by) : '') +
+    const where = isSys(cur.plan) ? 'служебный план' : 'план лечения «' + (cur.plan.title || 'без названия') + '»' + (+cur.plan.applied ? '' : ' (не активен)');
+    h += '<div class="sec"><div class="card' + (fin ? ' pp-done' : '') + '"><div class="pp-meta" style="margin-bottom:4px">Хранится: ' + esc(where) + '</div><div class="pp-meta">Составлен <b>' + esc((R.made || {}).d || '—') + '</b>' + ((R.made || {}).by ? ' · ' + esc(R.made.by) : '') +
       (R.upd && (R.upd.d !== (R.made || {}).d || R.upd.by !== (R.made || {}).by) ? ' · изменён ' + esc(R.upd.d) + (R.upd.by ? ' · ' + esc(R.upd.by) : '') : '') + '</div>' +
       '<div class="pp-prog"><div style="width:' + (all.length ? Math.round(100 * done / all.length) : 0) + '%"></div></div>' +
       '<div class="pp-meta">' + (fin ? '✅ <b>Подготовка завершена</b>' : 'Выполнено <b>' + done + ' из ' + all.length + '</b>') + '</div>' +
@@ -421,25 +455,27 @@
       const L = sortItems(D.items.filter((it) => catOf(it) === c)); if (!L.length) return;
       h += '<div class="pp-sec">' + CATN[c] + '</div><div class="card">' + L.map((it) => '<div class="pp-er"><span class="pp-et">' + esc(itemText(it, D)) + (it.st && it.st !== 'open' ? ' ' + badge(it.st === 'done' ? 'ok' : 'warn', it.st === 'done' ? 'выполнено' : it.st === 'prog' ? 'в процессе' : 'не будем') : '') + '</span>' +
         (it.k === 'impl' ? '<button class="pp-imm' + (it.imm ? ' on' : '') + '" data-ppimm="' + esc(it.id) + '" title="Имплантация в лунку сразу после удаления">одномоментно</button>' : '') +
-        '<input type="text" data-ppnote="' + esc(it.id) + '" value="' + esc(it.note || '') + '" placeholder="заметка"><button class="pp-x" data-ppx="' + esc(it.id) + '" title="Убрать">✕</button></div>').join('') + '</div>';
+        '<input type="text" data-ppnote="' + esc(it.id) + '" value="' + esc(it.note || '') + '" placeholder="заметка">' + (it.st === 'done' ? '<span class="pp-x" title="Выполнено — убрать нельзя" style="display:flex;align-items:center;justify-content:center;cursor:default">🔒</span>' : '<button class="pp-x" data-ppx="' + esc(it.id) + '" title="Убрать">✕</button>') + '</div>').join('') + '</div>';
     });
     h += '<div class="sec"><h2>Комментарий для коллег</h2><div class="card"><textarea data-ppcm="1" placeholder="Например: под коронки, реставрации без эстетики; срочно до …">' + esc(D.note || '') + '</textarea></div></div>';
     if (PP.error) h += '<div class="sec"><div class="iss"><div class="bad">⛔ ' + esc(PP.error) + '</div></div></div>';
     const empty = !D.items.length;
+    if (PP.fromPlan) h = '<div class="sec"><div class="card pp-pend"><b>Подставлено по этапам плана: ' + PP.fromPlan + (PP.fromSys ? ' · перенесено из служебного плана' : '') + '</b><div class="hint" style="margin:4px 0 0">Проверьте, допишите своё и сохраните — подготовка запишется в план лечения «' + esc((PP.target || {}).title || '') + '».</div></div></div>' + h;
     const foot = '<button class="btn sec2" data-pp="cancel"' + (PP.busy ? ' disabled' : '') + '>Отмена</button><button class="btn pri" data-pp="save"' + (PP.busy || empty ? ' disabled' : '') + '>' + (PP.busy ? 'Сохраняю…' : '💾 Сохранить план подготовки') + '</button>';
     void R;
     return { body: h, foot };
   }
 
   /* ---------------- правка ---------------- */
-  function startEdit(API, R) {
-    PP.mode = 'edit'; PP.error = ''; PP.base = R ? clone(R) : null;
+  function startEdit(API, R, target) {
+    PP.mode = 'edit'; PP.error = ''; PP.base = R ? clone(R) : null; PP.target = target || null; PP.fromPlan = 0; PP.fromSys = null;
     PP.draft = R ? clone(R) : blankR();
     PP.fst = statesOf(API);   // подсказки по формуле — один раз
   }
   function toggleTooth(API, t) {
     const D = PP.draft, k = PP.brush, M = API.marks ? API.marks() : null;
     const ex = D.items.find((x) => x.k === k && String(x.t) === t);
+    if (ex && ex.st === 'done') { API.toast(itemText(ex, D) + ' — уже выполнено, убрать нельзя', 'warn'); return; }
     if (ex) {
       D.items = D.items.filter((x) => x !== ex && !(k === 'impl' && x.k === 'ext' && x.pair === ex.id && isOpen(x)));
       return;
@@ -469,7 +505,8 @@
       if (f && b && (f.st !== b.st || f.d !== b.d)) return Object.assign({}, d, { st: f.st, d: f.d, by: f.by, auto: f.auto });
       return d;
     });
-    R.items.forEach((f) => { if (!base[f.id] && !out.some((x) => x.id === f.id)) out.push(f); });
+    // добавленные другими и выполненные другими (даже если в правке их убрали) — остаются
+    R.items.forEach((f) => { if ((!base[f.id] || f.st === 'done') && !out.some((x) => x.id === f.id)) out.push(f); });
     R.items = out; R.note = D.note || '';
   }
 
@@ -479,7 +516,7 @@
     const cur = () => { const t = tabScope(); return t && latest(t); };
     on('[data-ppb]', 'click', (e) => { PP.brush = e.currentTarget.dataset.ppb; rr(); });
     on('[data-ppt]', 'click', (e) => { toggleTooth(API, e.currentTarget.dataset.ppt); rr(); });
-    on('[data-ppx]', 'click', (e) => { const id = e.currentTarget.dataset.ppx; PP.draft.items = PP.draft.items.filter((x) => x.id !== id && !(x.pair === id && x.k === 'ext' && isOpen(x))); rr(); });
+    on('[data-ppx]', 'click', (e) => { const id = e.currentTarget.dataset.ppx; if ((PP.draft.items.find((x) => x.id === id) || {}).st === 'done') return; PP.draft.items = PP.draft.items.filter((x) => x.id !== id && !(x.pair === id && x.k === 'ext' && isOpen(x))); rr(); });
     on('[data-ppimm]', 'click', (e) => { const it = PP.draft.items.find((x) => x.id === e.currentTarget.dataset.ppimm); if (it) it.imm = !it.imm; rr(); });
     on('[data-ppnote]', 'input', (e) => { const it = PP.draft.items.find((x) => x.id === e.target.dataset.ppnote); if (it) it.note = e.target.value; });
     on('[data-ppcm]', 'input', (e) => { PP.draft.note = e.target.value; });
@@ -501,12 +538,18 @@
     on('[data-pp]', 'click', (e) => {
       const a = e.currentTarget.dataset.pp;
       if (a === 'new' || a === 'edit') { const c = cur(); startEdit(API, c ? c.R : null); rr(); return; }
-      if (a === 'cancel') { PP.mode = 'view'; PP.draft = null; PP.error = ''; rr(); return; }
+      if (a === 'cancel') { PP.mode = 'view'; PP.draft = null; PP.error = ''; PP.target = null; PP.fromPlan = 0; rr(); return; }
       if (a === 'hyg') { const D = PP.draft, ex = D.items.find((x) => x.k === 'hyg'); if (ex) D.items = D.items.filter((x) => x !== ex); else D.items.push({ id: uid(), k: 'hyg', t: null, st: 'open' }); rr(); return; }
       if (a === 'oth') { const txt = PP.other.txt.trim(); if (!txt) { API.toast('Впишите, что нужно сделать', 'warn'); return; } PP.draft.items.push({ id: uid(), k: 'other', t: null, txt, cat: PP.other.cat, st: 'open' }); PP.other.txt = ''; rr(); return; }
       if (a === 'save') {
-        const D = PP.draft, B = PP.base;
-        run(API, async () => { await write((R) => mergeEdit(R, D, B), { allowSwitch: true }); PP.mode = 'view'; PP.draft = null; }, 'План подготовки сохранён в SQNS');
+        const D = PP.draft, B = PP.base, tg = PP.target;
+        // куда: план лечения, из которого пришли; иначе — где подготовка уже есть; иначе — новый служебный план
+        const fromSys = PP.fromSys;
+        run(API, async () => {
+          await write((R) => mergeEdit(R, D, B), { allowSwitch: true, plan: tg, sys: true });
+          if (fromSys && tg) await write((R) => { R.moved = tg.id; }, { allowSwitch: true, plan: fromSys });   // служебный план больше не показывается
+          PP.mode = 'view'; PP.draft = null; PP.target = null; PP.fromPlan = 0; PP.fromSys = null;
+        }, 'План подготовки сохранён в SQNS');
         return;
       }
       if (a === 'flush') {
@@ -519,6 +562,61 @@
   }
   function leave() { /* состояние вкладки сохраняется до смены пациента */ }
 
-  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, count, matches, mark, unmark, goto, isPrep, MARK, KINDS,
+  /* ---------------- из плана лечения (plan.js) ---------------- */
+  // строки этапов плана (id услуги прайса + зубы) → позиции подготовки
+  const ID2K = {};
+  Object.keys(KINDS).forEach((k) => (KINDS[k].done || []).forEach((id) => { if (!ID2K[id]) ID2K[id] = k; }));
+  [37, 38, 43, 44, 45, 46, 48].forEach((id) => { ID2K[id] = 'endo'; });
+  [40, 41, 42].forEach((id) => { ID2K[id] = 'reendo'; });
+  function fromLines(lines) {
+    const by = {}, hyg = { v: false };
+    (lines || []).forEach((l) => {
+      const k = ID2K[+l.id]; if (!k) return;
+      if (k === 'hyg') { hyg.v = true; return; }
+      (l.teeth || []).map(String).forEach((t) => { (by[t] = by[t] || new Set()).add(k); });
+    });
+    const out = [];
+    if (hyg.v) out.push({ id: uid(), k: 'hyg', t: null, st: 'open' });
+    Object.keys(by).forEach((t) => {
+      const K = by[t];
+      if (K.has('reendo')) K.delete('endo');
+      if (K.has('endo') || K.has('reendo')) K.delete('caries');   // пломба после эндо — часть эндолечения
+      if (K.has('ext')) ['caries', 'endo', 'reendo'].forEach((x) => K.delete(x));   // зуб под удаление — лечить не нужно
+      let impl = null;
+      ['impl', 'bone', 'sinus', 'caries', 'endo', 'reendo'].forEach((k) => { if (K.has(k)) { const it = { id: uid(), k, t, st: 'open' }; if (k === 'impl') impl = it; out.push(it); } });
+      if (K.has('ext')) out.push(Object.assign({ id: uid(), k: 'ext', t, st: 'open' }, impl ? { pair: impl.id } : {}));
+    });
+    return out;
+  }
+  // каких позиций из этапов ещё нет в подготовке плана (по виду и зубу)
+  function newFromLines(plan, lines) {
+    const R = plan ? PCget(plan) : null, have = new Set(((R && R.items) || []).map((x) => x.k + '|' + (x.t || '')));
+    const L = fromLines(lines).filter((x) => !have.has(x.k + '|' + (x.t || '')));
+    const ids = new Set(L.map((x) => x.id));
+    L.forEach((x) => { if (x.pair && !ids.has(x.pair)) delete x.pair; });
+    return L;
+  }
+  // открыть «Подготовку» с черновиком: подготовка плана (если есть) + новые позиции из этапов
+  function openDraft(plan, items, API) {
+    const tab = tabScope(), cl = tab && clientOf(tab);
+    if (!PP || (cl && PP.client !== cl)) PP = blankPP(cl);
+    const R = plan ? PCget(plan) : null;
+    startEdit(API, R, plan);
+    // подготовка, начатая с нуля в служебном плане, переезжает сюда со всеми отметками
+    const sys = visiblePlans(tab).find((p) => p.id && p !== plan && isSys(p) && PCget(p) && !PCget(p).moved);
+    if (sys) {
+      const key = (x) => x.k + '|' + (x.t || '') + '|' + (x.txt || '');
+      PCget(sys).items.forEach((x) => {
+        const same = PP.draft.items.find((y) => key(y) === key(x)) || items.find((y) => key(y) === key(x));
+        if (!same) PP.draft.items.push(clone(x)); else if (x.st && x.st !== 'open') Object.assign(same, { st: x.st, d: x.d, by: x.by, auto: x.auto });
+      });
+      if (PCget(sys).note && !PP.draft.note) PP.draft.note = PCget(sys).note;
+      PP.fromSys = sys;
+    }
+    items.forEach((it) => { if (!PP.draft.items.includes(it)) PP.draft.items.push(it); });
+    PP.fromPlan = items.length;
+  }
+
+  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, count, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, prepOf: (p) => PCget(p),
     _test: { parse, latest: () => { const t = tabScope(); return t && latest(t); }, state: () => PP, reset: () => { PP = null; }, mergeEdit, pend, write } };
 })();

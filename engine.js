@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.13.0';
+  const ENGINE_VERSION = '1.13.1';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -179,6 +179,8 @@
       }
       if (!out.formula && out.history && out.history.visits && out.history.visits[0]) out.formula = out.history.visits[0].dentalFormula || null;
       const pl = out.plans[0]; if (pl) out.clientID = pl.clientInfoID;
+      // служебные планы (только для хранения плана подготовки) скрипт нигде не учитывает
+      if (globalThis.SQNSMZ_PREP && globalThis.SQNSMZ_PREP.isSys) out.plans = out.plans.filter((p) => !globalThis.SQNSMZ_PREP.isSys(p));
       out.plans = out.plans.map((p) => (!(p.treatmentPlanItems || []).length && PLAN_ITEMS[p.id] ? Object.assign({}, p, { treatmentPlanItems: PLAN_ITEMS[p.id], _loaded: true }) : p));
       ensurePlanItems(out.plans);
       const cx = getCtx();

@@ -108,8 +108,11 @@
   }
 
   /* ---------------- рецепт плана в комментарии ---------------- */
+  // план подготовки (prep.js) — отдельной строкой в том же комментарии; рецепт плана его не трогает
+  const PREPM = '[sqnsmz-prep:v1]';
+  function cutPrep(c) { c = String(c || ''); const i = c.indexOf(PREPM); if (i < 0) return { c, prep: '' }; let j = c.indexOf('\n', i); if (j < 0) j = c.length; return { c: (c.slice(0, i) + c.slice(j)).replace(/\s+$/, ''), prep: c.slice(i, j) }; }
   function splitComment(c) {
-    c = String(c || ''); const i = c.indexOf(MARK);
+    c = cutPrep(c).c; const i = c.indexOf(MARK);
     if (i < 0) return { user: c, recipe: null };
     let r = null; try { r = JSON.parse(c.slice(i + MARK.length)); } catch (e) { r = null; }
     return { user: c.slice(0, i).replace(/\s+$/, ''), recipe: r };
@@ -214,7 +217,8 @@
     let f = getF(fs);
     chain().forEach((s, k) => { const i = PS.stages.indexOf(s); const st = s.sq ? findSq(f, s.sq) : null; if (st && !s.ro) st.name = stageName(s, calcs[i]); });
     f.title = planTitle(calcs);
-    f.comment = joinComment(PS.userComment, recipe(calcs));
+    const prep = cutPrep(f.comment).prep;   // подготовку, записанную в этот план, сохраняем как есть
+    f.comment = joinComment(PS.userComment, recipe(calcs)) + (prep ? '\n' + prep : '');
     if (PS.finishing) f.applied = !!PS.applied;
     fs.$emit('formSetChanged', true); applyRoot(fs);
     await savePlan(fs);
@@ -336,13 +340,33 @@
       await commit(fs, PS.stages.map((x, i) => (x.ro ? null : calcStage(i))));
     }, 'Порядок этапов изменён');
   }
+  // план подготовки (prep.js): позиции по этапам подготовки, которых ещё нет в подготовке этого плана.
+  // Предлагается только для активного плана; переключатель — рядом с «Сделать план активным».
+  function prepNew(calcs) {
+    const PR = globalThis.SQNSMZ_PREP, D2 = globalThis.SQNSMZ_DOCTORS;
+    PS.prepHas = false;
+    if (!PR || !PS.planId || !PS.applied || PS.verifying || (D2 && !D2.allowed('prep'))) return [];
+    const p = visiblePlans(tabScope()).find((x) => x.id === PS.planId);
+    PS.prepHas = !!(p && PR.prepOf(p));
+    const lines = [];
+    PS.stages.forEach((s, i) => { if (s.ro) (s.items || []).forEach((x) => lines.push({ id: x.sid, teeth: x.teeth })); else if (calcs[i]) calcs[i].lines.forEach((l) => lines.push({ id: l.id, teeth: l.teeth || [] })); });
+    const L = PR.newFromLines(p, lines);
+    L.forEach((x) => { x.text = (PR.KINDS[x.k].b || PR.KINDS[x.k].t) + (x.t ? ' ' + FMT(x.t) : ''); });
+    return L;
+  }
   function finish(API) {
     if (!PS.planId) { PS = null; API.rerender(); return; }
     PS.finishing = true;
+    const calcs0 = PS.stages.map((x, i) => (x.ro ? null : calcStage(i)));
+    const PN = PS.prepOn !== false ? prepNew(calcs0) : [], pid = PS.planId;
     return run(API, async () => {
       const fs = await ensurePlan();
       await commit(fs, PS.stages.map((x, i) => (x.ro ? null : calcStage(i))));
       const keep = PS.client; PS = blank(); PS.client = keep;
+      if (PN.length && API.openPrep) {   // дальше — «Подготовка» с черновиком по этапам плана
+        const p = visiblePlans(tabScope()).find((x) => x.id === pid);
+        if (p) setTimeout(() => { PN.forEach((x) => { delete x.text; }); globalThis.SQNSMZ_PREP.openDraft(p, PN, API); API.openPrep(); }, 0);
+      }
     }, 'План сохранён');
   }
 
@@ -361,7 +385,7 @@
         return Object.assign(base, { name: r.nameTouched ? g.flat ? r.name : g.name : '', nameTouched: !!r.nameTouched, fp: r.fp, blocks: r.blocks.map((o) => E.stateFrom(o)) });
       }
       return Object.assign(base, { ro: true, changed: !!(r && !r.ro), name: g.flat ? (r && r.name) || 'Этап' : g.name, nameTouched: true, blocks: [],
-        items: g.items.filter(isSvc).map((it) => ({ name: it.name, teeth: it.teeth || [], qty: +it.qty || 0, sum: it.price != null ? r2((+it.qty || 0) * (+it.price || 0)) : +it.sum || 0, provided: +it.providedQty > 0 })) });   // без скидки — как у этапов из шаблонов; скидка — отдельной строкой
+        items: g.items.filter(isSvc).map((it) => ({ sid: +it.serviceID, name: it.name, teeth: it.teeth || [], qty: +it.qty || 0, sum: it.price != null ? r2((+it.qty || 0) * (+it.price || 0)) : +it.sum || 0, provided: +it.providedQty > 0 })) });   // без скидки — как у этапов из шаблонов; скидка — отдельной строкой
     });
   }
   // открыть план в SQNS (если он ещё не открыт там) и дождаться состава
@@ -504,7 +528,7 @@
   }
   function renderList(API, tab) {
     if (!tab) return { body: '<div class="card empty">Откройте карточку пациента — план лечения собирается для него.</div>', foot: '' };
-    const plans = visiblePlans(tab).filter((p) => p.id && !String(p.comment || '').includes('[sqnsmz-prep:')).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    const plans = visiblePlans(tab).filter((p) => p.id && !(globalThis.SQNSMZ_PREP && globalThis.SQNSMZ_PREP.isSys(p))).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     let h = '<div class="sec"><button class="pl-add" data-pl="new"' + (PS.busy ? ' disabled' : '') + '>＋ Новый план лечения</button></div>';
     h += '<div class="sec"><h2>Планы пациента</h2>' + (plans.length ? plans.map((p) =>
       '<button class="pl-plan" data-plo="' + esc(p.__id__) + '"' + (PS.busy ? ' disabled' : '') + '><span class="pl-pt"><b>' + esc(p.title || 'Без названия') + '</b><small>' + esc(p.dateFormatted || '') +
@@ -555,7 +579,9 @@
       const c = calcs[openSi];
       foot = '<button class="btn sec2" data-pl="cancel"' + (B ? ' disabled' : '') + '>Отмена</button><button class="btn pri" data-pl="save"' + (B || !c || c.bad ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '💾 Сохранить этап') + '</button>';
     } else {
-      foot = '<div class="pl-act2"><button class="tg ' + (PS.applied ? 'on' : '') + '" data-pl="applied" id="plap"' + (B ? ' disabled' : '') + '></button><label for="plap">Сделать план активным</label></div>' +
+      const PN = prepNew(calcs);
+      foot = '<div class="pl-act2"><button class="tg ' + (PS.applied ? 'on' : '') + '" data-pl="applied" id="plap"' + (B ? ' disabled' : '') + '></button><label for="plap">Сделать план активным</label>' +
+        (PN.length ? '<button class="tg ' + (PS.prepOn !== false ? 'on' : '') + '" data-pl="prepon" id="plpp"' + (B ? ' disabled' : '') + ' style="margin-left:10px"></button><label for="plpp" title="' + esc(PN.map((x) => x.text).join(', ')) + '">' + (PS.prepHas ? 'Дополнить план подготовки (+' + PN.length + ')' : 'Создать план подготовки') + '</label>' : '') + '</div>' +
         (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? '<button class="btn sec2" data-pl="print"' + (B ? ' disabled' : '') + ' title="Печать плана лечения">🖨 Распечатать</button>' +
           (FM() && PS.base ? '<button class="btn sec2" data-pl="printf"' + (B ? ' disabled' : '') + ' title="План с зубной формулой: сейчас и после лечения">🖨 С формулой</button>' : '') : '') +
         '<button class="btn pri" data-pl="finish" style="flex:none"' + (B ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '✓ Завершить') + '</button>';
@@ -658,6 +684,7 @@
       }
       if (a === 'save') { saveStage(API, openStage()); return; }
       if (a === 'applied') { PS.applied = !PS.applied; rr(); return; }
+      if (a === 'prepon') { PS.prepOn = PS.prepOn === false; rr(); return; }
       if (a === 'finish') { finish(API); return; }
       if (a === 'disc') { applyDiscount(API); return; }
       if (a === 'print' || a === 'printf') {
@@ -675,6 +702,6 @@
   function leave() { E.leave(); }
 
   // для печати (print.js): план и карточка пациента на странице
-  const sq = { tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, planFormulas };
+  const sq = { tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, planFormulas, addPlanItem };
   globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, MARK, reset: () => { PS = null; ACT = null; } } };
 })();

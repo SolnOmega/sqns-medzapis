@@ -392,7 +392,7 @@
   function banner(LK, API) {
     return '<div class="px-bn"><div class="px-bh"><span class="px-bt">🧩 Из плана «<b>' + esc(LK.planTitle) + '</b>»</span><button class="link" data-pxlk="back">К плану</button><button class="link" data-pxlk="off">Без привязки</button></div>' +
       '<div class="hint">' + (LK.prep ? 'Позиция плана подготовки' : esc((LK.stage ? LK.stage + ' · ' : '') + 'блок «' + LK.block + '»') + (LK.done && LK.done.length ? ' · уже оказано: ' + esc(LK.done.map((t) => API.fmtTooth(t)).join(', ')) : '')) +
-      '. Строки привяжутся к плану; то, чего нет в плане, — «сверх плана».</div>' +
+      (LK.prep ? '. Строки привяжутся к плану; то, чего в нём нет, — вне плана лечения.' : '. Строки привяжутся к плану; то, чего нет в плане, — «сверх плана».') + '</div>' +
       '<div class="px-fx"><button class="tg ' + (LK.fixed ? 'on' : '') + '" data-pxlk="fixed" id="pxlfx"></button><label for="pxlfx">Цены из плана</label><span class="hint">' + (LK.fixed ? 'как на момент плана' : 'по текущему прайсу') + '</span></div></div>';
   }
 

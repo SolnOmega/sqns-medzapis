@@ -59,6 +59,8 @@
   const ordOf = (it) => (it.o == null ? 1e9 : +it.o);   // порядок строк в этапах плана (позиции из плана — в его последовательности)
   const sortItems = (a) => a.slice().sort((x, y) => (catOf(x) === catOf(y) ? 0 : catOf(x) === 'ther' ? -1 : 1) || ordOf(x) - ordOf(y) || (x.o != null && y.o != null ? (+x.t || 0) - (+y.t || 0) : tIdx(x.t) - tIdx(y.t)) || KINDS[x.k].ord - KINDS[y.k].ord);
   // «одномоментно» — только если в подготовке есть и удаление, и имплант этого зуба
+  // позиция добавлена вручную при плане лечения (в плане её нет) — на усмотрение врача, без предупреждений
+  const outTag = (it, real) => (it.man && real ? ' <span class="pp-out">вне плана лечения</span>' : '');
   const hasExt = (R, it) => !!(R && (R.items || []).some((x) => x.k === 'ext' && String(x.t) === String(it.t)));
   const isOpen = (it) => it.st === 'open' || it.st === 'prog' || !it.st;
   function itemText(it, R) {
@@ -301,7 +303,7 @@
     if (!it || it.k === 'other') return null;
     let scn = KINDS[it.k].scn;
     if (it.k === 'endo') { const S = (states || {})[it.t] || []; scn = S.some((s) => /periodontitis/.test(s)) ? 'periodontitis' : S.some((s) => /sealed_channel/.test(s)) ? 'obturation' : 'pulpitis'; }
-    return { scn, teeth: teethOf(it), cat: KINDS[it.k].cat };
+    return { scn, teeth: teethOf(it), cat: KINDS[it.k].cat, man: !!it.man };
   }
   // плашка вверху «Услуг»: невыполненная подготовка; свои разделы врача — кнопками, остальное — «ещё N»
   // inner — только позиции (для общей плашки с планом лечения, plan-exec.js)
@@ -391,7 +393,8 @@
   .pp-sh{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:800;color:#9a3412} .pp-sp{flex:1}
   .pp-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
   .pp-chip{border:1px solid #fdba74;background:#fff;color:#9a3412;border-radius:9px;padding:5px 9px;font-size:12.5px;font-weight:700;cursor:pointer}
-  .pp-chip:hover{background:#ffedd5} .pp-chip.prog{border-style:dashed} .pp-chip.on{background:#ea580c;border-color:#ea580c;color:#fff}
+  .pp-chip:hover{background:#ffedd5} .pp-chip.prog{border-style:dashed} .pp-out{display:inline-block;margin-left:6px;font-size:10.5px;font-weight:700;color:#64748b;background:#f1f5f9;border-radius:6px;padding:1px 6px;vertical-align:middle}
+  .pp-chip.on{background:#ea580c;border-color:#ea580c;color:#fff}
   .pp-arh{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:1px solid #e2e8f0;background:#fff;border-radius:10px;padding:8px 10px;margin:5px 0;cursor:pointer;font-size:12.5px;color:#334155}
   .pp-arh:hover{border-color:#a5b4fc} .pp-arh b{color:#0f172a} .pp-arh span{flex:1;min-width:0}
   .pp-ar{border:1px dashed #e2e8f0;border-radius:10px;padding:2px 10px;margin:0 0 6px;background:#f8fafc}
@@ -488,7 +491,7 @@
       h += '<div class="pp-sec">' + CATN[c] + '<span>' + dn + ' / ' + tot + '</span></div><div class="card">' + L.map((it) => {
         const cls = it.st === 'done' ? ' done' : it.st === 'skip' ? ' skip' : '';
         return '<div class="pp-row' + cls + '"><button class="pp-ck' + (it.st === 'done' ? ' on' : it.st === 'prog' ? ' pr' : '') + '" data-ppck="' + esc(it.id) + '"' + (PP.busy || it.st === 'skip' ? ' disabled' : '') + ' title="' + (it.st === 'done' ? 'Снять отметку' : 'Отметить выполненным') + '">' + (it.st === 'done' ? '✓' : it.st === 'prog' ? '◐' : '') + '</button>' +
-          '<div class="pp-rt"><b>' + esc(itemText(it, R)) + '</b>' + (it.note ? '<span>' + esc(it.note) + '</span>' : '') + stamp(it) + '</div>' +
+          '<div class="pp-rt"><b>' + esc(itemText(it, R)) + outTag(it, !isSys(cur.plan)) + '</b>' + (it.note ? '<span>' + esc(it.note) + '</span>' : '') + stamp(it) + '</div>' +
           (it.st === 'done' ? '' : '<button class="link" data-ppsk="' + esc(it.id) + '"' + (PP.busy ? ' disabled' : '') + '>' + (it.st === 'skip' ? 'вернуть' : 'не будем') + '</button>') + '</div>';
       }).join('') + '</div>';
     });
@@ -499,6 +502,7 @@
   }
   function renderEdit(API, R) {
     const D = PP.draft; let h = '';
+    const P0 = PP.target || (((tabScope() && latest(tabScope())) || {}).plan), realT = !!P0 && !isSys(P0);
     h += '<div class="sec"><h2>Что нужно сделать</h2><div class="card"><div class="pp-brush">' + BRUSHES.map((k) => '<button data-ppb="' + k + '" class="' + (PP.brush === k ? 'on' : '') + '">' + esc(KINDS[k].b) + '<i>' + esc(KINDS[k].s) + '</i></button>').join('') + '</div>' +
       grid(D.items, API, true) + '<div class="hint" style="margin:6px 2px 0">Выберите, что делаем, и нажимайте зубы. Повторный клик — убрать. Имплант на месте своего зуба — удаление добавится само.</div>' +
       '<div class="row" style="grid-template-columns:1fr auto;margin:10px 0 0"><label>Профессиональная гигиена</label><div><button class="tg' + (D.items.some((x) => x.k === 'hyg') ? ' on' : '') + '" data-pp="hyg"></button></div></div>' +
@@ -506,7 +510,7 @@
       [['ther', 'Терапия'], ['surg', 'Хирургия']].map(([v, l]) => '<button data-ppoc="' + v + '" class="' + (PP.other.cat === v ? 'on' : '') + '">' + l + '</button>').join('') + '</div><button class="addb" data-pp="oth">＋</button></div></div></div>';
     ['ther', 'surg'].forEach((c) => {
       const L = sortItems(D.items.filter((it) => catOf(it) === c)); if (!L.length) return;
-      h += '<div class="pp-sec">' + CATN[c] + '</div><div class="card">' + L.map((it) => '<div class="pp-er"><span class="pp-et">' + esc(itemText(it, D)) + (it.st && it.st !== 'open' ? ' ' + badge(it.st === 'done' ? 'ok' : 'warn', it.st === 'done' ? 'выполнено' : it.st === 'prog' ? 'в процессе' : 'не будем') : '') + '</span>' +
+      h += '<div class="pp-sec">' + CATN[c] + '</div><div class="card">' + L.map((it) => '<div class="pp-er"><span class="pp-et">' + esc(itemText(it, D)) + outTag(it, realT) + (it.st && it.st !== 'open' ? ' ' + badge(it.st === 'done' ? 'ok' : 'warn', it.st === 'done' ? 'выполнено' : it.st === 'prog' ? 'в процессе' : 'не будем') : '') + '</span>' +
         (it.k === 'impl' && hasExt(D, it) ? '<button class="pp-imm' + (it.imm ? ' on' : '') + '" data-ppimm="' + esc(it.id) + '" title="Имплантация в лунку сразу после удаления">одномоментно</button>' : '') +
         '<input type="text" data-ppnote="' + esc(it.id) + '" value="' + esc(it.note || '') + '" placeholder="заметка">' + (it.st === 'done' ? '<span class="pp-x" title="Выполнено — убрать нельзя" style="display:flex;align-items:center;justify-content:center;cursor:default">🔒</span>' : '<button class="pp-x" data-ppx="' + esc(it.id) + '" title="Убрать">✕</button>') + '</div>').join('') + '</div>';
     });
@@ -536,7 +540,7 @@
       }
       const near = D.items.find((x) => x.k === k && x.st === 'open' && teethOf(x).some((y) => y[0] === t[0]));
       if (near) { near.ts = [...new Set(teethOf(near).concat(t))].sort((a, b) => +a - +b); near.t = near.ts[0]; return; }
-      D.items.push({ id: uid(), k, t, ts: [t], st: 'open' });
+      D.items.push({ id: uid(), k, t, ts: [t], st: 'open', man: 1 });
       return;
     }
     const ex = D.items.find((x) => x.k === k && String(x.t) === t);
@@ -548,14 +552,14 @@
     const miss = M && M.missing.includes(t), impl = M && M.implant.includes(t);
     if (k === 'impl' && impl) { API.toast('На ' + fmt(t) + ' уже имплантат', 'warn'); return; }
     if (['caries', 'endo', 'reendo', 'ext'].includes(k) && (miss || impl)) { API.toast('Зуба ' + fmt(t) + ' нет по формуле' + (impl ? ' (имплантат)' : ''), 'warn'); return; }
-    const it = { id: uid(), k, t, st: 'open' };
+    const it = { id: uid(), k, t, st: 'open', man: 1 };
     if (k === 'ext') {   // удаление вместо лечения: открытые терапевтические позиции этого зуба убираются
       const ther = D.items.filter((x) => String(x.t) === t && ['caries', 'endo', 'reendo'].includes(x.k) && x.st === 'open');
       if (ther.length) { D.items = D.items.filter((x) => !ther.includes(x)); API.toast('Лечение ' + fmt(t) + ' убрано — зуб под удаление'); }
     }
     D.items.push(it);
     if (k === 'impl' && !miss && !D.items.some((x) => x.k === 'ext' && String(x.t) === t)) {
-      D.items.push({ id: uid(), k: 'ext', t, st: 'open', pair: it.id });
+      D.items.push({ id: uid(), k: 'ext', t, st: 'open', pair: it.id, man: 1 });
       D.items = D.items.filter((x) => !(String(x.t) === t && ['caries', 'endo', 'reendo'].includes(x.k) && x.st === 'open'));
       API.toast('Добавлено удаление ' + fmt(t));
     }
@@ -605,8 +609,8 @@
       const a = e.currentTarget.dataset.pp;
       if (a === 'new' || a === 'edit') { const c = cur(); startEdit(API, c ? c.R : null); rr(); return; }
       if (a === 'cancel') { PP.mode = 'view'; PP.draft = null; PP.error = ''; PP.target = null; PP.fromPlan = 0; rr(); return; }
-      if (a === 'hyg') { const D = PP.draft, ex = D.items.find((x) => x.k === 'hyg'); if (ex) D.items = D.items.filter((x) => x !== ex); else D.items.push({ id: uid(), k: 'hyg', t: null, st: 'open' }); rr(); return; }
-      if (a === 'oth') { const txt = PP.other.txt.trim(); if (!txt) { API.toast('Впишите, что нужно сделать', 'warn'); return; } PP.draft.items.push({ id: uid(), k: 'other', t: null, txt, cat: PP.other.cat, st: 'open' }); PP.other.txt = ''; rr(); return; }
+      if (a === 'hyg') { const D = PP.draft, ex = D.items.find((x) => x.k === 'hyg'); if (ex) D.items = D.items.filter((x) => x !== ex); else D.items.push({ id: uid(), k: 'hyg', t: null, st: 'open', man: 1 }); rr(); return; }
+      if (a === 'oth') { const txt = PP.other.txt.trim(); if (!txt) { API.toast('Впишите, что нужно сделать', 'warn'); return; } PP.draft.items.push({ id: uid(), k: 'other', t: null, txt, cat: PP.other.cat, st: 'open', man: 1 }); PP.other.txt = ''; rr(); return; }
       if (a === 'save') {
         const D = PP.draft, B = PP.base, tg = PP.target;
         // куда: план лечения, из которого пришли; иначе — где подготовка уже есть; иначе — новый служебный план
@@ -648,20 +652,20 @@
       const k = ID2K[+l.id]; if (!k) return;
       if (k === 'hyg') { hyg.v = true; if (hyg.o == null) hyg.o = n; return; }
       const teeth = (l.teeth || []).map(String).sort((a, b) => +a - +b);
-      if (AREA[k]) { const key = k + '|' + teeth.join('.'); if (teeth.length && !seenA.has(key)) { seenA.add(key); areas.push({ id: uid(), k, t: teeth[0], ts: teeth, st: 'open', o: n }); } return; }
+      if (AREA[k]) { const key = k + '|' + teeth.join('.'); if (teeth.length && !seenA.has(key)) { seenA.add(key); areas.push({ id: uid(), k, t: teeth[0], ts: teeth, st: 'open', o: n, pl: 1 }); } return; }
       teeth.forEach((t) => { (by[t] = by[t] || new Set()).add(k); const kk = k + '|' + t; if (ord[kk] == null) ord[kk] = n; (stg[kk] = stg[kk] || new Set()).add(l.si == null ? -1 : l.si); });
     });
     const out = [];
-    if (hyg.v) out.push({ id: uid(), k: 'hyg', t: null, st: 'open', o: hyg.o });
+    if (hyg.v) out.push({ id: uid(), k: 'hyg', t: null, st: 'open', o: hyg.o, pl: 1 });
     Object.keys(by).forEach((t) => {
       const K = by[t];
       if (K.has('reendo')) K.delete('endo');
       if (K.has('endo') || K.has('reendo')) K.delete('caries');   // пломба после эндо — часть эндолечения
       if (K.has('ext')) ['caries', 'endo', 'reendo'].forEach((x) => K.delete(x));   // зуб под удаление — лечить не нужно
       let impl = null;
-      ['impl', 'caries', 'endo', 'reendo'].forEach((k) => { if (K.has(k)) { const it = { id: uid(), k, t, st: 'open', o: ord[k + '|' + t] }; if (k === 'impl') impl = it; out.push(it); } });
+      ['impl', 'caries', 'endo', 'reendo'].forEach((k) => { if (K.has(k)) { const it = { id: uid(), k, t, st: 'open', o: ord[k + '|' + t], pl: 1 }; if (k === 'impl') impl = it; out.push(it); } });
       if (K.has('ext')) {
-        out.push(Object.assign({ id: uid(), k: 'ext', t, st: 'open', o: ord['ext|' + t] }, impl ? { pair: impl.id } : {}));
+        out.push(Object.assign({ id: uid(), k: 'ext', t, st: 'open', o: ord['ext|' + t], pl: 1 }, impl ? { pair: impl.id } : {}));
         if (impl) { const a = stg['ext|' + t] || new Set(), b = stg['impl|' + t] || new Set(); impl.imm = [...a].some((x) => b.has(x)); }
       }
     });

@@ -622,7 +622,7 @@
     h += '</div></div>';
     if (SS.done && !PL) {
       h += '<div class="sec"><div class="card done"><b>Добавлено в визит: ' + SS.done.length + '</b>' +
-        (SS.lk ? '<div class="hint" style="margin:4px 0 0">Привязано к плану «' + esc(SS.lk.plan || '') + '»: ' + SS.lk.n + (SS.lk.extra ? ' · сверх плана: ' + SS.lk.extra : '') + '. Отметка «оказано» появится в плане после сохранения визита.</div>' : '') +
+        (SS.lk ? '<div class="hint" style="margin:4px 0 0">Привязано к плану «' + esc(SS.lk.plan || '') + '»: ' + SS.lk.n + (SS.lk.extra ? (SS.lk.prep ? ' · вне плана лечения: ' : ' · сверх плана: ') + SS.lk.extra : '') + '. Отметка «оказано» появится в плане после сохранения визита.</div>' : '') +
         (SS.fText && SS.fText.length ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">Внесено в зубную формулу</div>' + fDiffH(SS.fText) + '</div>' : '') + prepDoneH() +
         '<div class="hint" style="margin:6px 0 0">Проверьте строки услуг' + (SS.fText && SS.fText.length ? ' и формулу' : '') + ' и нажмите «Сохранить» в визите. Дневник теперь можно заполнить по этим услугам.</div>' +
         '</div></div>';
@@ -637,7 +637,8 @@
         return '<div class="cl' + (l.skip ? ' skip' : '') + '"><div><div class="cd">' + esc(l.code) + '</div>' + esc(l.name) +
           ((l.teeth || []).length ? ' ' + l.teeth.slice().sort().map((t) => '<span class="tchip">' + API.fmtTooth(t) + '</span>').join(' ') : '') +
           (l.skip ? ' ' + badge('ok', l.skip) : l.dup ? ' ' + badge('warn', 'такая строка уже есть') : '') +
-          (LS && LS.get(l) ? ' ' + (LS.get(l) === 'plan' ? badge('ok', 'из плана') : LS.get(l) === 'part' ? badge('warn', 'частично сверх плана') : badge('warn', 'сверх плана')) : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
+          (LS && LS.get(l) ? ' ' + (LS.get(l) === 'plan' ? badge('ok', 'из плана') : LK.prep ? '<span class="pp-out">' + (LS.get(l) === 'part' ? 'частично вне плана лечения' : 'вне плана лечения') + '</span>'
+            : LS.get(l) === 'part' ? badge('warn', 'частично сверх плана') : badge('warn', 'сверх плана')) : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
       }).join('') + '<div class="tot"><span>Итого</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') + '</div></div>';
       // план подготовки: какие позиции отметятся выполненными (по услугам и зубам)
       if (!SS.done && !PL) {
@@ -707,12 +708,17 @@
         const T = new Set(SS.teeth.map(String));
         if (had) g.teeth.forEach((t) => { if (!SS._prep.some((pid) => { const g2 = PREP().goto(pid, st0); return g2 && g2.teeth.includes(t); })) T.delete(t); });
         else g.teeth.forEach((t) => T.add(t));
-        SS.teeth = [...T].sort(); autoParams(SS); API.rerender(); return;
+        SS.teeth = [...T].sort(); autoParams(SS);
+        // привязка к плану — если среди выбранных есть позиция из плана (добавленные вручную — вне плана, без привязки)
+        const anyPlan = SS._prep.some((pid) => { const g2 = PREP().goto(pid, st0); return g2 && !g2.man; });
+        if (!anyPlan && LINK && LINK.prep) LINK = null;
+        else if (anyPlan && !linked()) { try { const W = PREP().where && PREP().where(); const info = W && !W.sys && PX() ? PX().prepLink(W.id) : null; if (info) LINK = Object.assign({}, info, { st: SS }); } catch (e2) { /* */ } }
+        API.rerender(); return;
       }
       SS = fresh(g.scn); SS._prep = [id]; SS.teeth = g.teeth.slice(); autoParams(SS); lsSet(SS.scn); OPEN_CAT = g.cat;
       // подготовка в плане лечения (не служебном): строки привяжутся к этому плану — он тоже отметится
       LINK = null;
-      try { const W = PREP().where && PREP().where(); const info = W && !W.sys && PX() ? PX().prepLink(W.id) : null; if (info) LINK = Object.assign({}, info, { st: SS }); } catch (e2) { LINK = null; }
+      if (!g.man) { try { const W = PREP().where && PREP().where(); const info = W && !W.sys && PX() ? PX().prepLink(W.id) : null; if (info) LINK = Object.assign({}, info, { st: SS }); } catch (e2) { LINK = null; } }
       API.rerender();
     });
     on('[data-sseg]', 'click', (e) => { const k = e.currentTarget.dataset.sseg; SS.params[k] = e.currentTarget.dataset.v; touch(k); re(); });
@@ -791,7 +797,7 @@
         created.push(NEW);
         if (a.item) { PX().link(NEW, a.item, LK); nLink++; } else if (LK) nExtra++;
       }
-      SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle } : null;
+      SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null;
       // зубная формула — только если все услуги добавились
       let fMsg = '';
       SS.fch = null; SS.fText = null;

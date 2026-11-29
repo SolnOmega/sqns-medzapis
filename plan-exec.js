@@ -6,6 +6,9 @@
  * SQNS считает только количество, без зубов, поэтому строку плана с несколькими зубами, из которой делается часть
  * зубов, скрипт сначала делит на строки по зубам (с той же ценой и скидкой) и сохраняет план.
  * «Цены из плана» — как «Зафиксировать стоимость» плана SQNS (по умолчанию — как в плане, можно сменить при вставке).
+ * «🧩 Частично» (у блока этапа, собранного во вкладке «План»): блок открывается в обычном сценарии «Услуг» с ещё не
+ * оказанными зубами (анестезия, швы, приём пересчитываются); при добавлении строки привязываются к строкам плана
+ * по услуге и зубу (allocSync), чего нет в плане — «сверх плана», без привязки.
  * Зубная формула — по блокам рецепта плана (план собран во вкладке «План»); план подготовки — как в «Услугах».
  * Вкладку «Услуги» рисует svc-engine.js: пока открыт выбор из плана, он отдаёт render/bind сюда.
  */
@@ -173,10 +176,10 @@
   function findRow(sel, item) { return [...document.querySelectorAll(sel)].find((e) => { const s = scopeOf(e); return s && s.item === item; }) || null; }
   async function waitRow(sel, item) { for (let i = 0; i < 20; i++) { const r = findRow(sel, item); if (r) return r; await sleep(150); } return null; }
   // ссылка строки визита на строку плана — как у штатной вставки SQNS
-  function link(NEW, it) {
+  function link(NEW, it, planRaw) {
     NEW.treatmentPlanItemID = it.id;
     NEW.treatmentPlanItem = pick(it.raw, IT_KEYS);
-    NEW.treatmentPlan = pick(X.plan.raw, PL_KEYS);
+    NEW.treatmentPlan = pick(planRaw || X.plan.raw, PL_KEYS);
   }
   // цена из плана («Зафиксировать стоимость»): serviceChanged ставит цену прайса — меняем на цену строки плана
   function setPrice(NEW, price) {
@@ -302,6 +305,84 @@
     API.toast('Добавленные строки удалены' + fMsg + (d.split ? '. Деление строк плана по зубам остаётся' : ''), 'ok');
   }
 
+  /* ---------------- блок плана «частично» (через сценарий «Услуг») ---------------- */
+  // блок рецепта этапа: его строки (услуги), зубы, какие зубы ещё не оказаны
+  function blockInfo(g, bi) {
+    g._bi = g._bi || {};
+    if (g._bi[bi]) return g._bi[bi];
+    const E = V().plan;
+    let st; try { st = E.stateFrom(g.blocks[bi]); } catch (e) { return null; }
+    const sc = E.scnById(st.scn); if (!sc) return null;
+    let lines = []; try { lines = V().visit.lines(st) || []; } catch (e) { lines = []; }
+    const sids = new Set(lines.map((l) => +l.id)), teeth = (st.teeth || []).map(String).sort();
+    const remaining = teeth.filter((t) => { const its = g.items.filter((it) => sids.has(it.sid) && it.teeth.includes(t)); return !its.length || its.some((it) => it.rem > 0); });
+    g._bi[bi] = { title: sc.title, teeth, remaining, done: teeth.filter((t) => !remaining.includes(t)), anyRem: g.items.some((it) => sids.has(it.sid) && it.rem > 0) };
+    return g._bi[bi];
+  }
+  function startBlock(API, key, bi) {
+    const g = X.plan && X.plan.groups.find((x) => x.key === key), I = g && blockInfo(g, bi); if (!I) return;
+    const st = V().plan.stateFrom(g.blocks[bi]);
+    if (I.remaining.length && I.remaining.length < I.teeth.length) { st.teeth = I.remaining.slice(); V().visit.refresh(st); }   // оказанные зубы убираются, анестезия и т. п. пересчитываются
+    V().visit.enterLinked(st, { planId: X.plan.id, planTitle: X.plan.title, gkey: g.key, stage: g.n ? 'Этап ' + g.n : g.loose ? 'Без этапа' : '', block: I.title, done: I.done, fixed: X.fixed });
+    X.on = false; X.sel = {}; API.rerender();
+  }
+  // строки сценария → строки плана этапа. Строка с несколькими зубами, если в плане они отдельными строками,
+  // уходит в визит строками по зубу. Строка плана с несколькими зубами, из которой берётся часть, — в split
+  // (её нужно поделить в плане). Нет подходящей строки плана — «сверх плана» (без привязки).
+  function allocSync(items, L) {
+    const left = new Map(items.map((it) => [it, it.rem])), out = [], split = new Set(), st = new Map();
+    const take = (l, c) => { if (c) left.set(c, left.get(c) - (+l.qty || 0)); out.push({ line: l, item: c || null }); return !!c; };
+    (L || []).forEach((l) => {
+      const teeth = (l.teeth || []).map(String).sort(), cands = items.filter((it) => it.sid === +l.id && left.get(it) > 0);
+      const mark = (r) => { const p = st.get(l); st.set(l, p == null ? r : p === r ? r : 'part'); };
+      if (!teeth.length) { mark(take(l, cands.find((it) => !it.teeth.length) || null) ? 'plan' : 'extra'); return; }
+      const exact = cands.find((it) => it.teeth.length === teeth.length && teeth.every((t) => it.teeth.includes(t)));
+      if (exact) { mark(take(l, exact) ? 'plan' : 'extra'); return; }
+      const parts = teeth.length > 1 && (+l.qty || 0) % teeth.length === 0 ? teeth.map((t) => Object.assign({}, l, { teeth: [t], qty: l.qty / teeth.length })) : [l];
+      parts.forEach((pl) => {
+        const pt = pl.teeth.map(String);
+        const c = cands.find((it) => left.get(it) > 0 && it.teeth.length === pt.length && pt.every((t) => it.teeth.includes(t)))
+          || cands.find((it) => left.get(it) > 0 && pt.every((t) => it.teeth.includes(t)));
+        if (c && c.teeth.length > pt.length && !c.prov && !c.pend) split.add(c.id);
+        mark(take(pl, c) ? 'plan' : 'extra');
+      });
+    });
+    return { entries: out, split, status: st };
+  }
+  function curGroup(LK) {
+    const fs = PV().sq.formScope(), f = fs && PV().sq.getF(fs);
+    const P = f && f.id === LK.planId ? snap(f) : X && X.plan && X.plan.id === LK.planId ? X.plan : null;
+    return P ? P.groups.find((g) => g.key === LK.gkey) || null : null;
+  }
+  // для корзины «Услуг»: строка → 'plan' / 'extra' / 'part'
+  function preview(LK, L) { const g = curGroup(LK); if (!g) return null; return allocSync(g.items, L).status; }
+  // перед добавлением: свежий план, при необходимости — деление строк плана по зубам (план сохраняется)
+  async function allocate(LK, L) {
+    ensure();
+    const p = plansOf(tabQuick()).find((x) => x.id === LK.planId); if (!p) throw new Error('План лечения не найден в списке планов пациента');
+    X.plan = snap(await openPlanForm(p));
+    let g = X.plan.groups.find((x) => x.key === LK.gkey); if (!g) throw new Error('Этап плана не найден — откройте блок из плана заново');
+    let A = allocSync(g.items, L);
+    if (A.split.size) {
+      await splitAndRemap([...A.split].map((id) => { const it = g.items.find((x) => x.id === id); return { it, g, teeth: it.teeth.slice(0, 1), qty: it.per, split: true, bad: false }; }));
+      g = X.plan.groups.find((x) => x.key === LK.gkey); A = allocSync(g.items, L);
+    }
+    LK.raw = X.plan.raw;
+    return A.entries;
+  }
+  // строка визита из блока → ссылка на строку плана (+ цена из плана, если включено)
+  function linkLine(NEW, it, LK) {
+    link(NEW, it, LK && LK.raw);
+    if (LK && LK.fixed && Math.abs((+NEW.sellPrice || 0) - it.price) > 0.004) setPrice(NEW, it.price);
+    if (typeof NEW.sync === 'function') { try { NEW.sync(); } catch (e) { /* */ } }
+  }
+  function banner(LK, API) {
+    return '<div class="px-bn"><div class="px-bh"><span class="px-bt">🧩 Из плана «<b>' + esc(LK.planTitle) + '</b>»</span><button class="link" data-pxlk="back">К плану</button><button class="link" data-pxlk="off">Без привязки</button></div>' +
+      '<div class="hint">' + esc((LK.stage ? LK.stage + ' · ' : '') + 'блок «' + LK.block + '»') + (LK.done && LK.done.length ? ' · уже оказано: ' + esc(LK.done.map((t) => API.fmtTooth(t)).join(', ')) : '') +
+      '. Строки привяжутся к плану; то, чего нет в плане, — «сверх плана».</div>' +
+      '<div class="px-fx"><button class="tg ' + (LK.fixed ? 'on' : '') + '" data-pxlk="fixed" id="pxlfx"></button><label for="pxlfx">Цены из плана</label><span class="hint">' + (LK.fixed ? 'как на момент плана' : 'по текущему прайсу') + '</span></div></div>';
+  }
+
   /* ---------------- рендер ---------------- */
   const CSS = `
   .px-strip{display:flex;align-items:center;gap:8px;background:#eef2ff;border:1.5px solid #c7d2fe;border-radius:14px;padding:8px 10px;margin:0 0 12px}
@@ -327,6 +408,12 @@
   .px-rt small{font-size:11.5px;color:#64748b} .px-rt small.ok{color:#15803d;font-weight:600}
   .px-rr{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
   .px-pr{font-size:12.5px;font-weight:700;color:#334155;white-space:nowrap}
+  .px-bl{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:8px 12px 2px;border-top:1px dashed #e2e8f0} .px-blt{font-size:11.5px;color:#64748b;font-weight:700;margin-right:2px}
+  .px-bb{border:1.5px solid #c7d2fe;background:#f5f7ff;color:#3730a3;border-radius:9px;padding:5px 9px;font-size:12px;font-weight:700;cursor:pointer} .px-bb:hover:not(:disabled){background:#e0e7ff} .px-bb:disabled{opacity:.5;cursor:default}
+  .px-bn{background:#eef2ff;border:1.5px solid #a5b4fc;border-radius:14px;padding:9px 11px;margin:0 0 12px}
+  .px-bh{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#3730a3;font-weight:700} .px-bh b{color:#1e1b4b}
+  .px-bt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .px-bh .link{white-space:nowrap;flex:none}
+  .px-bn .hint{margin:4px 0 0} .px-bn .px-fx{margin-top:6px}
   .px-sum{display:flex;justify-content:space-between;font-weight:800;font-size:13.5px;padding:4px 2px}
   `;
   function strip() {
@@ -367,6 +454,13 @@
     const open = !!X.open[g.key];
     let h = '<div class="px-st' + (open ? ' open' : '') + (allDone ? ' done' : '') + '"><div class="px-sh" data-pxs="' + esc(g.key) + '"><div class="pl-pt"><div class="pl-pn">' + (g.n ? 'Этап ' + g.n : g.loose ? 'Без этапа' : 'План') + '</div><b>' + esc(g.name || X.plan.title) + '</b></div>' +
       (allDone ? badge('ok', '✓ выполнен') : '<span class="px-cnt">' + (anySel ? '✓ ' + g.items.filter((it) => X.sel[it.id]).length + ' · ' : '') + 'оказано ' + full + ' / ' + n + '</span>') + '<span class="px-cv">' + (open ? '▴' : '▾') + '</span></div>';
+    if (open && g.blocks && g.blocks.length) {
+      h += '<div class="px-bl"><span class="px-blt">Частично — через шаблон:</span>' + g.blocks.map((b, bi) => {
+        const I = blockInfo(g, bi); if (!I) return '';
+        return '<button class="px-bb" data-pxb="' + esc(g.key) + '|' + bi + '"' + (I.anyRem && !X.busy ? '' : ' disabled') + ' title="' + esc(I.anyRem ? 'Открыть блок в «Услугах»: можно убрать зубы, добавить своё — анестезия и швы пересчитаются, строки привяжутся к плану' : 'Блок выполнен') + '">🧩 ' +
+          esc(I.title) + (I.teeth.length ? ' ' + I.teeth.map((t) => API.fmtTooth(t)).join(', ') : '') + (I.anyRem ? '' : ' ✓') + '</button>';
+      }).join('') + '</div>';
+    }
     if (open) h += '<div class="px-sb">' + (hasRem ? '<div class="px-all"><button class="link" data-pxall="' + esc(g.key) + '"' + (X.busy ? ' disabled' : '') + '>Выбрать всё оставшееся</button>' + (anySel ? '·<button class="link" data-pxnone="' + esc(g.key) + '">Снять выбор</button>' : '') + '</div>' : '') +
       g.items.map((it) => rowH(it, API)).join('') + '</div>';
     return h + '</div>';
@@ -454,6 +548,7 @@
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     const rr = () => API.rerender();
     on('[data-pxp]', 'click', (e) => { const id = e.currentTarget.dataset.pxp; const p = plansOf(tabQuick()).find((x) => String(x.__id__) === id); if (p) load(API, p); });
+    on('[data-pxb]', 'click', (e) => { const [k, bi] = e.currentTarget.dataset.pxb.split('|'); startBlock(API, k, +bi); });
     on('[data-pxs]', 'click', (e) => { const k = e.currentTarget.dataset.pxs; X.open[k] = !X.open[k]; rr(); });
     on('[data-pxck]', 'click', (e) => { const it = itemById(e.currentTarget.dataset.pxck); if (!it || !it.rem) return; if (X.sel[it.id]) delete X.sel[it.id]; else X.sel[it.id] = defaultSel(it); X.fc = null; rr(); });
     on('[data-pxt]', 'click', (e) => {
@@ -482,6 +577,6 @@
     });
   }
 
-  globalThis.SQNSMZ_PLANEXEC = { css: CSS, strip, active, open, render, bind,
-    _test: { state: () => X, reset: () => { X = null; }, snap, chosen: () => chosen(), groupsOf } };
+  globalThis.SQNSMZ_PLANEXEC = { css: CSS, strip, active, open, render, bind, banner, preview, allocate, link: linkLine,
+    _test: { state: () => X, reset: () => { X = null; }, snap, chosen: () => chosen(), groupsOf, allocSync } };
 })();

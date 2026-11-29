@@ -220,6 +220,10 @@
   const prepOk = () => { const D2 = globalThis.SQNSMZ_DOCTORS; return !!PREP() && (!D2 || D2.allowed('prep')); };
   // выполнение плана лечения из «Услуг» (plan-exec.js)
   const PX = () => globalThis.SQNSMZ_PLANEXEC || null;
+  // блок плана, открытый «частично» (plan-exec.js): пока врач работает с этим же состоянием сценария, строки
+  // при добавлении привязываются к строкам плана; выбрал другой шаблон — привязка снимается сама
+  let LINK = null;
+  const linked = () => (LINK && LINK.st === SS && !CTX.plan && PX() ? LINK : null);
   const prepMatches = () => { if (!prepOk() || CTX.plan) return []; try { return PREP().matches(lines(), SS.teeth.slice()); } catch (e) { return []; } };
   function prepDoneH() {
     const m = SS.pmark; if (!m) return '';
@@ -586,8 +590,10 @@
     if (sc) sc.params.forEach((pr) => { const TY = (D.TYPES || {})[pr.type]; if (TY && TY.prepare && TY.prepare(SS.params[pr.key], () => fInfo(API))) autoParams(SS); });
     let h = '';
     // план подготовки пациента: невыполненные позиции (клик — сценарий с этим зубом)
-    if (!CTX.plan && PX()) { try { h += PX().strip(); } catch (e) { /* */ } }
+    if (!CTX.plan && PX() && !linked()) { try { h += PX().strip(); } catch (e) { /* */ } }
     if (!CTX.plan && prepOk()) { try { h += PREP().strip(catOk); } catch (e) { /* */ } }
+    const LK = linked();
+    if (LK) { try { h += PX().banner(LK, API); } catch (e) { /* */ } }
     // выбор сценария: разделы → список шаблонов (подгруппы — sub)
     if (OPEN_CAT === undefined) OPEN_CAT = sc ? sc.cat : null;
     const PL = CTX.plan;
@@ -606,6 +612,7 @@
     h += '</div></div>';
     if (SS.done && !PL) {
       h += '<div class="sec"><div class="card done"><b>Добавлено в визит: ' + SS.done.length + '</b>' +
+        (SS.lk ? '<div class="hint" style="margin:4px 0 0">Привязано к плану «' + esc(SS.lk.plan || '') + '»: ' + SS.lk.n + (SS.lk.extra ? ' · сверх плана: ' + SS.lk.extra : '') + '. Отметка «оказано» появится в плане после сохранения визита.</div>' : '') +
         (SS.fText && SS.fText.length ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">Внесено в зубную формулу</div>' + fDiffH(SS.fText) + '</div>' : '') + prepDoneH() +
         '<div class="hint" style="margin:6px 0 0">Проверьте строки услуг' + (SS.fText && SS.fText.length ? ' и формулу' : '') + ' и нажмите «Сохранить» в визите. Дневник теперь можно заполнить по этим услугам.</div>' +
         '</div></div>';
@@ -613,12 +620,14 @@
     if (sc) {
       h += '<div class="sec"><h2>' + esc(sc.icon + ' ' + sc.title) + '</h2><div class="card">' + (sc.needTeeth && !sc.params.some((x) => x.type === 'teethPick') ? renderTeeth(API, sc.teethTitle) : '') + renderList(sc.params, API) + '</div></div>';
       const L = lines(); let total = 0, missingPrice = false;
+      let LS = null; if (LK && !SS.done) { try { LS = PX().preview(LK, L.filter((l) => !l.skip)); } catch (e) { LS = null; } }
       h += '<div class="sec"><h2>' + (PL ? 'В этап' : 'Будет добавлено') + '</h2><div class="card cart">' + (L.length ? L.map((l) => {
         const c = CARD[l.id]; if (!c) whenCard(l.id, API.rerender);
         const price = c ? parseFloat(c.price) || 0 : null; if (!l.skip) { if (price == null) missingPrice = true; else total += price * l.qty; }
         return '<div class="cl' + (l.skip ? ' skip' : '') + '"><div><div class="cd">' + esc(l.code) + '</div>' + esc(l.name) +
           ((l.teeth || []).length ? ' ' + l.teeth.slice().sort().map((t) => '<span class="tchip">' + API.fmtTooth(t) + '</span>').join(' ') : '') +
-          (l.skip ? ' ' + badge('ok', l.skip) : l.dup ? ' ' + badge('warn', 'такая строка уже есть') : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
+          (l.skip ? ' ' + badge('ok', l.skip) : l.dup ? ' ' + badge('warn', 'такая строка уже есть') : '') +
+          (LS && LS.get(l) ? ' ' + (LS.get(l) === 'plan' ? badge('ok', 'из плана') : LS.get(l) === 'part' ? badge('warn', 'частично сверх плана') : badge('warn', 'сверх плана')) : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
       }).join('') + '<div class="tot"><span>Итого</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') + '</div></div>';
       // план подготовки: какие позиции отметятся выполненными (по услугам и зубам)
       if (!SS.done && !PL) {
@@ -655,6 +664,9 @@
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     const touch = (k) => { SS.touched[k] = 1; };
     on('[data-pxopen]', 'click', () => { if (PX()) PX().open(API); });
+    on('[data-pxlk]', 'click', (e) => { const a = e.currentTarget.dataset.pxlk, LK = linked(); if (!LK) return;
+      if (a === 'off') LINK = null; else if (a === 'fixed') LK.fixed = !LK.fixed; else if (a === 'back') { LINK = null; if (PX()) { PX().open(API); return; } }
+      API.rerender(); });
     const re = () => { autoParams(SS); API.rerender(); };
     const prOf = (k) => scnById(SS.scn).params.find((x) => x.key === k);
     // карточка зуба: "ключ|зуб|поле" → { c (значения зуба), f (описание поля) }
@@ -740,16 +752,22 @@
     SS.busy = true; SS.error = ''; API.rerender();
     const created = [];
     try {
-      await showVisitTab();
-      const vf = visitForm(); if (!vf) throw new Error('Визит не открыт');
+      const LK = linked();
       const PM = SS.pon ? prepMatches() : [];
       const L = lines().filter((l) => !l.skip);
-      for (const l of L) {
-        const rec = await loadCard(l.id);
+      // блок плана «частично»: строки → строки плана (может поделить строки плана по зубам и сохранить план)
+      const AL = LK ? await PX().allocate(LK, L, API) : L.map((l) => ({ line: l, item: null }));
+      await showVisitTab();
+      const vf = visitForm(); if (!vf) throw new Error('Визит не открыт');
+      let nLink = 0, nExtra = 0;
+      for (const a of AL) {
+        const l = a.line, rec = await loadCard(l.id);
         if (!rec) throw new Error('Не нашёл в SQNS услугу ' + l.code + ' (id ' + l.id + ')');
-        created.push(await addOne(vf, l, rec));
+        const NEW = await addOne(vf, l, rec);
+        created.push(NEW);
+        if (a.item) { PX().link(NEW, a.item, LK); nLink++; } else if (LK) nExtra++;
       }
-      SS.done = created; SS.vf = vf;
+      SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle } : null;
       // зубная формула — только если все услуги добавились
       let fMsg = '';
       SS.fch = null; SS.fText = null;
@@ -826,6 +844,9 @@
   // запись в зубную формулу SQNS — для вкладки «Первичный приём» (formula.js)
   const FX = { fComp, fJson, formulaChanges, applyChanges, invert, changesText, fDiffH, toothOf };
   // строки визита — для plan-exec.js (вставка из плана лечения)
-  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up };
+  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up,
+    // открыть блок плана в «Услугах» с привязкой к плану
+    enterLinked: (st, info) => { SS = st; OPEN_CAT = (scnById(st.scn) || {}).cat || null; LINK = Object.assign({}, info, { st }); },
+    unlink: () => { LINK = null; }, refresh: (st) => autoParams(st), lines: (st) => withState(st, () => lines()) };
   globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, plan: PLAN, fx: FX, visit: VISIT_API, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
 })();

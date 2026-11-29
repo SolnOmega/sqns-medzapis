@@ -296,19 +296,24 @@
     return { scn, teeth: it.t ? [String(it.t)] : [], cat: KINDS[it.k].cat };
   }
   // плашка вверху «Услуг»: невыполненная подготовка; свои разделы врача — кнопками, остальное — «ещё N»
-  function strip(catOk) {
+  // inner — только позиции (для общей плашки с планом лечения, plan-exec.js)
+  function strip(catOk, inner) {
     const tab = tabQuick() || tabScope(), cur = tab && latest(tab); if (!cur) return '';
     const open = sortItems(cur.R.items.filter(isOpen)); if (!open.length) return '';
     const ok = (it) => !catOk || catOk(catOf(it)), mine = open.filter(ok), rest = open.filter((it) => !ok(it));
     const chip = (it) => (it.k === 'other' ? '<span class="pp-chip pp-chip-t">' + esc(chipText(it)) + '</span>'
       : '<button class="pp-chip' + (it.st === 'prog' ? ' prog' : '') + '" data-prepgo="' + esc(it.id) + '" title="Открыть сценарий">' + esc(chipText(it)) + (it.st === 'prog' ? ' · в процессе' : '') + '</button>');
     const restTxt = rest.length ? [...new Set(rest.map(catOf))].map((c) => (c === 'surg' ? 'хирургия' : 'терапия')).join(', ') : '';
+    if (inner) return (mine.length ? '<div class="pp-chips">' + mine.map(chip).join('') + '</div>' : '') +
+      (rest.length ? '<div class="hint" style="margin:4px 0 0">' + (mine.length ? 'ещё ' : '') + rest.length + ' ' + plural(rest.length, 'позиция', 'позиции', 'позиций') + ' — ' + restTxt + '</div>' : '');
     return '<div class="pp-strip"><div class="pp-sh">📋 План подготовки' + (cur.R.made ? ' от ' + esc(cur.R.made.d) : '') + '<span class="pp-sp"></span><button class="link" data-prepopen="1">Открыть</button></div>' +
       (mine.length ? '<div class="pp-chips">' + mine.map(chip).join('') + '</div>' : '') +
       (rest.length ? '<div class="hint" style="margin:4px 0 0">' + (mine.length ? 'ещё ' : '') + rest.length + ' ' + plural(rest.length, 'позиция', 'позиции', 'позиций') + ' — ' + restTxt + '</div>' : '') + '</div>';
   }
   const plural = (n, a, b, c) => { const x = n % 10, y = n % 100; return x === 1 && y !== 11 ? a : x >= 2 && x <= 4 && (y < 12 || y > 14) ? b : c; };
   // для боковой кнопки: сколько позиций не выполнено
+  // где хранится подготовка пациента: { id, sys, title } или null
+  function where() { try { const tab = tabQuick() || tabScope(), cur = tab && latest(tab); return cur ? { id: cur.plan.id, sys: isSys(cur.plan), title: cur.plan.title } : null; } catch (e) { return null; } }
   function count() { try { const tab = tabQuick(), cur = tab && latest(tab); return cur ? cur.R.items.filter(isOpen).length : 0; } catch (e) { return 0; } }
 
   /* ---------------- формула пациента (подсказки и метки) ---------------- */
@@ -617,6 +622,6 @@
     PP.fromPlan = items.length;
   }
 
-  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, count, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, prepOf: (p) => PCget(p),
+  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, prepOf: (p) => PCget(p),
     _test: { parse, latest: () => { const t = tabScope(); return t && latest(t); }, state: () => PP, reset: () => { PP = null; }, mergeEdit, pend, write } };
 })();

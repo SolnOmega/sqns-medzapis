@@ -590,9 +590,18 @@
     if (sc) sc.params.forEach((pr) => { const TY = (D.TYPES || {})[pr.type]; if (TY && TY.prepare && TY.prepare(SS.params[pr.key], () => fInfo(API))) autoParams(SS); });
     let h = '';
     // план подготовки пациента: невыполненные позиции (клик — сценарий с этим зубом)
-    if (!CTX.plan && PX() && !linked()) { try { h += PX().strip(); } catch (e) { /* */ } }
-    if (!CTX.plan && prepOk()) { try { h += PREP().strip(catOk); } catch (e) { /* */ } }
     const LK = linked();
+    if (!CTX.plan) {
+      // подготовка хранится в том же активном плане, что в плашке «Из плана», — одна общая плашка
+      let W = null, pid = null;
+      try { W = prepOk() && PREP().where ? PREP().where() : null; } catch (e) { W = null; }
+      try { pid = PX() && !LK ? PX().stripPlan() : null; } catch (e) { pid = null; }
+      if (pid && W && !W.sys && W.id === pid) { let inner = ''; try { inner = PREP().strip(catOk, true); } catch (e) { /* */ } try { h += PX().strip(inner); } catch (e) { /* */ } }
+      else {
+        if (PX() && !LK) { try { h += PX().strip(); } catch (e) { /* */ } }
+        if (prepOk()) { try { h += PREP().strip(catOk); } catch (e) { /* */ } }
+      }
+    }
     if (LK) { try { h += PX().banner(LK, API); } catch (e) { /* */ } }
     // выбор сценария: разделы → список шаблонов (подгруппы — sub)
     if (OPEN_CAT === undefined) OPEN_CAT = sc ? sc.cat : null;
@@ -689,7 +698,11 @@
     on('[data-prepopen]', 'click', () => { if (API.openPrep) API.openPrep(); });
     on('[data-prepgo]', 'click', (e) => {   // позиция плана подготовки → сценарий с этим зубом
       const g = PREP() && PREP().goto(e.currentTarget.dataset.prepgo, fStates(API)); if (!g || !scnById(g.scn)) return;
-      SS = fresh(g.scn); SS.teeth = g.teeth.slice(); autoParams(SS); lsSet(SS.scn); OPEN_CAT = g.cat; API.rerender();
+      SS = fresh(g.scn); SS.teeth = g.teeth.slice(); autoParams(SS); lsSet(SS.scn); OPEN_CAT = g.cat;
+      // подготовка в плане лечения (не служебном): строки привяжутся к этому плану — он тоже отметится
+      LINK = null;
+      try { const W = PREP().where && PREP().where(); const info = W && !W.sys && PX() ? PX().prepLink(W.id) : null; if (info) LINK = Object.assign({}, info, { st: SS }); } catch (e2) { LINK = null; }
+      API.rerender();
     });
     on('[data-sseg]', 'click', (e) => { const k = e.currentTarget.dataset.sseg; SS.params[k] = e.currentTarget.dataset.v; touch(k); re(); });
     on('[data-stg]', 'click', (e) => { const k = e.currentTarget.dataset.stg; SS.params[k] = !SS.params[k]; touch(k); re(); });

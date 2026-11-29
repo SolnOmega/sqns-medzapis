@@ -283,10 +283,24 @@
     }, 'Скидка применена в плане SQNS');
   }
   const stageItemsOf = (f, s) => (f.treatmentPlanItems || []).filter((it) => (s.flat ? it.stageID == null : s.sq != null && it.stageID === s.sq));
-  function dropItems(fs, s) {
+  // строка плана уже оказана (целиком или частично) — её не трогаем
+  const usedItem = (it) => +it.providedQty > 0 || ((it.visitInfo || []).length > 0);
+  // keep: при правке этапа оказанные строки остаются, убираются только невыполненные (возвращает оставленные)
+  function dropItems(fs, s, keep) {
     const f = getF(fs), old = stageItemsOf(f, s);
-    if (old.some((it) => +it.providedQty > 0)) throw new Error('По этому этапу уже оказаны услуги — изменить его можно только в SQNS');
-    old.forEach((it) => fs.removeTreatmentPlanItemRow(it)); applyRoot(fs);
+    if (!keep && old.some(usedItem)) throw new Error('По этому этапу уже оказаны услуги — удалить его можно только в SQNS');
+    const kept = old.filter(usedItem);
+    old.filter((it) => !usedItem(it)).forEach((it) => fs.removeTreatmentPlanItemRow(it)); applyRoot(fs);
+    return kept;
+  }
+  // новые строки этапа за вычетом оставленных оказанных (та же услуга, те же зубы)
+  function minusKept(L, kept) {
+    const need = L.map((l) => Object.assign({}, l));
+    kept.forEach((k) => {
+      const kt = (k.teeth || []).map(String).sort().join(); let q = +k.qty || 0;
+      need.forEach((l) => { if (q <= 0 || +l.id !== +k.serviceID || (l.teeth || []).map(String).sort().join() !== kt) return; const d = Math.min(q, l.qty); l.qty -= d; q -= d; });
+    });
+    return need.filter((l) => l.qty > 0);
   }
   async function run(API, fn, okMsg) {
     if (PS.busy || PS.verifying) return;
@@ -306,7 +320,8 @@
       const added = [], made = [], wasSaved = s.saved, sq0 = s.sq, flat0 = s.flat;
       let touched = false;
       try {
-        if (s.saved) { dropItems(fs, s); touched = true; }
+        let kept = [];
+        if (s.saved) { kept = dropItems(fs, s, true); touched = true; }
         const list = chain().filter((x) => x.saved || x === s);
         let stageID = null;
         if (list.length >= 2) {
@@ -320,10 +335,10 @@
           if (!s.sq) { const r = fs.addTreatmentPlanStage(null); r.name = 'Этап'; s.sq = r.id; made.push(r); applyRoot(fs); }
           stageID = s.sq;
         } else { s.flat = true; s.sq = null; }
-        const L = perTooth(calc0.lines);   // зубные услуги — строкой на зуб
+        const L = minusKept(perTooth(calc0.lines), kept);   // зубные услуги — строкой на зуб; оказанные строки уже есть
         for (const l of L) added.push(await addPlanItem(fs, stageID, l, await E.loadCard(l.id)));
         if (PS.discount) setDisc(fs, PS.discount);   // новые строки — с той же скидкой, что у плана
-        s.fp = fpLines(L); s.saved = true;
+        s.fp = kept.length ? fpItems(stageItemsOf(getF(fs), s)) : fpLines(L); s.saved = true;
         const calcs = PS.stages.map((x, i) => (x.ro ? null : calcStage(i)));
         await commit(fs, calcs);
       } catch (e) {
@@ -543,6 +558,7 @@
   .pl-disc{margin-top:4px} .pl-dh{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:#334155;margin-bottom:8px} .pl-dh>b{font-size:13px;color:#0f172a}
   .pl-dr{display:flex;align-items:center;gap:6px;flex-wrap:wrap} .pl-dr input{width:76px;padding:6px 8px} .pl-dr input[data-plds]{width:120px} .pl-dr span{font-size:12.5px;color:#475569} .pl-dr .pl-or{margin:0 4px;color:#94a3b8}
   .pl-dr .pl-ib{margin-left:auto}
+  .pl-alldone{display:flex;align-items:center;gap:10px;background:#f0fdf4;border-color:#bbf7d0} .pl-alldone b{flex:1;color:#166534;font-size:13px}
   .pl-fx{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap} .pl-fx label{font-size:12.5px;color:#334155;font-weight:600;cursor:pointer} .pl-fx .hint{margin:0}
   .pl-frow{display:flex;align-items:center;gap:6px;flex-basis:100%;min-width:0}
   .pl-act2{display:flex;align-items:center;gap:8px;flex:1;min-width:0} .pl-act2 label{font-size:12.5px;color:#334155;font-weight:600;cursor:pointer;white-space:nowrap}
@@ -592,6 +608,10 @@
       (PS.verifying ? '<div class="hint" style="margin-top:6px">⏳ Сверяю с планом в SQNS — правка станет доступна через пару секунд</div>' : '') +
       (PS.planId && !PS.hadRecipe && PS.stages.some((s) => s.ro) ? '<div style="margin-top:6px">' + badge('warn', 'план собран не здесь — его этапы только для просмотра, новые этапы добавлять можно') + '</div>' : '') + '</div></div>';
     if (openSi < 0) h += formulaCard();
+    // все этапы оказаны — предложить снять «активный»
+    if (openSi < 0 && PS.planId && !PS.verifying && ch.length && ch.every((s2) => s2.prov && s2.prov.n > 0 && s2.prov.done === s2.prov.n)) {
+      h += '<div class="sec"><div class="card pl-alldone"><b>✅ Все этапы плана выполнены</b>' + (PS.applied ? '<button class="btn sec2 pl-fb" data-pl="deact"' + (B ? ' disabled' : '') + '>Снять «активный»</button>' : '<span class="hint">план не активный</span>') + '</div></div>';
+    }
     let total = 0, missing = false;
     PS.stages.forEach((s, si) => {
       const c = calcs[si];
@@ -659,6 +679,7 @@
   function renderOpenStage(API, s, si, c, nShown) {
     const k = chain().indexOf(s), B = PS.busy;
     let h = '<div class="pl-stage open"><div class="pl-sh"><div class="pl-pt"><div class="pl-pn">' + esc(nShown) + (s.saved ? ' · правка' : ' · новый') + '</div></div><div class="pl-ps">' + (c.missing ? '…' : rub(c.total)) + '</div></div><div class="pl-sb">';
+    if (s.prov && s.prov.any) h += '<div class="hint" style="margin:6px 2px 2px;color:#166534">✓ Оказанные строки этапа останутся в плане как есть — меняется только невыполненное.</div>';
     h += '<div class="pl-in"><label>Название этапа</label><input type="text" data-pln="' + si + '" value="' + esc(s.nameTouched ? s.name : '') + '" placeholder="' + esc(autoStageName(s, c) || 'появится по шаблонам') + '"></div>';
     if (k > 0) h += '<div class="pl-in"><label>Примерно через</label><div><input type="text" data-pla="' + si + '" value="' + esc(s.after || '') + '" placeholder="после предыдущего этапа"><div class="pl-chips">' +
       AFTER.map((a) => '<button data-plac="' + si + '" data-v="' + esc(a) + '" class="' + (s.after === a ? 'on' : '') + '">' + esc(a) + '</button>').join('') + '</div></div></div>';
@@ -728,6 +749,7 @@
       if (a === 'save') { saveStage(API, openStage()); return; }
       if (a === 'applied') { PS.applied = !PS.applied; rr(); return; }
       if (a === 'fixed') { PS.fixed = !PS.fixed; PS.fixedTouched = true; rr(); return; }
+      if (a === 'deact') { PS.applied = false; PS.finishing = true; run(API, async () => { const fs = await ensurePlan(); await commit(fs, PS.stages.map((x, i) => (x.ro ? null : calcStage(i)))); }, 'План больше не активный'); return; }
       if (a === 'prep') { toPrep(API); return; }
       if (a === 'finish') { finish(API); return; }
       if (a === 'disc') { applyDiscount(API); return; }

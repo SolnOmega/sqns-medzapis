@@ -95,7 +95,7 @@
     groups.forEach((g, k) => {
       const r = g.loose ? null : rs[k];
       g.blocks = r && !r.ro && Array.isArray(r.blocks) && r.fp === sq.fpItems(g.src) ? r.blocks : null;   // этап собран здесь и не правился в SQNS
-      g.items = g.src.map(mk); delete g.src;
+      g.items = g.src.map(mk); g.items.forEach((it) => { it.gk = g.key; }); delete g.src;
     });
     return { id: f.id, __id__: f.__id__, title: f.title || 'План лечения', applied: !!+f.applied, fixed: !!f.fixedPriceItems, raw: pick(f, PL_KEYS), groups };
   }
@@ -330,29 +330,40 @@
   // уходит в визит строками по зубу. Строка плана с несколькими зубами, из которой берётся часть, — в split
   // (её нужно поделить в плане). Нет подходящей строки плана — «сверх плана» (без привязки).
   function allocSync(items, L) {
-    const left = new Map(items.map((it) => [it, it.rem])), out = [], split = new Set(), st = new Map();
-    const take = (l, c) => { if (c) left.set(c, left.get(c) - (+l.qty || 0)); out.push({ line: l, item: c || null }); return !!c; };
-    (L || []).forEach((l) => {
+    const left = new Map(items.map((it) => [it, it.rem])), split = new Set(), st = new Map(), res = new Map(), homes = new Set();
+    const take = (l, c) => { if (c) { left.set(c, left.get(c) - (+l.qty || 0)); homes.add(c.gk); } (res.get(l.__src || l) || res.set(l.__src || l, []).get(l.__src || l)).push({ line: l, item: c || null }); return !!c; };
+    const mark = (l, r) => { const p = st.get(l); st.set(l, p == null ? r : p === r ? r : 'part'); };
+    const withTeeth = (L || []).filter((l) => (l.teeth || []).length), noTeeth = (L || []).filter((l) => !(l.teeth || []).length);
+    // сначала зубные строки: по ним видно, к какому этапу относится работа
+    withTeeth.forEach((l) => {
       const teeth = (l.teeth || []).map(String).sort(), cands = items.filter((it) => it.sid === +l.id && left.get(it) > 0);
-      const mark = (r) => { const p = st.get(l); st.set(l, p == null ? r : p === r ? r : 'part'); };
-      if (!teeth.length) { mark(take(l, cands.find((it) => !it.teeth.length) || null) ? 'plan' : 'extra'); return; }
       const exact = cands.find((it) => it.teeth.length === teeth.length && teeth.every((t) => it.teeth.includes(t)));
-      if (exact) { mark(take(l, exact) ? 'plan' : 'extra'); return; }
-      const parts = teeth.length > 1 && (+l.qty || 0) % teeth.length === 0 ? teeth.map((t) => Object.assign({}, l, { teeth: [t], qty: l.qty / teeth.length })) : [l];
+      if (exact) { mark(l, take(l, exact) ? 'plan' : 'extra'); return; }
+      const parts = teeth.length > 1 && (+l.qty || 0) % teeth.length === 0 ? teeth.map((t) => Object.assign({}, l, { teeth: [t], qty: l.qty / teeth.length, __src: l })) : [l];
       parts.forEach((pl) => {
         const pt = pl.teeth.map(String);
         const c = cands.find((it) => left.get(it) > 0 && it.teeth.length === pt.length && pt.every((t) => it.teeth.includes(t)))
           || cands.find((it) => left.get(it) > 0 && pt.every((t) => it.teeth.includes(t)));
         if (c && c.teeth.length > pt.length && !c.prov && !c.pend) split.add(c.id);
-        mark(take(pl, c) ? 'plan' : 'extra');
+        mark(l, take(pl, c) ? 'plan' : 'extra');
       });
     });
+    // строки «на визит» (приём, анестезия, швы) — к строкам того же этапа, если он понятен
+    noTeeth.forEach((l) => {
+      const cands = items.filter((it) => it.sid === +l.id && left.get(it) > 0 && !it.teeth.length);
+      const c = cands.find((it) => homes.has(it.gk)) || cands[0] || null;
+      mark(l, take(l, c) ? 'plan' : 'extra');
+    });
+    const out = [];
+    (L || []).forEach((l) => (res.get(l) || []).forEach((e) => { if (e.line.__src) { e.line = Object.assign({}, e.line); delete e.line.__src; } out.push(e); }));
     return { entries: out, split, status: st };
   }
+  // строки этапа блока; для позиции подготовки (gkey null) — строки всего плана
+  const groupFor = (P, LK) => (LK.gkey == null ? { key: null, items: [].concat(...P.groups.map((g) => g.items)) } : P.groups.find((g) => g.key === LK.gkey) || null);
   function curGroup(LK) {
     const fs = PV().sq.formScope(), f = fs && PV().sq.getF(fs);
     const P = f && f.id === LK.planId ? snap(f) : X && X.plan && X.plan.id === LK.planId ? X.plan : null;
-    return P ? P.groups.find((g) => g.key === LK.gkey) || null : null;
+    return P ? groupFor(P, LK) : null;
   }
   // для корзины «Услуг»: строка → 'plan' / 'extra' / 'part'
   function preview(LK, L) { const g = curGroup(LK); if (!g) return null; return allocSync(g.items, L).status; }
@@ -361,11 +372,11 @@
     ensure();
     const p = plansOf(tabQuick()).find((x) => x.id === LK.planId); if (!p) throw new Error('План лечения не найден в списке планов пациента');
     X.plan = snap(await openPlanForm(p));
-    let g = X.plan.groups.find((x) => x.key === LK.gkey); if (!g) throw new Error('Этап плана не найден — откройте блок из плана заново');
+    let g = groupFor(X.plan, LK); if (!g) throw new Error('Этап плана не найден — откройте блок из плана заново');
     let A = allocSync(g.items, L);
     if (A.split.size) {
-      await splitAndRemap([...A.split].map((id) => { const it = g.items.find((x) => x.id === id); return { it, g, teeth: it.teeth.slice(0, 1), qty: it.per, split: true, bad: false }; }));
-      g = X.plan.groups.find((x) => x.key === LK.gkey); A = allocSync(g.items, L);
+      await splitAndRemap([...A.split].map((id) => { const it = g.items.find((x) => x.id === id); return { it, g: groupOf(it), teeth: it.teeth.slice(0, 1), qty: it.per, split: true, bad: false }; }));
+      g = groupFor(X.plan, LK); A = allocSync(g.items, L);
     }
     LK.raw = X.plan.raw;
     return A.entries;
@@ -378,7 +389,7 @@
   }
   function banner(LK, API) {
     return '<div class="px-bn"><div class="px-bh"><span class="px-bt">🧩 Из плана «<b>' + esc(LK.planTitle) + '</b>»</span><button class="link" data-pxlk="back">К плану</button><button class="link" data-pxlk="off">Без привязки</button></div>' +
-      '<div class="hint">' + esc((LK.stage ? LK.stage + ' · ' : '') + 'блок «' + LK.block + '»') + (LK.done && LK.done.length ? ' · уже оказано: ' + esc(LK.done.map((t) => API.fmtTooth(t)).join(', ')) : '') +
+      '<div class="hint">' + (LK.prep ? 'Позиция плана подготовки' : esc((LK.stage ? LK.stage + ' · ' : '') + 'блок «' + LK.block + '»') + (LK.done && LK.done.length ? ' · уже оказано: ' + esc(LK.done.map((t) => API.fmtTooth(t)).join(', ')) : '')) +
       '. Строки привяжутся к плану; то, чего нет в плане, — «сверх плана».</div>' +
       '<div class="px-fx"><button class="tg ' + (LK.fixed ? 'on' : '') + '" data-pxlk="fixed" id="pxlfx"></button><label for="pxlfx">Цены из плана</label><span class="hint">' + (LK.fixed ? 'как на момент плана' : 'по текущему прайсу') + '</span></div></div>';
   }
@@ -386,6 +397,9 @@
   /* ---------------- рендер ---------------- */
   const CSS = `
   .px-strip{display:flex;align-items:center;gap:8px;background:#eef2ff;border:1.5px solid #c7d2fe;border-radius:14px;padding:8px 10px;margin:0 0 12px}
+  .px-srow{display:flex;align-items:center;gap:8px;min-width:0}
+  .px-pp{margin-top:8px;padding-top:8px;border-top:1px dashed #c7d2fe} .px-pph{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#9a3412} .px-pph .sp{flex:1}
+  .px-pp .pp-chips{margin-top:6px}
   .px-strip .px-si{font-size:17px} .px-strip .px-stt{flex:1;min-width:0;font-size:12.5px;font-weight:700;color:#3730a3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .px-sb2{border:0;background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff;border-radius:10px;padding:7px 12px;font-size:12.5px;font-weight:700;cursor:pointer;white-space:nowrap}
   .px-sb2:hover{filter:brightness(1.07)}
@@ -416,12 +430,22 @@
   .px-bn .hint{margin:4px 0 0} .px-bn .px-fx{margin-top:6px}
   .px-sum{display:flex;justify-content:space-between;font-weight:800;font-size:13.5px;padding:4px 2px}
   `;
-  function strip() {
+  // плашка над «Что делаем»; inner — позиции плана подготовки, если она в этом же активном плане (одна общая плашка)
+  function strip(inner) {
     const tab = ensure(); if (!tab) return '';
     const L = plansOf(tab); if (!L.length) return '';
     const act = L.filter((p) => +p.applied);
     const t = act.length === 1 ? 'Активный план: «' + (act[0].title || 'без названия') + '»' : act.length ? 'Активных планов: ' + act.length : 'Планов лечения: ' + L.length;
-    return '<div class="px-strip"><span class="px-si">📋</span><span class="px-stt" title="' + esc(t) + '">' + esc(t) + '</span><button class="px-sb2" data-pxopen="1">Из плана ▸</button></div>';
+    const row = '<div class="px-srow"><span class="px-si">📋</span><span class="px-stt" title="' + esc(t) + '">' + esc(t) + '</span><button class="px-sb2" data-pxopen="1">Из плана ▸</button></div>';
+    if (!inner) return '<div class="px-strip">' + row + '</div>';
+    return '<div class="px-strip"><div style="flex:1;min-width:0">' + row + '<div class="px-pp"><div class="px-pph">🗂 Подготовка<span class="sp"></span><button class="link" data-prepopen="1">Открыть</button></div>' + inner + '</div></div></div>';
+  }
+  // id активного плана в плашке (если он один)
+  function stripPlan() { const tab = ensure(), act = plansOf(tab).filter((p) => +p.applied); return act.length === 1 ? act[0].id : null; }
+  // позиция плана подготовки, которая хранится в плане лечения: строки привязываются к любому этапу этого плана
+  function prepLink(id) {
+    const p = plansOf(tabQuick()).find((x) => x.id === id); if (!p) return null;
+    return { planId: p.id, planTitle: p.title || 'План лечения', gkey: null, stage: '', block: '', done: [], fixed: !!p.fixedPriceItems, prep: true };
   }
   function planBtn(p) {
     return '<button class="pl-plan" data-pxp="' + esc(p.__id__) + '"' + (X.busy ? ' disabled' : '') + '><span class="pl-pt"><b>' + esc(p.title || 'Без названия') + '</b><small>' + esc(p.dateFormatted || '') + '</small></span>' +
@@ -577,6 +601,6 @@
     });
   }
 
-  globalThis.SQNSMZ_PLANEXEC = { css: CSS, strip, active, open, render, bind, banner, preview, allocate, link: linkLine,
+  globalThis.SQNSMZ_PLANEXEC = { css: CSS, strip, stripPlan, prepLink, active, open, render, bind, banner, preview, allocate, link: linkLine,
     _test: { state: () => X, reset: () => { X = null; }, snap, chosen: () => chosen(), groupsOf, allocSync } };
 })();

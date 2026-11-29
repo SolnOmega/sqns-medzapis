@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.17.1';
+  const ENGINE_VERSION = '1.17.2';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -541,10 +541,10 @@
   .strip{position:fixed;top:0;left:0;right:0;height:4px;z-index:2147483000;pointer-events:none;display:none}
   .strip.show{display:block}
   .dock{position:fixed;right:0;top:34%;z-index:2147483000;display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none}
-  .di{position:relative;display:flex;align-items:center;gap:9px;height:42px;padding:0 14px 0 9px;border:1px solid #e2e8f0;border-right:0;border-radius:13px 0 0 13px;
-    background:#fff;color:#0f172a;cursor:pointer;font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 6px 20px rgba(15,23,42,.14);pointer-events:auto;
+  .di{position:relative;display:flex;align-items:center;gap:9px;height:42px;padding:0 14px 0 9px;border:1px solid #9cc0f0;border-right:0;border-radius:13px 0 0 13px;
+    background:#e1edff;color:#1e3a8a;cursor:pointer;font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 4px 16px rgba(30,64,175,.18);pointer-events:auto;
     transform:translateX(calc(100% - 42px));transition:transform .18s ease,background .15s,opacity .15s;opacity:.9}
-  .di:hover{transform:none;opacity:1;background:#f1f5f9;transition:transform .2s ease .12s,background .15s,opacity .15s}
+  .di:hover{transform:none;opacity:1;background:#d3e4fd;transition:transform .2s ease .12s,background .15s,opacity .15s}
   .dock.pin .di{transform:none;opacity:1}
   .di .ic{width:24px;text-align:center;font-size:19px;line-height:1;flex:none}
   .di.doc{background:var(--c);border-color:var(--c);color:#fff;height:46px} .di.doc:hover{filter:brightness(1.07);background:var(--c)}

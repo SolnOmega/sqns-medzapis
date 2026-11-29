@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.17.0';
+  const ENGINE_VERSION = '1.17.1';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -540,11 +540,12 @@
   *{box-sizing:border-box;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
   .strip{position:fixed;top:0;left:0;right:0;height:4px;z-index:2147483000;pointer-events:none;display:none}
   .strip.show{display:block}
-  .dock{position:fixed;right:0;top:34%;z-index:2147483000;display:flex;flex-direction:column;align-items:stretch;gap:6px}
-  .di{position:relative;display:flex;align-items:center;gap:9px;height:42px;padding:0 14px 0 11px;border:1px solid #e2e8f0;border-right:0;border-radius:13px 0 0 13px;
-    background:#fff;color:#0f172a;cursor:pointer;font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 6px 20px rgba(15,23,42,.14);
-    transform:translateX(calc(100% - 48px));transition:transform .22s ease,background .15s}
-  .dock:hover .di,.dock.pin .di{transform:none} .di:hover{background:#f1f5f9}
+  .dock{position:fixed;right:0;top:34%;z-index:2147483000;display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none}
+  .di{position:relative;display:flex;align-items:center;gap:9px;height:42px;padding:0 14px 0 9px;border:1px solid #e2e8f0;border-right:0;border-radius:13px 0 0 13px;
+    background:#fff;color:#0f172a;cursor:pointer;font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 6px 20px rgba(15,23,42,.14);pointer-events:auto;
+    transform:translateX(calc(100% - 42px));transition:transform .18s ease,background .15s,opacity .15s;opacity:.9}
+  .di:hover{transform:none;opacity:1;background:#f1f5f9;transition:transform .2s ease .12s,background .15s,opacity .15s}
+  .dock.pin .di{transform:none;opacity:1}
   .di .ic{width:24px;text-align:center;font-size:19px;line-height:1;flex:none}
   .di.doc{background:var(--c);border-color:var(--c);color:#fff;height:46px} .di.doc:hover{filter:brightness(1.07);background:var(--c)}
   .di.doc .av{width:28px;height:28px;margin:0 -2px;border-radius:50%;background:#fff;color:var(--c);display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:800;flex:none}
@@ -665,6 +666,12 @@
   .hmk{display:flex;align-items:center;gap:10px;justify-content:space-between;font-size:13px;color:#334155} .hmk .btn{flex:none;padding:8px 14px}
   .hsrch{display:flex;align-items:center;gap:8px;margin:0 0 8px} .hsrch input{flex:1} .hsrch .hint{white-space:nowrap}
   .hlist{display:flex;flex-direction:column;gap:6px}
+  .he.k-ther{background:rgba(34,197,94,.07);border-left:4px solid rgba(34,197,94,.45)} .he.k-surg{background:rgba(239,68,68,.06);border-left:4px solid rgba(239,68,68,.4)}
+  .he.k-ortho{background:rgba(59,130,246,.07);border-left:4px solid rgba(59,130,246,.45)} .he .hbody{background:#fff}
+  .hkf{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 8px}
+  .hkc{display:inline-flex;align-items:center;gap:6px;border:1.5px solid #e2e8f0;background:#fff;color:#334155;border-radius:20px;padding:4px 11px;font-size:12px;font-weight:700;cursor:pointer}
+  .hkc i{width:9px;height:9px;border-radius:50%} .hkc.k-ther i{background:rgba(34,197,94,.7)} .hkc.k-surg i{background:rgba(239,68,68,.65)} .hkc.k-ortho i{background:rgba(59,130,246,.7)}
+  .hkc.on{border-color:#818cf8;background:#eef2ff;color:#3730a3}
   .he{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden} .he.open{border-color:#a5b4fc;box-shadow:0 4px 14px rgba(79,70,229,.12)}
   .hr{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:transparent;padding:9px 11px;cursor:pointer;color:#0f172a}
   .hr:hover{background:#f8fafc} .he.open .hr{background:linear-gradient(135deg,rgba(14,165,163,.07),rgba(99,102,241,.10))}
@@ -698,7 +705,7 @@
     DOCK_HTML = ''; renderDock(); renderPopIfOpen();
   }
   // Открыть панель на нужной вкладке. Без указания: в визите нет услуг → «Услуги», есть → «Медзапись».
-  function openPanel(v) { buildInitialState(); undoSnap = undoSnap || null; togglePop(false); HVIEW = null; HOPEN = null; HEDIT = null;
+  function openPanel(v) { buildInitialState(); undoSnap = undoSnap || null; togglePop(false); HVIEW = null; HOPEN = null; HEDIT = null; HK = '';
     if (v === 'prim' && PRIMV()) { VIEW = 'prim'; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
     else if (v === 'plan' && PLANV()) VIEW = 'plan';
     else if (v === 'print' && PRINTV()) VIEW = 'print';
@@ -952,7 +959,7 @@
    *  7а. ИСТОРИЯ МЕДЗАПИСЕЙ — прошлые дневники пациента строками (только дневник, без протокола ЕГИСЗ)
    * ===================================================================== */
   let HVIEW = null;            // null — само («История», если дневника в визите нет); 'new' / 'hist' — выбрал врач
-  let HOPEN = null, HEDIT = null, HQ = '';
+  let HOPEN = null, HEDIT = null, HQ = '', HK = '';
   const HCACHE = new WeakMap();
   const HSEC = [['complaints', 'complaints'], ['dentalHistory', 'anamnesisMorbi'], ['generalAnamnesis', 'anamnesisVitae'], ['objectively', 'objective'], ['statusLocalis', 'statusLocalis'],
     ['xray', 'xray'], ['diagnosis', 'diagnosis'], ['treatment', 'treatment'], ['recommendations', 'recommendations'], ['prognosis', 'prognosis']];
@@ -1010,6 +1017,15 @@
     const col = String(o.color || '').replace(/^#/, '');
     return { name: n, ini: n.replace(/\./g, ' ').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase(), color: /^[0-9a-f]{6}$/i.test(col) ? '#' + col : null };
   }
+  // вид записи — по тексту дневника: хирургия → ортопедия → терапия
+  const KINDS = { ther: 'Терапия', surg: 'Хирургия', ortho: 'Ортопедия' };
+  function hKind(T) {
+    const tr = T('treatment'), all = [T('diagnosis'), tr, T('statusLocalis')].join(' ');
+    if (/гемостаз достигнут|синдесмотом|ложа под имплантат|имплантат[^.]*установлен|синус-лифт|направленная костная|формировател\S* десны|послеоперационн|снятие швов|остеоинтеграц/i.test(tr)) return 'surg';
+    if (/ортопед|протез|коронк|оттиск|винир|вкладк|K08\.[18]\b/i.test(tr + ' ' + T('diagnosis'))) return 'ortho';
+    if (/K0[2-5]\.|кариес|пульпит|периодонтит|пломб|гигиен|канал|герметизац|фторирован/i.test(all)) return 'ther';
+    return '';
+  }
   function hEntry(v, j, cur, i) {
     const items = (j.journalItems || []).filter((it) => it && it.section);
     const sig = items.map((it) => String(it.content || '').length).join(',') + '|' + (j.startDate || '') + (j.startTime || '');
@@ -1026,8 +1042,9 @@
       const sub = dx.length ? cut(first, 100) : '';
       const D = hDate(j.startDate || v.date || v.startDate);
       const all = filled.map((it) => hText(it.content)).join(' ').toLowerCase();
-      e = { key: String(v.id != null ? v.id : v.visitID) + ':' + (j.id != null ? j.id : i), v, j, cur, date: D.s, t: D.t, time: j.startTime || '', title, sub, mkb,
-        doc: hDoc(v, j), items: filled, search: all + ' ' + all.replace(/(\d)\.(\d)/g, '$1$2') + ' ' + D.s };
+      const kind = hKind(T);
+      e = { key: String(v.id != null ? v.id : v.visitID) + ':' + (j.id != null ? j.id : i), v, j, cur, date: D.s, t: D.t, time: j.startTime || '', title, sub, mkb, kind,
+        doc: hDoc(v, j), items: filled, search: all + ' ' + all.replace(/(\d)\.(\d)/g, '$1$2') + ' ' + D.s + ' ' + (KINDS[kind] || '').toLowerCase() };
     }
     HCACHE.set(j, { sig, e });
     return e;
@@ -1062,10 +1079,13 @@
     let h = '';
     if (!ctx && document.querySelector('[ng-controller="VisitFormController"]')) h += '<div class="card hmk"><span>В визите ещё нет дневника приёма.</span><button class="btn pri" id="mkdiary">＋ Создать дневник</button></div>';
     if (!L.length) return h + '<div class="card empty">Прошлых медзаписей у пациента не найдено.<br><span class="hint">Список берётся из истории болезни на странице пациента — откройте карточку пациента.</span></div>';
+    const KN = {}; L.forEach((e) => { if (e.kind) KN[e.kind] = (KN[e.kind] || 0) + 1; });
+    if (Object.keys(KN).length > 1) h += '<div class="hkf"><button class="hkc' + (!HK ? ' on' : '') + '" data-hkf="">Все · ' + L.length + '</button>' +
+      Object.keys(KINDS).filter((k) => KN[k]).map((k) => '<button class="hkc k-' + k + (HK === k ? ' on' : '') + '" data-hkf="' + k + '"><i></i>' + KINDS[k] + ' · ' + KN[k] + '</button>').join('') + '</div>';
     h += '<div class="hsrch"><input type="text" id="hq" placeholder="Поиск: зуб (3.6), диагноз, врач, дата…" value="' + esc(HQ) + '"><span class="hint" id="hqn"></span></div><div class="hlist">';
     L.forEach((e) => {
       const open = HOPEN === e.key, d = e.doc;
-      h += '<div class="he' + (open ? ' open' : '') + '" data-hs="' + esc(e.search + ' ' + (d ? d.name.toLowerCase() : '')) + '">' +
+      h += '<div class="he' + (e.kind ? ' k-' + e.kind : '') + (open ? ' open' : '') + '" data-hk="' + (e.kind || '') + '" data-hs="' + esc(e.search + ' ' + (d ? d.name.toLowerCase() : '')) + '">' +
         '<button class="hr" data-hopen="' + esc(e.key) + '"><span class="hdt">' + esc(e.date || '—') + (e.time ? '<i>' + esc(e.time) + '</i>' : '') + '</span>' +
         '<span class="htt"><b>' + esc(e.title) + '</b>' + (e.sub ? '<span>' + esc(e.sub) + '</span>' : '') + '</span>' +
         (e.cur ? '<span class="hcur">этот визит</span>' : '') +
@@ -1077,8 +1097,8 @@
   function histFilter(P) {
     const toks = HQ.toLowerCase().replace(/(\d)\.(\d)/g, '$1.$2').split(/\s+/).filter(Boolean);
     let n = 0, all = 0;
-    P.querySelectorAll('.he').forEach((el) => { all++; const s = el.dataset.hs || ''; const ok = toks.every((t) => s.includes(t)); el.style.display = ok ? '' : 'none'; if (ok) n++; });
-    const c = P.querySelector('#hqn'); if (c) c.textContent = toks.length ? 'найдено: ' + n + ' из ' + all : '';
+    P.querySelectorAll('.he').forEach((el) => { all++; const s = el.dataset.hs || ''; const ok = toks.every((t) => s.includes(t)) && (!HK || el.dataset.hk === HK); el.style.display = ok ? '' : 'none'; if (ok) n++; });
+    const c = P.querySelector('#hqn'); if (c) c.textContent = toks.length || HK ? 'найдено: ' + n + ' из ' + all : '';
   }
   function histSave(key) {
     const L = histEntries(), e = L.find((x) => x.key === key); if (!e || !e.cur) return;
@@ -1099,6 +1119,7 @@
     on('[data-hv]', 'click', (e) => { HVIEW = e.currentTarget.dataset.hv; HEDIT = null; render(); });
     on('[data-hopen]', 'click', (e) => { const k = e.currentTarget.dataset.hopen; if (HEDIT && HEDIT !== k) HEDIT = null; HOPEN = HOPEN === k ? null : k; if (!HOPEN) HEDIT = null; render();
       const el = [...P.querySelectorAll('[data-hopen]')].find((x) => x.dataset.hopen === k); if (el && HOPEN) el.scrollIntoView({ block: 'nearest' }); });
+    on('[data-hkf]', 'click', (e) => { HK = e.currentTarget.dataset.hkf; P.querySelectorAll('[data-hkf]').forEach((b) => b.classList.toggle('on', b.dataset.hkf === HK)); histFilter(P); });
     on('[data-hedit]', 'click', (e) => { HEDIT = e.currentTarget.dataset.hedit; render(); });
     on('[data-hcancel]', 'click', () => { HEDIT = null; render(); });
     on('[data-hsave]', 'click', (e) => histSave(e.currentTarget.dataset.hsave));

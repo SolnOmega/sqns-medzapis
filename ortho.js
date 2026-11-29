@@ -427,6 +427,8 @@
   // Коронка на имплантате — как клик «Имплантация» в SQNS: все 4 участка имплантации + «удалён».
   const IMPL_SET = ['implantationSurface', 'implantationCrown', 'implantationImplant', 'implantationAbutment'].map((l) => [l, 'dental_implantation']).concat([['default', 'removed'], ['crown', 'removed']]);
   const CAR = [/^(crown|surface)/, /caries/];
+  // коронка (конструкция) на имплантате встаёт вместо формирователя десны — формирователь снимается
+  const GF_OFF = [[/^implantation/, 'gum_former']];
   function formula(p) {
     const M = p.omap, ops = []; if (!M) return ops;
     Object.keys(M.t).sort().forEach((t) => {
@@ -438,7 +440,7 @@
       });
       if (lossOn(p, J)) return;
       if (x.rem) { op({ set: [['crown', 'construct_removable']] }); return; }
-      if (x.root === 'impl' && (pm && pm.k === 'crown' || x.temp || x.uImpl)) op({ wipe: !!x.uImpl, set: IMPL_SET });
+      if (x.root === 'impl' && (pm && pm.k === 'crown' || x.temp || x.uImpl)) op(Object.assign({ wipe: !!x.uImpl, set: IMPL_SET }, pm && pm.k === 'crown' || x.temp ? { clear: GF_OFF } : {}));
       if (x.core) op({ set: [['crown', 'stump_crown']] });
       if (x.post) op({ clear: [[/^canal/, /^(post|fiber_post|metal_post)$/]], set: [['postcanal', x.post === 'met' ? 'metal_post' : 'fiber_post']] });
       if (pm && pm.k === 'crown' && x.root !== 'impl') op({ clear: [['default', 'removed'], ['crown', 'removed'], ['crown', 'temporary_crown'], ['crown', 'bridge_intermediate'], CAR], set: [['crown', 'artificial_crown']] });
@@ -451,7 +453,7 @@
       if (!lossOn(p, J) || !p['lk' + J]) return;
       const it = implPos(p, J), st = p['lk' + J] === 'fix' ? 'construct_unremovable' : 'construct_removable';
       SEQ[J].forEach((t) => {
-        if (it.includes(t)) { const x = peek(M, t); ops.push({ t, wipe: !(x.known && x.root === 'impl'), set: IMPL_SET }); }
+        if (it.includes(t)) { const x = peek(M, t); ops.push({ t, wipe: !(x.known && x.root === 'impl'), clear: GF_OFF, set: IMPL_SET }); }
         else ops.push({ t, set: [['crown', st]] });
       });
     });

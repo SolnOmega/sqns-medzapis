@@ -374,7 +374,7 @@
     const today = dDay(new Date()), vd = dDay(pg && pg.visitDate) || today;   // дата открытого визита, а не текущие часы
     const exams = [];
     ((pg && pg.history && pg.history.visits) || []).forEach((v) => {
-      if (pg.visitId && (v.id === pg.visitId || v.visitID === pg.visitId)) return;   // сам открытый визит не считается
+      if (pg.visitId && (String(v.id) === String(pg.visitId) || String(v.visitID) === String(pg.visitId))) return;   // сам открытый визит не считается
       (v.journals || []).forEach((j) => {
         if ((j.journalItems || []).some((it) => /Составлен план лечения/.test(it.content || ''))) { const d = dDay(j.startDate || v.date || v.startDate); if (d && d < vd) exams.push(d); }
       });
@@ -804,7 +804,7 @@
   function stageHistory(pg) {
     const vd = dDay(pg && pg.visitDate) || dDay(new Date()), out = [];
     ((pg && pg.history && pg.history.visits) || []).forEach((v) => {
-      if (pg.visitId && (v.id === pg.visitId || v.visitID === pg.visitId)) return;
+      if (pg.visitId && (String(v.id) === String(pg.visitId) || String(v.visitID) === String(pg.visitId))) return;
       (v.journals || []).forEach((j) => {
         const d = dDay(j.startDate || v.date || v.startDate); if (d && d >= vd) return;
         out.push({ text: (j.journalItems || []).map((it) => strip(it.content)).join(' '), raw: (j.journalItems || []).map((it) => rawText(it.content)).join(' '), date: d, emp: empOf(v, j) });

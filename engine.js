@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.17.2';
+  const ENGINE_VERSION = '1.17.3';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -1050,28 +1050,36 @@
     return e;
   }
   function histEntries() {
-    const pg = PAGE || {}, vis = (pg.history && pg.history.visits) || [], out = [], cid = pg.visitId;
-    const isCur = (v) => cid != null && (v.id === cid || v.visitID === cid);
+    const pg = PAGE || {}, vis = (pg.history && pg.history.visits) || [], cid = pg.visitId;
+    // номер визита SQNS бывает числом в одном месте и строкой в другом — сравниваем как строки
+    const same = (a, b) => a != null && b != null && String(a) === String(b);
+    const isCur = (v) => cid != null && (same(v.id, cid) || same(v.visitID, cid));
+    let out = [];
     vis.forEach((v) => { if (!v) return; const cur = isCur(v); const js = cur && (pg.visitJournals || []).length ? pg.visitJournals : (v.journals || []);
       js.forEach((j, i) => { if (j) { const e = hEntry(v, j, cur, i); if (e) out.push(e); } }); });
     if (cid != null && !vis.some(isCur)) (pg.visitJournals || []).forEach((j, i) => { const e = j && hEntry({ id: cid, date: pg.visitDate }, j, true, i); if (e) out.push(e); });
+    // один дневник — одна строка: тот же дневник из истории и из открытого визита (или визит, пришедший в истории дважды) — показываем один раз;
+    // ключ строки уникальный, иначе клик раскрывает сразу несколько строк
+    const seenJ = new Set(), seenK = {};
+    out = out.filter((e) => e.cur).concat(out.filter((e) => !e.cur)).filter((e) => { const jid = e.j && e.j.id != null && e.j.id !== '' ? String(e.j.id) : null; if (!jid) return true; if (seenJ.has(jid)) return false; seenJ.add(jid); return true; });
+    out.forEach((e) => { const k = e.key; seenK[k] = (seenK[k] || 0) + 1; e.ukey = seenK[k] > 1 ? k + '#' + seenK[k] : k; });
     return out.sort((a, b) => (b.t - a.t) || String(b.time).localeCompare(String(a.time)));
   }
   // правка дневника открытого визита: текст правится, таблицы (зубная формула) сохраняются как были
   const tablesOf = (h) => (String(h || '').match(/<table[\s\S]*?<\/table>/gi) || []).join('');
   function histOpen(e) {
-    const ed = HEDIT === e.key && e.cur;
+    const ed = HEDIT === e.ukey && e.cur;
     let h = '<div class="hbody">';
     if (ed) {
       const secs = (e.j.journalItems || []).filter((it) => it && it.section && (hOrder(it) < 99 || hText(it.content))).sort((a, b) => hOrder(a) - hOrder(b));
       h += secs.map((it) => { const n = (e.j.journalItems || []).indexOf(it), tb = tablesOf(it.content);
         return '<div class="hsec"><div class="hl">' + esc(hLabel(it)) + (tb ? ' <span class="hint">· таблица формулы сохранится</span>' : '') + '</div><textarea data-hti="' + n + '">' + esc(hText(it.content)) + '</textarea></div>'; }).join('');
-      h += '<div class="hbtn"><button class="btn sec2" data-hcancel="1">Отмена</button><button class="btn pri" data-hsave="' + esc(e.key) + '">Сохранить в дневник</button></div>';
+      h += '<div class="hbtn"><button class="btn sec2" data-hcancel="1">Отмена</button><button class="btn pri" data-hsave="' + esc(e.ukey) + '">Сохранить в дневник</button></div>';
     } else {
       h += e.items.map((it) => { const c = String(it.content || ''), tb = /<table/i.test(c);
         return '<div class="hsec"><div class="hl">' + esc(hLabel(it)) + '</div><div class="hv' + (tb ? ' ftab' : '') + '">' + safeHtml(c) + '</div></div>'; }).join('');
       h += '<div class="hbtn">' + (e.mkb.length ? '<span class="hint">МКБ: ' + e.mkb.map(esc).join(', ') + '</span>' : '') + '<span class="sp"></span>' +
-        (e.cur ? '<button class="btn sec2" data-hedit="' + esc(e.key) + '">✏️ Править</button>' : '<span class="hint">только чтение · править можно медзаписи открытого визита</span>') + '</div>';
+        (e.cur ? '<button class="btn sec2" data-hedit="' + esc(e.ukey) + '">✏️ Править</button>' : '<span class="hint">только чтение · править можно медзаписи открытого визита</span>') + '</div>';
     }
     return h + '</div>';
   }
@@ -1084,9 +1092,9 @@
       Object.keys(KINDS).filter((k) => KN[k]).map((k) => '<button class="hkc k-' + k + (HK === k ? ' on' : '') + '" data-hkf="' + k + '"><i></i>' + KINDS[k] + ' · ' + KN[k] + '</button>').join('') + '</div>';
     h += '<div class="hsrch"><input type="text" id="hq" placeholder="Поиск: зуб (3.6), диагноз, врач, дата…" value="' + esc(HQ) + '"><span class="hint" id="hqn"></span></div><div class="hlist">';
     L.forEach((e) => {
-      const open = HOPEN === e.key, d = e.doc;
+      const open = HOPEN === e.ukey, d = e.doc;
       h += '<div class="he' + (e.kind ? ' k-' + e.kind : '') + (open ? ' open' : '') + '" data-hk="' + (e.kind || '') + '" data-hs="' + esc(e.search + ' ' + (d ? d.name.toLowerCase() : '')) + '">' +
-        '<button class="hr" data-hopen="' + esc(e.key) + '"><span class="hdt">' + esc(e.date || '—') + (e.time ? '<i>' + esc(e.time) + '</i>' : '') + '</span>' +
+        '<button class="hr" data-hopen="' + esc(e.ukey) + '"><span class="hdt">' + esc(e.date || '—') + (e.time ? '<i>' + esc(e.time) + '</i>' : '') + '</span>' +
         '<span class="htt"><b>' + esc(e.title) + '</b>' + (e.sub ? '<span>' + esc(e.sub) + '</span>' : '') + '</span>' +
         (e.cur ? '<span class="hcur">этот визит</span>' : '') +
         (d ? '<span class="hdoc" title="' + esc(d.name) + '"><span class="hdd" style="background:' + esc(d.color || '#94a3b8') + '"></span>' + esc(d.name) + '</span>' : '') +
@@ -1101,7 +1109,7 @@
     const c = P.querySelector('#hqn'); if (c) c.textContent = toks.length || HK ? 'найдено: ' + n + ' из ' + all : '';
   }
   function histSave(key) {
-    const L = histEntries(), e = L.find((x) => x.key === key); if (!e || !e.cur) return;
+    const L = histEntries(), e = L.find((x) => x.ukey === key); if (!e || !e.cur) return;
     const P = root.getElementById('panel'); const vals = {};
     P.querySelectorAll('[data-hti]').forEach((t) => { vals[+t.dataset.hti] = t.value; });
     const own = allJournals().find((x) => x.j === e.j);

@@ -303,7 +303,7 @@
     if (!it || it.k === 'other') return null;
     let scn = KINDS[it.k].scn;
     if (it.k === 'endo') { const S = (states || {})[it.t] || []; scn = S.some((s) => /periodontitis/.test(s)) ? 'periodontitis' : S.some((s) => /sealed_channel/.test(s)) ? 'obturation' : 'pulpitis'; }
-    return { scn, teeth: teethOf(it), cat: KINDS[it.k].cat, man: !!it.man };
+    return { scn, k: it.k, teeth: teethOf(it), cat: KINDS[it.k].cat, man: !!it.man };
   }
   // плашка вверху «Услуг»: невыполненная подготовка; свои разделы врача — кнопками, остальное — «ещё N»
   // inner — только позиции (для общей плашки с планом лечения, plan-exec.js)

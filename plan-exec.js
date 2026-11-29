@@ -461,6 +461,33 @@
     const p = plansOf(tabQuick()).find((x) => x.id === id); if (!p) return null;
     return { planId: p.id, planTitle: p.title || 'План лечения', gkey: null, stage: '', block: '', done: [], fixed: !!p.fixedPriceItems, prep: true };
   }
+  // позиция подготовки → блок рецепта плана лечения, в котором она запланирована (по услугам вида и зубам):
+  // сценарий открывается с теми же настройками, что в плане (кость, мембрана, швы…). key — какой это блок.
+  // trim — блок можно сузить до зубов позиции (основные зубы блока и есть зубы позиции); синус-лифт,
+  // костная пластика и вложенные части (имплантаты внутри синус-лифта) открываются как в плане.
+  const MAIN_SCN = { caries: ['caries'], endo: ['pulpitis', 'periodontitis', 'recalc', 'obturation'], reendo: ['periodontitis', 'pulpitis', 'recalc', 'obturation'], ext: ['extraction'], impl: ['implant'] };
+  function prepBlock(planId, k, teeth) {
+    const sq = PV() && PV().sq, K = PREP() && PREP().KINDS && PREP().KINDS[k]; if (!sq || !K) return null;
+    const ids = new Set([].concat(K.done || [], K.prog || []).map(Number)); if (!ids.size) return null;
+    let c = null;
+    const fs = sq.formScope(), f = fs && sq.getF(fs);
+    if (f && f.id === planId) c = f.comment;
+    if (c == null) { const p = plansOf(tabQuick()).find((x) => x.id === planId); if (!p) return null; c = p.comment; }
+    let R = null; try { R = sq.splitComment(c).recipe; } catch (e) { R = null; }
+    if (!R || !Array.isArray(R.stages)) return null;
+    const E = V().plan, T = (teeth || []).map(String);
+    let best = null;
+    R.stages.forEach((s, si) => (s.blocks || []).forEach((b, bi) => {
+      let st; try { st = E.stateFrom(b); } catch (e) { return; }
+      if (!st || !st.scn) return;
+      let L = []; try { L = V().visit.lines(st) || []; } catch (e) { return; }
+      const hit = L.filter((l) => ids.has(+l.id) && (!T.length || (l.teeth || []).map(String).some((t) => T.includes(t))));
+      if (!hit.length) return;
+      const ov = T.filter((t) => hit.some((l) => (l.teeth || []).map(String).includes(t))).length;
+      if (!best || ov > best.ov) best = { key: planId + ':' + si + ':' + bi, json: b, scn: st.scn, ov, trim: (MAIN_SCN[k] || []).includes(st.scn) };
+    }));
+    return best ? { key: best.key, json: best.json, scn: best.scn, trim: best.trim } : null;
+  }
   function planBtn(p) {
     return '<button class="pl-plan" data-pxp="' + esc(p.__id__) + '"' + (X.busy ? ' disabled' : '') + '><span class="pl-pt"><b>' + esc(p.title || 'Без названия') + '</b><small>' + esc(p.dateFormatted || '') + '</small></span>' +
       (+p.applied ? badge('ok', 'активный') : '') + (X.loading === p.id ? '<span class="hint">⏳ открываю…</span>' : '<span class="pl-ps">' + rub(+p.totalPrice || 0) + '</span>') + '</button>';
@@ -615,6 +642,6 @@
     });
   }
 
-  globalThis.SQNSMZ_PLANEXEC = { css: CSS, strip, stripPlan, prepLink, active, open, render, bind, banner, preview, allocate, link: linkLine,
+  globalThis.SQNSMZ_PLANEXEC = { css: CSS, strip, stripPlan, prepLink, prepBlock, active, open, render, bind, banner, preview, allocate, link: linkLine,
     _test: { state: () => X, reset: () => { X = null; }, snap, chosen: () => chosen(), groupsOf, allocSync } };
 })();

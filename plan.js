@@ -496,14 +496,25 @@
   function planFormulas(R, API) {
     const M = FM(); if (!M) return null;
     const base = baseFormula(API); if (!base) return null;
-    const after = clone(base), om = [];
+    const after = clone(base), om = [], ops = [];
     ((R && R.stages) || []).forEach((s2) => (s2.blocks || []).forEach((b) => {
       const st = E.stateFrom(b); if (!st.scn) return;
-      E.applyToJson(after, E.withState(st, () => E.formulaOps()));
+      const o = E.withState(st, () => E.formulaOps());
+      E.applyToJson(after, o); ops.push(...o);
       om.push(...omapsOf([st]));
     }));
     const T = M.anamTable();
-    return { now: M.modelFromJson(base, T, []), after: M.modelFromJson(after, T, om) };
+    return { now: M.modelFromJson(base, T, []), after: M.modelFromJson(after, afterTable(M, T, ops, om), om) };
+  }
+  // таблица «Анамнеза» — о том, что есть сейчас: для формулы «после лечения» клетки зубов, которые меняет план,
+  // не берутся (иначе «отсутствует» в клетке убирает коронку с будущего имплантата)
+  function afterTable(M, T, ops, om) {
+    const touched = new Set(ops.map((o) => String(o.t)));
+    (om || []).forEach((m) => Object.keys((m && m.t) || {}).forEach((t) => touched.add(String(t))));
+    if (!touched.size || !M.colOf) return T;
+    const T2 = clone(T || {});
+    touched.forEach((t) => { const c = M.colOf(t), col = T2[c]; if (col && typeof col === 'object') delete col['1']; });
+    return T2;
   }
   // в открытом плане — по текущим этапам (в том числе несохранённым)
   let FV = { key: null, now: null, after: null };
@@ -511,7 +522,11 @@
     const M = FM(); if (!M || !PS.base) return null;
     const j = formulaAt(PS.stages.length, 0), om = omapsOf([].concat(...PS.stages.filter((s2) => !s2.ro).map((s2) => s2.blocks)));
     const key = JSON.stringify(om) + '|' + (FMEMO.key || '');
-    if (FV.key !== key || FV.base !== PS.base) { const T = M.anamTable(); FV = { key, base: PS.base, now: M.modelFromJson(PS.base, T, []), after: M.modelFromJson(j, T, om) }; }
+    if (FV.key !== key || FV.base !== PS.base) {
+      const T = M.anamTable(), ops = [];
+      PS.stages.forEach((s2) => { if (!s2.ro) s2.blocks.forEach((st) => { if (st.scn) ops.push(...E.withState(st, () => E.formulaOps())); }); });
+      FV = { key, base: PS.base, now: M.modelFromJson(PS.base, T, []), after: M.modelFromJson(j, afterTable(M, T, ops, om), om) };
+    }
     return FV;
   }
   function formulaCard() {

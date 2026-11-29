@@ -302,6 +302,24 @@
       if (pr.auto && !st.touched[pr.key]) st.params[pr.key] = pr.auto(st.teeth, st.params);
     });
   }
+  // блок плана лечения (plan-exec.js prepBlock) → состояние сценария; trim — оставить только зубы позиций подготовки
+  // (остальные зубы блока убираются и из наборов зубов отдельных услуг: формирователи, удаление, НКР…)
+  function blockState(B, teeth) {
+    const st = stateFrom(clone(B.json)), sc = scnById(st.scn);
+    if (B.trim && sc) {
+      const T0 = (st.teeth || []).map(String), keep = T0.filter((t) => teeth.includes(t));
+      if (keep.length && keep.length < T0.length) {
+        const gone = T0.filter((t) => !keep.includes(t));
+        st.teeth = keep;
+        sc.params.forEach((pr) => { if (pr.type === 'toothSet' && Array.isArray(st.params[pr.key])) st.params[pr.key] = st.params[pr.key].filter((t) => !gone.includes(String(t))); });
+        autoParams(st);
+      }
+    }
+    return st;
+  }
+  const ANEST_KEYS = ['infil', 'cond'];
+  // открытый визит: состояние вкладки «Услуги» не переходит в другой визит (зубы, ручные правки, «добавлено»)
+  function visitIdNow() { try { const vf = visitForm(), f = vf && (vf.getForm ? vf.getForm() : vf.form); return f && f.id != null ? String(f.id) : null; } catch (e) { return null; } }
   // Параметры для расчёта: скрытые (show = false) поля карточек считаются выключенными
   const OFF = { toggle: false, opt: null, seg: null, split: null, count: 0, fillings: [] };
   // Поля раскрывающегося блока (grp): выключен блок или само поле скрыто — в расчёт не идут
@@ -589,6 +607,11 @@
       const last = lsGet(), first = SCENARIOS.find(okScn) || SCENARIOS[0];
       SS = fresh(okScn(scnById(last)) ? last : first.id); OPEN_CAT = undefined;
     }
+    if (!CTX.plan && SS && !SS.busy) {
+      const vid = visitIdNow();
+      if (vid && SS._vid && SS._vid !== vid) { SS = fresh(SS.scn); LINK = null; }   // другой визит — шаблон тот же, всё остальное с нуля
+      if (vid) SS._vid = vid;
+    }
     const CATS = CATS_ALL.filter((c) => catOk(c.id));
     const sc = scnById(SS.scn);
     // свои типы полей (ортопедия): один раз подтянуть формулу SQNS
@@ -684,6 +707,8 @@
       if (a === 'off') LINK = null; else if (a === 'fixed') LK.fixed = !LK.fixed; else if (a === 'back') { LINK = null; if (PX()) { PX().open(API); return; } }
       API.rerender(); });
     const re = () => { autoParams(SS); API.rerender(); };
+    // зубы поменялись — анестезия снова считается по зубам (ручная правка карпул действует до следующей смены зубов)
+    const teethMoved = () => { ANEST_KEYS.forEach((k) => { delete SS.touched[k]; }); };
     const prOf = (k) => scnById(SS.scn).params.find((x) => x.key === k);
     // карточка зуба: "ключ|зуб|поле" → { c (значения зуба), f (описание поля) }
     const cell = (s) => { const [k, t, fk] = s.split('|'); const pr = prOf(k); const c = SS.params[k][t]; return { c, f: pr.fields.find((x) => x.key === fk), t, fk }; };
@@ -693,19 +718,32 @@
       if (nk && canals) { SS.params[nk] = canals; SS.ctouched = ct; }
       autoParams(SS); lsSet(SS.scn); API.rerender(); };
     on('[data-sscn]', 'click', (e) => pickScn(e.currentTarget.dataset.sscn));
-    on('[data-stooth]', 'click', (e) => { const t = e.currentTarget.dataset.stooth; SS.teeth = SS.teeth.includes(t) ? SS.teeth.filter((x) => x !== t) : SS.teeth.concat(t); SS.done = null; re(); });
+    on('[data-stooth]', 'click', (e) => { const t = e.currentTarget.dataset.stooth; SS.teeth = SS.teeth.includes(t) ? SS.teeth.filter((x) => x !== t) : SS.teeth.concat(t); SS.done = null; teethMoved(); re(); });
     on('[data-sts]', 'click', (e) => { const k = e.currentTarget.dataset.sts, t = e.currentTarget.dataset.t, a = (SS.params[k] || []).slice();
-      SS.params[k] = a.includes(t) ? a.filter((x) => x !== t) : a.concat(t); touch(k); SS.tsOpen[k] = true; re(); });
+      SS.params[k] = a.includes(t) ? a.filter((x) => x !== t) : a.concat(t); touch(k); SS.tsOpen[k] = true; teethMoved(); re(); });
     on('[data-stso]', 'click', (e) => { const k = e.currentTarget.dataset.stso; SS.tsOpen[k] = !SS.tsOpen[k]; API.rerender(); });
     on('[data-sstk]', 'click', (e) => { const [k, id] = e.currentTarget.dataset.sstk.split('|'); const m = SS.params[k] = SS.params[k] || {}; m[id] = Math.min(20, (+m[id] || 0) + 1); touch(k); re(); });
     on('[data-sstkm]', 'click', (e) => { const [k, id] = e.currentTarget.dataset.sstkm.split('|'); const m = SS.params[k] = SS.params[k] || {}; m[id] = (+m[id] || 0) - 1; if (m[id] <= 0) delete m[id]; touch(k); re(); });
-    on('[data-sclear]', 'click', () => { SS.teeth = []; re(); });
+    on('[data-sclear]', 'click', () => { SS.teeth = []; teethMoved(); re(); });
     on('[data-sfon]', 'click', () => { SS.fon = !SS.fon; API.rerender(); });
     on('[data-spon]', 'click', () => { SS.pon = !SS.pon; API.rerender(); });
     on('[data-prepopen]', 'click', () => { if (API.openPrep) API.openPrep(); });
     on('[data-prepgo]', 'click', (e) => {   // позиция плана подготовки → сценарий с этим зубом
       const id = e.currentTarget.dataset.prepgo, st0 = fStates(API);
       const g = PREP() && PREP().goto(id, st0); if (!g || !scnById(g.scn)) return;
+      // позиция из плана лечения: открывается блок плана с его настройками (кость, мембрана, швы…);
+      // кнопки того же блока суммируются — зубы складываются, настройки остаются как в плане
+      let W = null; try { W = PREP().where && PREP().where(); } catch (e2) { W = null; }
+      const B = !g.man && W && !W.sys && PX() && PX().prepBlock ? (() => { try { return PX().prepBlock(W.id, g.k, g.teeth); } catch (e2) { return null; } })() : null;
+      if (B && scnById(B.scn)) {
+        const same = SS && !SS.done && Array.isArray(SS._prep) && SS._blk && SS._blk.key === B.key;
+        let ids = same ? (SS._prep.includes(id) ? SS._prep.filter((x) => x !== id) : SS._prep.concat(id)) : [id];
+        if (!ids.length) { SS = fresh(B.scn); SS._prep = []; LINK = null; API.rerender(); return; }
+        const T = new Set(); ids.forEach((pid) => { const g2 = PREP().goto(pid, st0); if (g2) g2.teeth.forEach((t) => T.add(String(t))); });
+        SS = blockState(B, [...T]); SS._prep = ids; SS._blk = B; lsSet(SS.scn); OPEN_CAT = (scnById(B.scn) || {}).cat || g.cat;
+        LINK = null; try { const info = PX().prepLink(W.id); if (info) LINK = Object.assign({}, info, { st: SS }); } catch (e2) { LINK = null; }
+        API.rerender(); return;
+      }
       // кнопки суммируются: позиция того же сценария добавляет (или убирает) свои зубы в уже открытый сценарий
       if (SS && !SS.done && Array.isArray(SS._prep) && SS.scn === g.scn) {
         const had = SS._prep.includes(id);

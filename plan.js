@@ -544,7 +544,9 @@
   .pl-dr{display:flex;align-items:center;gap:6px;flex-wrap:wrap} .pl-dr input{width:76px;padding:6px 8px} .pl-dr input[data-plds]{width:120px} .pl-dr span{font-size:12.5px;color:#475569} .pl-dr .pl-or{margin:0 4px;color:#94a3b8}
   .pl-dr .pl-ib{margin-left:auto}
   .pl-fx{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap} .pl-fx label{font-size:12.5px;color:#334155;font-weight:600;cursor:pointer} .pl-fx .hint{margin:0}
-  .pl-act2{display:flex;align-items:center;gap:8px;flex:1} .pl-act2 label{font-size:12.5px;color:#334155;font-weight:600;cursor:pointer}
+  .pl-frow{display:flex;align-items:center;gap:6px;flex-basis:100%;min-width:0}
+  .pl-act2{display:flex;align-items:center;gap:8px;flex:1;min-width:0} .pl-act2 label{font-size:12.5px;color:#334155;font-weight:600;cursor:pointer;white-space:nowrap}
+  .pl-fb{padding:8px 11px;font-size:12.5px;white-space:nowrap;flex:none} .pl-fin{flex-basis:100%}
   `;
 
   // формула-подсказка для сеток зубов внутри блока
@@ -619,12 +621,13 @@
       foot = '<button class="btn sec2" data-pl="cancel"' + (B ? ' disabled' : '') + '>Отмена</button><button class="btn pri" data-pl="save"' + (B || !c || c.bad ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '💾 Сохранить этап') + '</button>';
     } else {
       const PN = prepNew(calcs);
-      foot = '<div class="pl-act2"><button class="tg ' + (PS.applied ? 'on' : '') + '" data-pl="applied" id="plap"' + (B ? ' disabled' : '') + '></button><label for="plap">Сделать план активным</label>' +
-        '</div>' + (PN.length || PS.prepHas ? '<button class="btn sec2" data-pl="prep"' + (B ? ' disabled' : '') + ' title="' + esc(PN.length ? 'По этапам плана: ' + PN.map((x) => x.text).join(', ') : 'Открыть подготовку этого плана') + '">🗂 ' +
-          (!PS.prepHas ? 'Создать план подготовки' : PN.length ? 'Дополнить подготовку (+' + PN.length + ')' : 'План подготовки') + '</button>' : '') +
-        (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? '<button class="btn sec2" data-pl="print"' + (B ? ' disabled' : '') + ' title="Печать плана лечения">🖨 Распечатать</button>' +
-          (FM() && PS.base ? '<button class="btn sec2" data-pl="printf"' + (B ? ' disabled' : '') + ' title="План с зубной формулой: сейчас и после лечения">🖨 С формулой</button>' : '') : '') +
-        '<button class="btn pri" data-pl="finish" style="flex:none"' + (B ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '✓ Завершить') + '</button>';
+      // подвал: верхний ряд — «активный» и короткие кнопки, нижний — «✓ Завершить» во всю ширину
+      foot = '<div class="pl-frow"><div class="pl-act2"><button class="tg ' + (PS.applied ? 'on' : '') + '" data-pl="applied" id="plap"' + (B ? ' disabled' : '') + '></button><label for="plap">Активный план</label></div>' +
+        (PN.length || PS.prepHas ? '<button class="btn sec2 pl-fb" data-pl="prep"' + (B ? ' disabled' : '') + ' title="' + esc(PN.length ? (PS.prepHas ? 'Дополнить подготовку по этапам плана: ' : 'Создать план подготовки по этапам плана: ') + PN.map((x) => x.text).join(', ') : 'Открыть подготовку этого плана') + '">' +
+          (!PS.prepHas ? '＋ Подготовка' : PN.length ? '🗂 Подготовка +' + PN.length : '🗂 Подготовка') + '</button>' : '') +
+        (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? '<button class="btn sec2 pl-fb" data-pl="print"' + (B ? ' disabled' : '') + ' title="Печать плана лечения">🖨 Печать</button>' +
+          (FM() && PS.base ? '<button class="btn sec2 pl-fb" data-pl="printf"' + (B ? ' disabled' : '') + ' title="План с зубной формулой: сейчас и после лечения">🖨 С формулой</button>' : '') : '') +
+        '</div><button class="btn pri pl-fin" data-pl="finish"' + (B ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '✓ Завершить') + '</button>';
     }
     // в конце: движок должен смотреть на редактируемый блок (события полей меняют именно его)
     if (ACT && PS.stages[ACT.si] && PS.stages[ACT.si].blocks[ACT.bi]) {

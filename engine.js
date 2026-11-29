@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.10.4';
+  const ENGINE_VERSION = '1.11.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -655,7 +655,7 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis';
     document.body.appendChild(host);
     root = host.attachShadow({ mode: 'open' });
-    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + (DOCS() ? DOCS().css : '') + '</style>' +
+    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + (DOCS() ? DOCS().css : '') + '</style>' +
       '<div class="strip" id="strip"></div><div class="dock" id="dock"></div><div class="dpop" id="dpop"></div>' +
       '<div class="wrap" id="wrap"><div class="shade" id="shade"></div><div class="panel" id="panel"></div></div>' +
       '<div class="toast" id="toast"></div><div class="lock" id="lock"></div>';
@@ -666,13 +666,14 @@
   }
   // Открыть панель на нужной вкладке. Без указания: в визите нет услуг → «Услуги», есть → «Медзапись».
   function openPanel(v) { buildInitialState(); undoSnap = undoSnap || null; togglePop(false);
-    if (v === 'plan' && PLANV()) VIEW = 'plan';
+    if (v === 'prim' && PRIMV()) { VIEW = 'prim'; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
+    else if (v === 'plan' && PLANV()) VIEW = 'plan';
     else if (v === 'print' && PRINTV()) VIEW = 'print';
     else if (SVCV()) VIEW = v === 'svc' || v === 'diary' ? v : (S.services.length ? 'diary' : 'svc');
     render(); wrap.classList.add('open'); isOpen = true; }
   function closePanel() { wrap.classList.remove('open'); isOpen = false; }
 
-  /* ---- боковые кнопки: врач, Услуги, Медзапись, План, Печать ---- */
+  /* ---- боковые кнопки: врач, Первичный приём, Услуги, Медзапись, План, Печать ---- */
   const DOCS = () => globalThis.SQNSMZ_DOCTORS || null;
   const tplAllowed = (t) => !DOCS() || DOCS().allowedPos(t.position);   // шаблоны дневника по разделам врача
   let DOCK_HTML = '', popOpen = false;
@@ -695,7 +696,7 @@
       else if (cur.mode !== 'none') doc = '<button class="di doc gray" data-dk="doc" title="Врачи (Alt+D)"><span class="av">' + (cur.mode === 'wait' ? '…' : '?') + '</span><span>' + esc(cur.text) + '</span><span class="cv">▾</span></button>';
     }
     const it = (k, ic, t, dot, extra) => '<button class="di' + (extra || '') + '" data-dk="' + k + '">' + (dot ? '<span class="nd"></span>' : '') + '<span class="ic">' + ic + '</span><span>' + t + '</span>' +  '</button>';
-    const h = cur && cur.mode === 'login' ? doc : doc + (SVCV() ? it('svc', '🧾', 'Услуги', st.svc) : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '');
+    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🦷', 'Первичный приём') : '') + (SVCV() ? it('svc', '🧾', 'Услуги', st.svc) : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '');
     if (h !== DOCK_HTML) { D.innerHTML = h; DOCK_HTML = h; }
     D.classList.toggle('pin', popOpen);
     const S2 = root.getElementById('strip');
@@ -715,6 +716,7 @@
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
     if (k === 'svc' || k === 'diary') { if (isOpen && VIEW === k) closePanel(); else openPanel(k); return; }
+    if (k === 'prim') { if (!PRIMV() || (DOCS() && !DOCS().allowed('prim'))) return; if (isOpen && VIEW === 'prim') closePanel(); else openPanel('prim'); return; }
     if (k === 'plan' && DOCS() && !DOCS().allowed('plan')) return;
     if (k === 'plan' && PLANV()) {
       const a = document.querySelector('a[href="#treatmentPlan"]');
@@ -851,6 +853,18 @@
   };
   const PLANV = () => globalThis.SQNSMZ_PLANVIEW || null;
   const PRINTV = () => globalThis.SQNSMZ_PRINT || null;
+  const PRIMV = () => globalThis.SQNSMZ_FORMULA || null;
+  // вкладка «Первичный приём» (formula.js): быстрая зубная формула и «Анамнез» карточки
+  function renderPrim(P) {
+    const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
+    const v = PRIMV().render(SVC_API);
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">🦷</div><h1>Первичный приём<small>зубная формула и анамнез · v' + ENGINE_VERSION + '</small></h1>' +
+      '<button class="x" id="refresh" title="Перечитать формулу и карточку (несохранённое на схеме сбросится)">↻</button><button class="x" id="close">×</button></div><div class="body">' + v.body + '</div><div class="ft">' + v.foot + '</div>';
+    P.querySelector('#close').onclick = closePanel;
+    P.querySelector('#refresh').onclick = () => { PRIMV().reload(SVC_API); render(); toast('Формула и карточка перечитаны'); };
+    PRIMV().bind(P, SVC_API);
+    const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
+  }
   // вкладка «Печать» (print.js): документы пациента и настройки печати
   function renderPrint(P) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
@@ -888,6 +902,8 @@
   function render() {
     const P = root.getElementById('panel'); const ctx = getCtx();
     if (!S) buildInitialState();
+    if (VIEW !== 'prim' && PRIMV()) PRIMV().leave();
+    if (VIEW === 'prim' && PRIMV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); renderPrim(P); return; }
     if (VIEW === 'plan' && PLANV()) { renderPlan(P); return; }
     if (VIEW !== 'print' && PRINTV()) PRINTV().leave();
     if (VIEW === 'print' && PRINTV()) { if (PLANV()) PLANV().leave(); renderPrint(P); return; }
@@ -1064,7 +1080,7 @@
   document.addEventListener('keydown', (e) => {
     if (!root) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', KeyD: 'doc' }[e.code];
+      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', KeyD: 'doc' }[e.code];
       if (k) { e.preventDefault(); if (k === 'toggle') { isOpen ? closePanel() : openPanel(); } else dockAction(k); }
     }
     if (e.key === 'Escape') { if (popOpen) togglePop(false); else if (isOpen) closePanel(); }

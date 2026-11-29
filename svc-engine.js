@@ -175,6 +175,8 @@
       Object.keys(L).forEach((l) => Object.keys((L[l] || {}).states || {}).forEach((k) => { const key = t + '|' + l + '|' + k; cur[key] = want[key] = !!(L[l].states[k] || {}).isActive; }));
     });
     const canalLocs = (T, n) => Object.keys(T.locations || {}).filter((l) => /^canal/.test(l) && (l !== 'canalExtra' || n >= 2));
+    // штифт — в один, самый широкий канал: основной → нёбный → дистальный (задний щёчный) → первый по списку
+    const postCanal = (T) => { const L = Object.keys(T.locations || {}).filter((l) => /^canal/.test(l)); return ['canalMain', 'canalPalatine', 'canalPosteriorBuccal'].find((x) => L.includes(x)) || L[0]; };
     ops.forEach((o) => {
       const t = String(o.t), T = toothOf(j, t); if (!T) return;
       Object.keys(want).forEach((key) => {
@@ -182,7 +184,7 @@
         if (o.wipe && !unrem.includes(l)) want[key] = false;
         (o.clear || []).forEach(([lr, sr]) => { if (reMatch(lr, l) && reMatch(sr, k)) want[key] = false; });
       });
-      (o.set || []).forEach(([l, k]) => (l === 'canals' ? canalLocs(T, o.n || 1) : [l]).forEach((x) => { const key = t + '|' + x + '|' + k; if (key in want) want[key] = true; }));
+      (o.set || []).forEach(([l, k]) => (l === 'canals' ? canalLocs(T, o.n || 1) : l === 'postcanal' ? [postCanal(T)].filter(Boolean) : [l]).forEach((x) => { const key = t + '|' + x + '|' + k; if (key in want) want[key] = true; }));
     });
     return Object.keys(want).filter((k) => want[k] !== cur[k]).map((k) => { const [t, loc, st] = k.split('|'); return { t, loc, st, on: want[k] }; });
   }
@@ -780,5 +782,7 @@
     setOpenCat: (v) => { OPEN_CAT = v; },
   };
 
-  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, plan: PLAN, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
+  // запись в зубную формулу SQNS — для вкладки «Первичный приём» (formula.js)
+  const FX = { fComp, fJson, formulaChanges, applyChanges, invert, changesText, fDiffH, toothOf };
+  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, plan: PLAN, fx: FX, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
 })();

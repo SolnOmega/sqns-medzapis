@@ -11,6 +11,7 @@
   'use strict';
   const D = globalThis.SQNSMZ_SERVICES;
   if (!D) { console.error('[Медзапись] ortho.js: services.js не загружен'); return; }
+  if (!globalThis.SQNSMZ_TEETH) { console.error('[Медзапись] ortho.js: teeth-draw.js не загружен'); return; }
   const { SVC, SCENARIOS, SECTIONS } = D;
 
   /* ---------------- услуги прайса (id = колонка «№») ---------------- */
@@ -134,6 +135,7 @@
     { k: 'bridge', l: 'Мост', o: crownOpts.filter((x) => x.v !== 'em') },
     { k: 'pont', l: 'Промежуточная', o: [o('zr', 'Цирконий'), o('zrc', 'Цирконий + керамика'), o('mk', 'МК'), o('mkl', 'МК на ЛСП'), o('cl', 'Цельнолитая'), o('adh', 'Адгезивный стекловолоконный')] },
     { k: 'core', l: 'Вкладка', o: [o('svsh', 'Композит на СВШ'), o('mouth', 'В полости рта'), o('nrz', 'Неразборная (лаб.)'), o('razb', 'Разборная'), o('zr', 'Цирконий'), o('gold', 'Драгметалл')] },
+    { k: 'post', l: 'Штифт', o: [o('fib', 'Стекловолоконный'), o('met', 'Металлический')] },
     { k: 'ven', l: 'Винир / вкладка', o: [o('ven', 'Винир керамический'), o('inl', 'Вкладка керамическая')] },
     { k: 'temp', l: 'Временная', o: [o('lab', 'Пластмасса (лаб.)'), o('mouth', 'Пластмасса (в полости рта)'), o('pmma', 'PMMA'), o('mp', 'Металлопластмасса'), o('post', 'Со штифтом'), o('scr', 'Винтовая (имплантат)'), o('vlab', 'Винир временный (лаб.)')] },
     { k: 'icrown', l: 'На имплантате', o: [o('zr|tb', 'Цирконий (Ti-основание)'), o('zr|mu', 'Цирконий (мультиюнит)'), o('zr|zab', 'Цирконий (вклеиваемая)'), o('mk|ind', 'МК (инд. абатмент)')] },
@@ -229,7 +231,12 @@
       });
       M.anchor = null;
     }
-    if (k === 'core') { if (x.root === 'impl') return 'На имплантат вкладка не ставится'; x.core = v; if (x.root === 'none') x.root = 'nat'; if (x.perm && x.perm.k === 'pont') delete x.perm; }
+    if (k === 'core') { if (x.root === 'impl') return 'На имплантат вкладка не ставится'; x.core = v; delete x.post; if (x.root === 'none') x.root = 'nat'; if (x.perm && x.perm.k === 'pont') delete x.perm; }
+    if (k === 'post') {
+      if (x.root === 'impl') return 'На имплантат штифт не ставится';
+      if (x.core) return 'Зуб ' + fmt(t) + ': у культевой вкладки свой штифт';
+      if (x.post === v) delete x.post; else { x.post = v; if (x.root === 'none') x.root = 'nat'; if (x.perm && x.perm.k === 'pont') delete x.perm; }
+    }
     if (k === 'ven') { x.perm = { k: v, m: 'em' }; delete x.rem; if (x.root === 'none') x.root = 'nat'; }
     if (k === 'temp') x.temp = x.temp === v ? null : v;
     // коронка на имплантате: имплантат подразумевается (стоит или будет); на челюсти с полной потерей — только отметить имплантат
@@ -253,7 +260,7 @@
     return '';
   }
   function eraseLayer(x, v) {
-    if (v === 'all') { ['perm', 'temp', 'core', 'take', 'gum', 'rem'].forEach((y) => delete x[y]); }
+    if (v === 'all') { ['perm', 'temp', 'core', 'post', 'take', 'gum', 'rem'].forEach((y) => delete x[y]); }
     else if (v === 'impl') { if (x.root === 'impl' && x.uImpl) { x.root = x.known ? 'nat' : 'none'; delete x.sup; delete x.uImpl; } }
     else delete x[v];
   }
@@ -267,7 +274,7 @@
       const st = info[t] || [], x = get(M, t), has = (s) => st.includes(s);
       const impl = st.some((s) => /^implantation\w*:dental_implantation$/.test(s));
       x.known = true;
-      x.ex = { crown: has('crown:artificial_crown'), pont: has('crown:bridge_intermediate'), core: has('crown:stump_crown'), temp: has('crown:temporary_crown') };
+      x.ex = { crown: has('crown:artificial_crown'), pont: has('crown:bridge_intermediate'), core: has('crown:stump_crown'), temp: has('crown:temporary_crown'), post: st.some((s) => /^(canal\w*|root\w*):(post|fiber_post|metal_post)$/.test(s)) };
       if (x.uImpl || x.perm || x.rem) { if (impl && x.root !== 'impl') { x.root = 'impl'; x.sup = x.sup || 'tb'; } return; }
       if (impl) { x.root = 'impl'; x.sup = x.sup || 'tb'; }
       else if (has('default:removed') || x.ex.pont) x.root = 'none';
@@ -299,6 +306,7 @@
       (x.take || []).forEach((v) => add(TAKE[v], t));
       if (lossOn(p, J)) return;                                   // челюсть — полная потеря: считается блоком челюсти
       if (x.core) add(CORE[x.core], t);
+      if (x.post) add(x.post === 'met' ? 34 : 35, t);
       const ch = CH.find((c) => c.teeth.includes(t)), onImpl = x.root === 'impl';
       const pm = x.perm;
       if (pm) {
@@ -329,7 +337,7 @@
       if (x.gum) add(105, t);
     });
   }
-  const ORDER = [70, 71, 76, 77, 78, 95, 96, 97, 98, 99, 240, 85, 86, 87, 89, 90, 91, 92, 93, 94, 129, 130, 131, 132,
+  const ORDER = [70, 71, 76, 77, 78, 34, 35, 95, 96, 97, 98, 99, 240, 85, 86, 87, 89, 90, 91, 92, 93, 94, 129, 130, 131, 132,
     100, 101, 102, 103, 104, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 133, 134, 136, 118, 124, 122, 120, 105];
   const partLine = (p, J, tt) => {
     const n = tt.length, k = p['pk' + J];
@@ -432,6 +440,7 @@
       if (x.rem) { op({ set: [['crown', 'construct_removable']] }); return; }
       if (x.root === 'impl' && (pm && pm.k === 'crown' || x.temp || x.uImpl)) op({ wipe: !!x.uImpl, set: IMPL_SET });
       if (x.core) op({ set: [['crown', 'stump_crown']] });
+      if (x.post) op({ clear: [[/^canal/, /^(post|fiber_post|metal_post)$/]], set: [['postcanal', x.post === 'met' ? 'metal_post' : 'fiber_post']] });
       if (pm && pm.k === 'crown' && x.root !== 'impl') op({ clear: [['default', 'removed'], ['crown', 'removed'], ['crown', 'temporary_crown'], ['crown', 'bridge_intermediate'], CAR], set: [['crown', 'artificial_crown']] });
       else if (pm && pm.k === 'pont') op({ clear: [['crown', 'artificial_crown'], ['crown', 'temporary_crown']], set: [['crown', 'bridge_intermediate']] });
       else if (pm && (pm.k === 'ven' || pm.k === 'inl')) op({ clear: [CAR], set: [['crown', 'indirect_restoration']] });
@@ -449,96 +458,38 @@
     return ops;
   }
 
-  /* ---------------- рисунок ---------------- */
-  const COL = {
-    nat: ['#ffffff', '#cbd5e1'], zr: ['#ecd194', '#ad8532'], em: ['#fcf5e2', '#cfb57a'], mk: ['#f7f1e6', '#a8a29e'],
-    metal: ['#6b7280', '#374151'], comp: ['#d49558', '#97602c'], ex: ['#e5e7eb', '#9ca3af'], impl: ['#cbd5e1', '#64748b'],
-    base: ['#fbcfe0', '#e879a6'], gum: '#f4a7b9', temp: '#475569', red: '#dc2626', ac: ['#ffffff', '#94a3b8'],
-  };
-  const SUP_C = { tb: '#94a3b8', mu: '#475569', zab: COL.zr[0], bar: '#64748b', ind: '#94a3b8' };
-  const rect = (x, y, w, h, rx, c, extra) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '" fill="' + c[0] + '" stroke="' + c[1] + '" stroke-width="1.2"' + (extra || '') + '/>';
-  const metalLayer = (y, h) => '<rect x="6.5" y="' + y + '" width="17" height="' + h + '" rx="5" fill="none" stroke="#475569" stroke-width="1.6"/>';
-  // зуб в локальных координатах: коронка сверху (y 6–40), корень снизу (40–88); верхняя челюсть отражается
-  function toothSvg(x, p, J, t) {
-    let h = '';
+  /* ---------------- рисунок (общая схема — teeth-draw.js) ---------------- */
+  const TD = globalThis.SQNSMZ_TEETH;
+  const COL = TD.COL;
+  // слои зуба ортопедии → вид для общей схемы
+  function viewOf(x, p, J, t) {
     const loss = lossOn(p, J), lk2 = p['lk' + J];
     const root = loss ? (implPos(p, J).includes(t) ? 'impl' : 'none') : (x.root || 'nat');
-    if ((loss && lk2 !== 'fix') || (!loss && x.rem)) h += '<rect x="0" y="30" width="30" height="14" fill="' + COL.base[0] + '"/><line x1="0" y1="30" x2="30" y2="30" stroke="' + COL.base[1] + '"/><line x1="0" y1="44" x2="30" y2="44" stroke="' + COL.base[1] + '"/>';
-    if (root === 'nat' && !loss) h += '<path d="M9 40 L12 83 Q15 90 18 83 L21 40 Z" fill="#fff" stroke="#cbd5e1" stroke-width="1.2"/>';
-    if (root === 'impl') {
-      h += rect(11, 50, 8, 36, 3, COL.impl);
-      for (let y = 55; y < 84; y += 6) h += '<line x1="11" y1="' + y + '" x2="19" y2="' + (y + 2.5) + '" stroke="#64748b" stroke-width="1"/>';
-      const sup = loss ? lossSup(p, J, t) : (x.perm && x.perm.k === 'crown' ? x.sup : null);
-      if (sup === 'ball') h += '<circle cx="15" cy="44" r="5" fill="#94a3b8" stroke="#475569" stroke-width="1"/>';
-      else if (sup) h += '<rect x="11.5" y="38" width="7" height="12" rx="1.5" fill="' + (SUP_C[sup] || '#94a3b8') + '" stroke="#475569" stroke-width="1"/>';
+    const v = { root };
+    if ((loss && lk2 !== 'fix') || (!loss && x.rem)) v.base = true;
+    if (root === 'impl') v.sup = loss ? lossSup(p, J, t) : (x.perm && x.perm.k === 'crown' ? x.sup : null);
+    if (loss) { if (lk2 === 'fix') v.lossFix = p['lm' + J] === 'zr' ? 'zr' : 'ac'; else v.acTooth = true; }
+    else if (x.rem) v.acTooth = true;
+    else {
+      v.ex = x.ex || {};
+      if (x.perm) v.perm = { k: x.perm.k, g: x.perm.k === 'ven' || x.perm.k === 'inl' ? 'em' : (MAT[x.perm.m] || {}).g || 'zr' };
+      if (x.core) v.core = CORE_G[x.core];
+      if (x.post) v.post = x.post;
+      v.gum = !!x.gum; v.temp = !!x.temp;
     }
-    if (loss) {
-      if (lk2 === 'fix') {
-        const m = p['lm' + J], c = m === 'zr' ? COL.zr : COL.ac;
-        h += '<rect x="0" y="34" width="30" height="8" fill="' + (m === 'zr' ? '#f3c6d2' : COL.gum) + '"/>' + rect(3, 6, 24, 30, 7, c);
-      } else {
-        h += rect(5, 8, 20, 26, 6, COL.ac);
-      }
-    } else if (x.rem) {
-      h += rect(5, 8, 20, 26, 6, COL.ac);
-    } else {
-      const pm = x.perm, ex = x.ex || {};
-      if (!pm || pm.k === 'ven' || pm.k === 'inl') {
-        if (root === 'nat') h += ex.crown ? rect(3, 6, 24, 34, 7, COL.ex) : rect(4, 8, 22, 32, 7, COL.nat);
-        else if (root === 'none' && ex.pont) h += rect(3, 10, 24, 26, 11, COL.ex);
-        else if (root === 'none') h += '<line x1="4" y1="40" x2="26" y2="40" stroke="#cbd5e1" stroke-dasharray="2 2"/>';
-        if (root === 'nat' && ex.core && !x.core && !ex.crown) h += rect(9, 22, 12, 20, 3, COL.ex);
-      }
-      if (pm && (pm.k === 'crown' || pm.k === 'pont')) {
-        const g = (MAT[pm.m] || {}).g || 'zr', c = COL[g] || COL.zr, pnt = pm.k === 'pont';
-        h += pnt ? rect(3, 10, 24, 26, 11, c) + (g === 'mk' ? metalLayer(14, 18) : '') : rect(3, 6, 24, 34, 7, c) + (g === 'mk' ? metalLayer(10, 27) : '');
-      }
-      if (pm && pm.k === 'ven') h += rect(3, 5, 24, 16, 5, COL.em);
-      if (pm && pm.k === 'inl') h += rect(9, 9, 12, 15, 3, COL.em);
-      if (x.core) h += rect(13.5, 40, 3, 30, 1.5, COL[CORE_G[x.core]]) + rect(9, 20, 12, 22, 3, COL[CORE_G[x.core]]);
-      if (x.gum) h += '<rect x="3" y="37" width="24" height="6" rx="3" fill="' + COL.gum + '"/>';
-      if (x.temp) h += '<rect x="1" y="2" width="28" height="42" rx="8" fill="none" stroke="' + COL.temp + '" stroke-width="1.5" stroke-dasharray="3.5 2.5"/>';
-    }
-    if ((x.take || []).length) h += '<g stroke="' + COL.red + '" stroke-width="2.2" stroke-linecap="round"><line x1="21" y1="3" x2="28" y2="10"/><line x1="28" y1="3" x2="21" y2="10"/></g>';
-    return h;
+    if ((x.take || []).length) v.take = true;
+    return v;
   }
-  const CELL = 30, MID = 8, PAD = 4, UY = 96, LY = 118;
-  const cx = (J, t) => { const i = SEQ[J].indexOf(t); return PAD + i * CELL + (i >= 8 ? MID : 0); };
   function svgMap(p) {
-    const M = p.omap; let h = '';
-    ['U', 'L'].forEach((J) => {
-      const loss = lossOn(p, J), fix = loss && p['lk' + J] === 'fix';
-      // перемычки (под зубами)
-      const ly = J === 'U' ? UY - 23 : LY + 23;
-      SEQ[J].forEach((t, i) => {
-        const n = SEQ[J][i + 1]; if (!n) return;
-        const x1 = cx(J, t) + CELL - 4, x2 = cx(J, n) + 4;
-        if (fix || (!loss && M.links[lk(t, n)])) h += '<rect x="' + x1 + '" y="' + (ly - 3) + '" width="' + (x2 - x1) + '" height="6" rx="2" fill="#94a3b8"/>';
-      });
-      SEQ[J].forEach((t) => {
-        const x = peek(M, t), X = cx(J, t);
-        const tf = J === 'U' ? 'translate(' + X + ',' + UY + ') scale(1,-1)' : 'translate(' + X + ',' + LY + ')';
-        h += '<g class="ot' + (M.anchor === t ? ' anc' : '') + '" data-ot="' + t + '"><rect class="otb" x="' + X + '" y="' + (J === 'U' ? 4 : LY) + '" width="' + CELL + '" height="92" rx="5"/>' +
-          '<g transform="' + tf + '">' + toothSvg(x, p, J, t) + '</g></g>';
-      });
-      // кружки-перемычки между зубами с коронкой / промежуточной
-      if (!loss) SEQ[J].forEach((t, i) => {
-        const n = SEQ[J][i + 1]; if (!n || !hasFix(peek(M, t)) || !hasFix(peek(M, n))) return;
-        const on = !!M.links[lk(t, n)], X = (cx(J, t) + CELL + cx(J, n)) / 2;
-        h += '<circle class="olk" data-olk="' + lk(t, n) + '" cx="' + X + '" cy="' + ly + '" r="5.5" fill="' + (on ? '#4f46e5' : '#fff') + '" stroke="' + (on ? '#3730a3' : '#94a3b8') + '" stroke-width="1.2"' + (on ? '' : ' stroke-dasharray="2 1.5"') + '><title>' + (on ? 'Разъединить' : 'Соединить') + '</title></circle>';
-      });
+    const M = p.omap;
+    return TD.map({
+      view: (t) => viewOf(peek(M, t), p, jawOf(t), t),
+      bandAll: (J) => lossOn(p, J) && p['lk' + J] === 'fix',
+      linked: (a, b) => !lossOn(p, jawOf(a)) && !!M.links[lk(a, b)],
+      linkBtn: (a, b) => !lossOn(p, jawOf(a)) && hasFix(peek(M, a)) && hasFix(peek(M, b)),
+      bar: (J) => { const it = implPos(p, J); return it.length >= 2 && it.every((t) => lossSup(p, J, t) === 'bar') ? it : null; },
+      anchor: M.anchor,
     });
-    // номера зубов — между челюстями
-    ['U', 'L'].forEach((J) => {
-      const it = implPos(p, J); if (it.length < 2 || !it.every((t) => lossSup(p, J, t) === 'bar')) return;
-      const xs = it.map((t) => cx(J, t)), y = J === 'U' ? UY - 46 : LY + 42;
-      h += '<rect x="' + (Math.min(...xs) + 8) + '" y="' + y + '" width="' + (Math.max(...xs) - Math.min(...xs) + 14) + '" height="5" rx="2" fill="#64748b" stroke="#334155" stroke-width="1"/>';
-    });
-    let nums = '';
-    ['U', 'L'].forEach((J) => SEQ[J].forEach((t) => { nums += '<text x="' + (cx(J, t) + 15) + '" y="' + (J === 'U' ? 105 : 115) + '" class="otn" text-anchor="middle">' + t + '</text>'; }));
-    const W = PAD * 2 + CELL * 16 + MID;
-    return '<svg class="omap" viewBox="0 -2 ' + W + ' ' + (LY + 96) + '" width="100%">' +
-      '<line x1="' + (PAD + CELL * 8 + MID / 2) + '" y1="2" x2="' + (PAD + CELL * 8 + MID / 2) + '" y2="' + (LY + 92) + '" stroke="#cbd5e1" stroke-width="1.5"/>' + h + nums + '</svg>';
   }
 
   /* ---------------- панель: кисти, формула, сводка ---------------- */
@@ -564,6 +515,7 @@
     if (x.root === 'impl') out.push(['impl', 'имплантат' + (x.perm && x.perm.k === 'crown' && !lossOn(p, J) ? ' → ' + ((MAT[x.perm.m] || {}).g === 'mk' ? 'инд. абатмент' : SUP_L[x.sup] || '') : ''), 'im']);
     if (lossOn(p, J)) return out;
     if (x.core) out.push(['core', CORE_L[x.core], CORE_G[x.core]]);
+    if (x.post) out.push(['post', x.post === 'met' ? 'металлический штифт' : 'стекловолоконный штифт', x.post === 'met' ? 'metal' : 'em']);
     if (x.perm) {
       const pm = x.perm, g = (MAT[pm.m] || {}).g;
       const nm = pm.k === 'crown' ? (x.root === 'impl' ? 'коронка на имплантате ' : 'коронка ') + MAT[pm.m].l : pm.k === 'pont' ? 'промежуточная ' + MAT[pm.m].l : pm.k === 'ven' ? 'винир керамический' : 'вкладка керамическая';
@@ -676,9 +628,6 @@
   .ohist button:hover:not(:disabled){border-color:#a5b4fc;color:#3730a3} .ohist button:disabled{opacity:.35;cursor:default}
   .ohist .oclr{color:#b91c1c;font-size:15px} .ohist .oclr:hover{border-color:#fca5a5!important;color:#b91c1c!important;background:#fef2f2}
   .ohint{font-size:11.5px;color:#4338ca;background:#eef2ff;border-radius:8px;padding:5px 8px;margin:2px 0 6px}
-  .omap{display:block;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;user-select:none}
-  .omap .ot{cursor:pointer} .omap .otb{fill:transparent} .omap .ot:hover .otb{fill:#eef2ff} .omap .ot.anc .otb{fill:#c7d2fe}
-  .omap .otn{font-size:9.5px;fill:#64748b;font-weight:700;font-family:inherit} .omap .olk{cursor:pointer}
   .oleg{display:flex;flex-wrap:wrap;gap:4px 10px;margin:6px 2px 0;font-size:11px;color:#64748b}
   .oleg span{display:inline-flex;align-items:center;gap:4px} .oleg i{display:inline-block;width:12px;height:12px;border-radius:4px;border:1.2px solid}
   .osum{margin-top:8px;border-top:1px dashed #e2e8f0;padding-top:6px;font-size:12.5px}
@@ -693,7 +642,7 @@
   `;
 
   D.TYPES = D.TYPES || {};
-  D.TYPES.orthoMap = { render, bind, prepare, css: CSS };
+  D.TYPES.orthoMap = { render, bind, prepare, css: CSS + TD.CSS };
 
   /* ---------------- сценарий ---------------- */
   const seg = (key, label, options, def, show, extra) => Object.assign({ key, label, type: 'seg', options, default: def, show }, extra || {});

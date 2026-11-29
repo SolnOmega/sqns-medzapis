@@ -125,11 +125,13 @@
   // в план SQNS зубные услуги пишутся строкой на зуб (SQNS считает «оказано» только количеством, без зубов —
   // так видно, какой зуб уже сделан). Делится строка, у которой кол-во делится на число зубов поровну;
   // услуги на область (синус-лифт с зубами области ×1) остаются одной строкой.
+  // синус-лифтинг (222, 223) и костная пластика / НКР (224, 225) — одна операция на область: зубы только обозначают область
+  const AREA_SVC = [222, 223, 224, 225];
   function perTooth(L) {
     const out = [];
     (L || []).forEach((l) => {
       const t = (l.teeth || []).map(String), q = +l.qty || 0;
-      if (t.length > 1 && q > 0 && q % t.length === 0) { const k = q / t.length; t.slice().sort().forEach((x) => out.push(Object.assign({}, l, { teeth: [x], qty: k }))); }
+      if (t.length > 1 && !AREA_SVC.includes(+l.id) && q > 0 && q % t.length === 0) { const k = q / t.length; t.slice().sort().forEach((x) => out.push(Object.assign({}, l, { teeth: [x], qty: k }))); }
       else out.push(l);
     });
     return out;
@@ -383,7 +385,7 @@
     const p = visiblePlans(tabScope()).find((x) => x.id === PS.planId);
     PS.prepHas = !!(p && PR.prepOf(p));
     const lines = [];
-    PS.stages.forEach((s, i) => { if (s.ro) (s.items || []).forEach((x) => lines.push({ id: x.sid, teeth: x.teeth })); else if (calcs[i]) calcs[i].lines.forEach((l) => lines.push({ id: l.id, teeth: l.teeth || [] })); });
+    PS.stages.forEach((s, i) => { if (s.ro) (s.items || []).forEach((x) => lines.push({ id: x.sid, teeth: x.teeth, si: i })); else if (calcs[i]) calcs[i].lines.forEach((l) => lines.push({ id: l.id, teeth: l.teeth || [], si: i })); });
     const L = PR.newFromLines(p, lines);
     L.forEach((x) => { x.text = (PR.KINDS[x.k].b || PR.KINDS[x.k].t) + (x.t ? ' ' + FMT(x.t) : ''); });
     return L;

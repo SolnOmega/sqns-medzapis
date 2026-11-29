@@ -36,6 +36,8 @@
   // поля ссылки на план в строке визита — тот же набор, что кладёт штатная вставка SQNS (проба 29.11.2026)
   const IT_KEYS = ['id', 'type', 'name', 'treatmentPlanID', 'stageID', 'serviceID', 'qty', 'unitOfMeasure', 'price', 'sum', 'discount', 'teeth', 'fixedItemPrice', 'created_at', 'updated_at'];
   const PL_KEYS = ['title', 'applied', 'totalDiscount', 'totalPrice', 'coveredAmount', 'clientInfoID', 'id', 'creatorID', 'organizationID', 'status', 'date', 'comment', 'visible', 'created_at', 'updated_at'];
+  // синус-лифтинг и костная пластика — операция на область: по зубам не делятся
+  const AREA_SVC = [222, 223, 224, 225];
   const pick = (o, keys) => { const r = {}; keys.forEach((k) => { if (o && o[k] !== undefined) r[k] = Array.isArray(o[k]) ? o[k].slice() : o[k]; }); return r; };
 
   /* ---------------- план SQNS на странице ---------------- */
@@ -88,7 +90,7 @@
     const mk = (it) => {
       const teeth = (it.teeth || []).map(String).sort(), qty = +it.qty || 0, prov = +it.providedQty || 0, pd = pend[it.id] || 0;
       return { id: it.id, sid: +it.serviceID, name: shortName(it.name || (it.service || {}).name), teeth, qty, prov, pend: pd, rem: Math.max(0, qty - prov - pd),
-        per: teeth.length && qty > 0 && qty % teeth.length === 0 ? qty / teeth.length : 0,
+        per: teeth.length && qty > 0 && qty % teeth.length === 0 && !AREA_SVC.includes(+it.serviceID) ? qty / teeth.length : 0,
         price: r2(it.price), cur: it.service && it.service.price != null ? r2(it.service.price) : null, service: it.service || null, raw: pick(it, IT_KEYS) };
     };
     const groups = groupsOf(f);
@@ -339,12 +341,12 @@
       const teeth = (l.teeth || []).map(String).sort(), cands = items.filter((it) => it.sid === +l.id && left.get(it) > 0);
       const exact = cands.find((it) => it.teeth.length === teeth.length && teeth.every((t) => it.teeth.includes(t)));
       if (exact) { mark(l, take(l, exact) ? 'plan' : 'extra'); return; }
-      const parts = teeth.length > 1 && (+l.qty || 0) % teeth.length === 0 ? teeth.map((t) => Object.assign({}, l, { teeth: [t], qty: l.qty / teeth.length, __src: l })) : [l];
+      const parts = teeth.length > 1 && (+l.qty || 0) % teeth.length === 0 && !AREA_SVC.includes(+l.id) ? teeth.map((t) => Object.assign({}, l, { teeth: [t], qty: l.qty / teeth.length, __src: l })) : [l];
       parts.forEach((pl) => {
         const pt = pl.teeth.map(String);
         const c = cands.find((it) => left.get(it) > 0 && it.teeth.length === pt.length && pt.every((t) => it.teeth.includes(t)))
           || cands.find((it) => left.get(it) > 0 && pt.every((t) => it.teeth.includes(t)));
-        if (c && c.teeth.length > pt.length && !c.prov && !c.pend) split.add(c.id);
+        if (c && c.teeth.length > pt.length && !c.prov && !c.pend && c.per) split.add(c.id);
         mark(l, take(pl, c) ? 'plan' : 'extra');
       });
     });

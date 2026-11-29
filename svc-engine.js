@@ -596,10 +596,11 @@
       let W = null, pid = null;
       try { W = prepOk() && PREP().where ? PREP().where() : null; } catch (e) { W = null; }
       try { pid = PX() && !LK ? PX().stripPlan() : null; } catch (e) { pid = null; }
-      if (pid && W && !W.sys && W.id === pid) { let inner = ''; try { inner = PREP().strip(catOk, true); } catch (e) { /* */ } try { h += PX().strip(inner); } catch (e) { /* */ } }
+      const PSEL = SS && !SS.done && Array.isArray(SS._prep) ? SS._prep : [];
+      if (pid && W && !W.sys && W.id === pid) { let inner = ''; try { inner = PREP().strip(catOk, true, PSEL); } catch (e) { /* */ } try { h += PX().strip(inner); } catch (e) { /* */ } }
       else {
         if (PX() && !LK) { try { h += PX().strip(); } catch (e) { /* */ } }
-        if (prepOk()) { try { h += PREP().strip(catOk); } catch (e) { /* */ } }
+        if (prepOk()) { try { h += PREP().strip(catOk, false, PSEL); } catch (e) { /* */ } }
       }
     }
     if (LK) { try { h += PX().banner(LK, API); } catch (e) { /* */ } }
@@ -697,8 +698,18 @@
     on('[data-spon]', 'click', () => { SS.pon = !SS.pon; API.rerender(); });
     on('[data-prepopen]', 'click', () => { if (API.openPrep) API.openPrep(); });
     on('[data-prepgo]', 'click', (e) => {   // позиция плана подготовки → сценарий с этим зубом
-      const g = PREP() && PREP().goto(e.currentTarget.dataset.prepgo, fStates(API)); if (!g || !scnById(g.scn)) return;
-      SS = fresh(g.scn); SS.teeth = g.teeth.slice(); autoParams(SS); lsSet(SS.scn); OPEN_CAT = g.cat;
+      const id = e.currentTarget.dataset.prepgo, st0 = fStates(API);
+      const g = PREP() && PREP().goto(id, st0); if (!g || !scnById(g.scn)) return;
+      // кнопки суммируются: позиция того же сценария добавляет (или убирает) свои зубы в уже открытый сценарий
+      if (SS && !SS.done && Array.isArray(SS._prep) && SS.scn === g.scn) {
+        const had = SS._prep.includes(id);
+        SS._prep = had ? SS._prep.filter((x) => x !== id) : SS._prep.concat(id);
+        const T = new Set(SS.teeth.map(String));
+        if (had) g.teeth.forEach((t) => { if (!SS._prep.some((pid) => { const g2 = PREP().goto(pid, st0); return g2 && g2.teeth.includes(t); })) T.delete(t); });
+        else g.teeth.forEach((t) => T.add(t));
+        SS.teeth = [...T].sort(); autoParams(SS); API.rerender(); return;
+      }
+      SS = fresh(g.scn); SS._prep = [id]; SS.teeth = g.teeth.slice(); autoParams(SS); lsSet(SS.scn); OPEN_CAT = g.cat;
       // подготовка в плане лечения (не служебном): строки привяжутся к этому плану — он тоже отметится
       LINK = null;
       try { const W = PREP().where && PREP().where(); const info = W && !W.sys && PX() ? PX().prepLink(W.id) : null; if (info) LINK = Object.assign({}, info, { st: SS }); } catch (e2) { LINK = null; }

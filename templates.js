@@ -843,13 +843,15 @@
   }
   // ---- пройденные этапы из прошлых дневников ----
   const strip = (h) => String(h || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/(\d)\.(\d)/g, '$1$2').replace(/\s+/g, ' ');   // «2.6» → «26», чтобы точки в номерах зубов не рвали фразы
+  // время записи «ЧЧ:ММ» — для порядка записей одного дня (дата визита бывает объектом Date с 00:00, время — только в startTime; 1.21.5)
+  const hhmm = (x) => { const m = String(x || '').match(/^(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : ''; };
   function stageHistory(pg) {
     const vd = dDay(pg && pg.visitDate) || dDay(new Date()), out = [];
     ((pg && pg.history && pg.history.visits) || []).forEach((v) => {
       if (pg.visitId && (String(v.id) === String(pg.visitId) || String(v.visitID) === String(pg.visitId))) return;
       (v.journals || []).forEach((j) => {
         const d = dDay(j.startDate || v.date || v.startDate); if (d && d >= vd) return;
-        out.push({ text: (j.journalItems || []).map((it) => strip(it.content)).join(' '), raw: (j.journalItems || []).map((it) => rawText(it.content)).join(' '), date: d, emp: empOf(v, j) });
+        out.push({ text: (j.journalItems || []).map((it) => strip(it.content)).join(' '), raw: (j.journalItems || []).map((it) => rawText(it.content)).join(' '), date: d, tm: hhmm(j.startTime) || hhmm(v.startTime), emp: empOf(v, j) });
       });
     });
     ((pg && pg.otherJournals) || []).forEach((j) => out.push({ text: (j.journalItems || []).map((it) => strip(it.content)).join(' '), raw: (j.journalItems || []).map((it) => rawText(it.content)).join(' '), date: vd, emp: [], cur: true }));
@@ -1108,7 +1110,7 @@
   const ENDO_DX = [['chronic_ap', /хронический апикальный периодонтит/i], ['acute_ap', /острый апикальный периодонтит/i], ['acute_p', /острый пульпит/i], ['chronic_p', /хронический пульпит/i]];
   function endoDiagFromHistory(pg, teeth) {
     const tt = (teeth || []).map((t) => fmtTooth(String(t)));
-    const L = stageHistory(pg || {}).filter((h) => !h.cur).sort((a, b) => (b.date || 0) - (a.date || 0));
+    const L = stageHistory(pg || {}).filter((h) => !h.cur).sort((a, b) => (b.date || 0) - (a.date || 0) || String(b.tm || '').localeCompare(String(a.tm || '')));
     for (const h of L) {
       const txt = h.raw || '';
       if (!tt.some((t) => txt.includes(t))) continue;

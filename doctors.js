@@ -67,8 +67,12 @@
     } catch (e) { return null; }
   }
 
-  // Есть ли на странице несохранённые изменения (визит, план): form ≠ formCopy
+  // Есть ли на странице несохранённые изменения (визит, план, карточка).
+  // С 1.21.2 — та же проверка, что у «Пациентов» (patients.js): SQNS сам дописывает данные в открытую карточку,
+  // и простое «form ≠ formCopy» давало ложный вопрос при каждой смене врача. Без patients.js — прежняя проверка.
   function dirty() {
+    const P = globalThis.SQNSMZ_PATIENTS;
+    if (P && typeof P.dirty === 'function') { try { return P.dirty(); } catch (e) { /* прежняя проверка ниже */ } }
     try {
       const ng = window.angular, app = document.querySelector('[ng-app]'); if (!ng || !app) return false;
       const rootSc = ng.element(app).injector().get('$rootScope'); let n = 0, d = false;

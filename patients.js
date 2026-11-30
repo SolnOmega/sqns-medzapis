@@ -80,8 +80,11 @@
     const full = String(f.fullName || f.name || '').trim(); if (!full) return null;
     const w = full.split(/\s+/); return { name: short(w[0], w[1] || '', w[2] || ''), ini: ((w[0] || '')[0] + ((w[1] || '')[0] || '')).toUpperCase(), full };
   }
+  let TRK = 0;
   function current() {
     try {
+      const cs0 = cardScope();
+      if (Date.now() - TRK > 1500 || (cs0 && !BASE.has(cs0))) { TRK = Date.now(); track(); }
       const s = cardScope(), f = s && s.getClientInfo();
       if (f) {
         if (f.id == null || f.id === '') return { id: null, isNew: true, name: 'Новый пациент', ini: '＋', full: '' };
@@ -114,13 +117,33 @@
     } catch (e) { return null; }
   }
   const run = (s, fn) => { if (s.$evalAsync) s.$evalAsync(fn); else fn(); };
-  function dirty() {   // несохранённое на странице: form ≠ formCopy (как проверяет SQNS)
+  // Несохранённое на странице. Одного «form ≠ formCopy» мало: SQNS сам дописывает в форму карточки данные после открытия,
+  // и они расходятся, даже если ничего не трогали. Поэтому запоминаем, какой была каждая форма, когда появилась (первые 4 с,
+  // пока SQNS догружает, снимок обновляется), и несохранённым считаем только то, что изменилось после этого
+  // (и при этом отличается от formCopy — после «Сохранить» SQNS обновляет formCopy).
+  const BASE = new WeakMap();
+  const snap = (f) => { try { return ng().toJson ? ng().toJson(f) : JSON.stringify(f, (k, v) => (k.startsWith('$$') ? undefined : v)); } catch (e) { return null; } };
+  function formScopes() {
+    const out = [];
     try {
-      const root = ng().element(document.querySelector('[ng-app]') || document.body).injector().get('$rootScope'); let n = 0, d = false;
-      (function walk(s) { if (!s || d || n++ > 6000) return; if (own(s, 'form') && own(s, 'formCopy') && s.form && s.formCopy && !ng().equals(s.form, s.formCopy)) d = true; for (let c = s.$$childHead; c; c = c.$$nextSibling) walk(c); })(root);
-      return d;
+      const root = ng().element(document.querySelector('[ng-app]') || document.body).injector().get('$rootScope'); let n = 0;
+      (function walk(s) { if (!s || n++ > 6000) return; if (own(s, 'form') && own(s, 'formCopy') && s.form && s.formCopy) out.push(s); for (let c = s.$$childHead; c; c = c.$$nextSibling) walk(c); })(root);
+    } catch (e) { /* */ }
+    return out;
+  }
+  function track() {
+    const now = Date.now();
+    formScopes().forEach((s) => { const b = BASE.get(s);
+      if (!b) BASE.set(s, { t: now, f: s.form, j: snap(s.form) });
+      else if (b.f !== s.form) { b.f = s.form; b.t = now; b.j = snap(s.form); }
+      else if (now - b.t < 4000) b.j = snap(s.form); });   // после 4 с — ничего не считаем (лёгкий опрос)
+  }
+  function dirty() {
+    try {
+      return formScopes().some((s) => { const b = BASE.get(s); return b && b.f === s.form && now6(b) && !ng().equals(s.form, s.formCopy) && snap(s.form) !== b.j; });
     } catch (e) { return false; }
   }
+  const now6 = (b) => Date.now() - b.t >= 4000;
   async function closeCard() {
     const s = cardScope(); if (!s) return true;
     let c = s; while (c && !(own(c, 'close') && typeof c.close === 'function')) c = c.$parent;
@@ -331,5 +354,5 @@
   .pnow .av{width:24px;height:24px;border-radius:50%;background:#0f766e;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}
   .pnt{flex:1;min-width:0}
   `;
-  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, hasContext, render, bind, enter, openCard, _test: { PS, lean, listUrls } };
+  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, hasContext, render, bind, enter, openCard, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
 })();

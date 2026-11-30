@@ -664,9 +664,10 @@
     // 3. не закончено (по услугам прошлых визитов)
     const U = P && P.unfinished ? P.unfinished(API) : { open: [], hidden: [] }, th = catOk('ther');
     if (U.open.length || U.hidden.length) {
-      const nm = (u) => (u.k === 'endo' ? 'Эндо ' : 'Реставрация ') + API.fmtTooth(u.t);
-      const sub = (u) => (u.k === 'endo' ? 'этап от ' + u.d + (u.can ? ' · ' + u.can + ' кан.' : '') : 'временная пломба от ' + u.d);
-      const acts = (u) => !th ? '' : u.k === 'endo' ? '<button data-ufgo="' + u.id + '|recalc">Смена кальция</button><button data-ufgo="' + u.id + '|obturation">Пломбирование</button>' : '<button data-ufgo="' + u.id + '|caries">Реставрация</button>';
+      const nm = (u) => (u.k === 'endo' ? 'Эндо ' + API.fmtTooth(u.t) + ' · в процессе' : 'Реставрация ' + API.fmtTooth(u.t));
+      const sub = (u) => (u.k === 'endo' ? (u.ca ? 'кальций в каналах' : 'каналы не запломбированы') + ' с ' + u.d + (u.can ? ' · ' + u.can + ' кан.' : '') + (u.prep ? ' · в подготовке' : '') : 'без постоянной пломбы с ' + u.d);
+      // смена кальция — только если каналы временно запломбированы кальцием; после пломбирования каналов — только постоянная пломба
+      const acts = (u) => !th ? '' : u.k === 'endo' ? (u.ca ? '<button data-ufgo="' + u.id + '|recalc">Смена кальция</button>' : '') + '<button data-ufgo="' + u.id + '|obturation">Пломбирование каналов</button>' : '<button data-ufgo="' + u.id + '|caries">Постоянная пломба</button>';
       const chip = (u) => '<span class="uf' + (SS && SS._uf === u.id && !SS.done ? ' on' : '') + '"><span class="uf-t"><b>' + esc(nm(u)) + '</b><i>' + esc(sub(u)) + '</i></span>' + acts(u) + '<button class="uf-x" data-ufx="' + u.id + '" title="Лечение не продолжаем — убрать из списка (для всех врачей)">×</button></span>';
       rows.push('<div class="ph-r"><div class="ph-h"><span class="ph-i">⏳</span><b>Не закончено</b>' + (U.open.length ? '<span class="ph-n">' + U.open.length + '</span>' : '') + '<span class="sp"></span>' +
         (U.hidden.length ? '<button class="link" data-ufshow="1">' + (UF_SHOW ? 'скрыть убранные' : 'убрано: ' + U.hidden.length) + '</button>' : '') + '</div>' +

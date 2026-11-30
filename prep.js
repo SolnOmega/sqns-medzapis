@@ -813,8 +813,10 @@
       if (!it || (it.type && it.type !== 'service')) return;
       const k = svcKind(it); if (!k) return;
       const tt = (it.teeth || []).map(String), q = +it.qty || 1;
+      const c = codeOf(it.name);
       tt.forEach((t) => { const F = T[t] = T[t] || {}; F[k] = true;
-        if (k === 'st' && /^A16\.07\.(010|030\.003)$/.test(codeOf(it.name))) F.can = Math.max(F.can || 0, Math.round(q / tt.length) || 1); });
+        if (k === 'st' && c === 'A16.07.030.003') F.ca = true;   // каналы временно запломбированы (кальций)
+        if (k === 'st' && /^A16\.07\.(010|030\.003)$/.test(c)) F.can = Math.max(F.can || 0, Math.round(q / tt.length) || 1); });
     });
     return T;
   }
@@ -825,14 +827,17 @@
       const pg = (API && API.page && API.page()) || {}, H = pg.history && pg.history.visits; if (!Array.isArray(H)) return out;
       const cur = pg.visitId != null ? String(pg.visitId) : null, from = isoOf(new Date(Date.now() - 365 * 864e5));
       const V = H.filter((v) => v && Array.isArray(v.visitItems) && v.visitItems.length)
-        .map((v) => ({ id: String(v.id != null ? v.id : ((v.visitItems[0] || {}).visitID || '')), d: isoOf(v.dateFormatted || v.date || v.startDate), F: flagsOf(v.visitItems) }))
-        .filter((v) => v.d && !(cur && v.id === cur)).sort((a, b) => a.d.localeCompare(b.d));
+        .map((v) => { const raw = String(v.date || v.startDate || ''), tm = raw.match(/(\d{2}):(\d{2})/);
+          return { id: String(v.id != null ? v.id : ((v.visitItems[0] || {}).visitID || '')), d: isoOf(v.dateFormatted || v.date || v.startDate), tm: tm ? tm[0] : '', F: flagsOf(v.visitItems) }; })
+        .filter((v) => v.d && !(cur && v.id === cur))
+        // несколько визитов в один день — по времени, затем по номеру визита (номера растут)
+        .sort((a, b) => a.d.localeCompare(b.d) || a.tm.localeCompare(b.tm) || (+a.id || 0) - (+b.id || 0));
       const E = {}, R = {};
       V.forEach((v) => Object.keys(v.F).forEach((t) => {
         const F = v.F[t];
         if (F.ext) { delete E[t]; delete R[t]; return; }
         if (F.ob) { delete E[t]; if (F.perm || F.ortho) delete R[t]; else R[t] = { d: v.d }; return; }
-        if (F.st) { E[t] = { d: v.d, can: F.can || (E[t] && E[t].can) || null }; delete R[t]; return; }
+        if (F.st) { E[t] = { d: v.d, can: F.can || (E[t] && E[t].can) || null, ca: !!F.ca }; delete R[t]; return; }
         if (F.perm || F.ortho) { delete R[t]; return; }
         if (F.tmp && !E[t]) R[t] = { d: v.d };
       }));
@@ -840,12 +845,14 @@
       const C = flagsOf(pg.visitItems || []);
       // зуб есть в подготовке (открытая позиция) или в ортопедии плана лечения — там и покажется
       const tab = tabQuick() || tabScope(), cp = tab && latest(tab);
-      const prepT = new Set(); ((cp && cp.R.items) || []).forEach((it) => { if (isOpen(it)) teethOf(it).forEach((t) => prepT.add(t)); });
+      const prepT = new Set(), prepE = new Set();
+      ((cp && cp.R.items) || []).forEach((it) => { if (!isOpen(it)) return; teethOf(it).forEach((t) => { prepT.add(t); if (it.k === 'endo' || it.k === 'reendo') prepE.add(t); }); });
       const orthoT = new Set(); (pg.plans || []).forEach((p) => { if (isSys(p)) return; (p.treatmentPlanItems || []).forEach((it) => { if (svcKind(it) === 'ortho') (it.teeth || []).forEach((t) => orthoT.add(String(t))); }); });
       const M = mem() || { dis: {} }, dis = M.dis || {};
       const add = (k, t, x) => {
-        if (x.d < from || C[t] || prepT.has(t) || (k === 'rest' && orthoT.has(t))) return;
-        const it = { id: k + '|' + t, k, t, d: dmyOf(x.d), iso: x.d, can: x.can || null };
+        // эндо в процессе показывается и когда зуб есть в подготовке (там оно «в процессе»): так виднее, и сразу оба варианта
+        if (x.d < from || C[t] || (k === 'rest' && (prepT.has(t) || orthoT.has(t)))) return;
+        const it = { id: k + '|' + t, k, t, d: dmyOf(x.d), iso: x.d, can: x.can || null, ca: !!x.ca, prep: prepE.has(t) };
         (dis[it.id] && dis[it.id] >= x.d ? out.hidden : out.open).push(it);
       };
       Object.keys(E).forEach((t) => add('endo', t, E[t]));

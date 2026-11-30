@@ -532,6 +532,21 @@
   // неподвижная схема (план, печать): без точек «изменено» и без кружков-перемычек
   const staticSvg = (M) => withModel(M, () => TD.map({ view: (t) => Object.assign(view(t), { chg: false }), linked: (a, b) => !!F.links[lk(a, b)], cls: 'omap pmap', attr: 'data-pt',
     labels: (t) => esc(letters(F.t[t], false)) }));
+  // условные обозначения, которые реально есть на схеме (для легенды печати плана): группы цвета и отметки
+  const legendKeysOf = (M) => withModel(M, () => {
+    const K = new Set();
+    ALL.forEach((t) => {
+      const v = view(t);
+      if (v.perm && (v.perm.k === 'crown' || v.perm.k === 'pont')) K.add(v.perm.g);
+      if (v.perm && v.perm.k === 'ven') K.add('em');
+      if (v.core) K.add('metal');
+      if (v.post === 'met') K.add('postMet'); else if (v.post === 'fib') K.add('postFib'); else if (v.post) K.add('postGen');
+      ['fill', 'pulp', 'temp', 'base'].forEach((k) => { if (v[k]) K.add(k); });
+      if (v.car) K.add('car'); if (v.perio) K.add('perio'); if (v.endo) K.add('endo');
+      if (v.root === 'impl') K.add('impl');
+    });
+    return [...K];
+  });
   const anamTable = () => { const A = anamData(); return (A && A.dentalFormulaTable) || {}; };
   // текущая формула пациента (с правками на вкладке, если открывали)
   function current(page) { if (!F) load({ page: () => page || null }); return F && F.src.j ? { t: F.t, links: F.links } : null; }
@@ -872,7 +887,7 @@
   globalThis.SQNSMZ_FORMULA = {
     css: CSS + TD.CSS, render, bind, leave, reload, fresh,
     descr: () => (F ? descr() : ''), diags: () => diags(), forDiary,
-    modelFromJson, staticSvg, anamTable, current,
+    modelFromJson, staticSvg, legendKeysOf, anamTable, current,
     descrOf: (M) => withModel(M, descr), tableOf: (M) => withModel(M, tableHtml), diagOf: (M) => withModel(M, diagText), letters: (t, full) => (F ? letters(F.t[t], full, t) : ''), LEGEND_TXT, colOf,
     _test: { model: () => F, setBrush, setRoot, clickTooth, allOps, opsFor, fromStates, fromCell, letters, descr, diagText, anamChanges, tableRow, FS: () => FS, load },
   };

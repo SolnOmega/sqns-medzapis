@@ -164,17 +164,25 @@
   .dg{font-size:9pt;white-space:pre-line;margin-top:6px}
   `;
   // схема зубов для печати: те же цвета, что в панели; подписи и рамки — чёрные
-  function legHtml() {
+  // keys — только эти обозначения (печать плана: то, что есть у пациента); без keys — полная легенда (печать формулы)
+  function legHtml(keys) {
     const TD = globalThis.SQNSMZ_TEETH; if (!TD) return '';
     const C2 = TD.COL, it = (bg, bd, l, r) => '<span><i style="background:' + bg + ';border-color:' + bd + (r ? ';border-radius:50%' : '') + '"></i>' + l + '</span>';
-    return '<div class="fleg">' + it(C2.zr[0], C2.zr[1], 'цирконий') + it(C2.em[0], C2.em[1], 'керамика') + it(C2.mk[0], '#475569', 'МК') + it(C2.metal[0], C2.metal[1], 'металл') +
-      it(C2.plast[0], C2.plast[1], 'пластмасса') + it(C2.ex[0], C2.ex[1], 'ИК (материал не указан)') + it(C2.fill[0], C2.fill[1], 'пломба') + it(C2.car, C2.car, 'кариес', 1) +
-      it(C2.pulp, '#7f1d1d', 'пульпит', 1) + it('#fff', C2.perio, 'периодонтит', 1) + it(C2.endo, C2.endo, 'эндо') + it('#fff', '#475569', 'временная (пунктир)') + it(C2.base[0], C2.base[1], 'съёмный протез') + '</div>';
+    const ALL_IT = [['zr', it(C2.zr[0], C2.zr[1], 'цирконий')], ['em', it(C2.em[0], C2.em[1], 'керамика')], ['mk', it(C2.mk[0], '#475569', 'МК')], ['metal', it(C2.metal[0], C2.metal[1], 'металл')],
+      ['plast', it(C2.plast[0], C2.plast[1], 'пластмасса')], ['stamp', it(C2.stamp[0], C2.stamp[1], 'штампованная')], ['ex', it(C2.ex[0], C2.ex[1], 'ИК (материал не указан)')],
+      ['postMet', it(C2.postMet[0], C2.postMet[1], 'металлический штифт')], ['postFib', it(C2.postFib[0], C2.postFib[1], 'стекловолоконный штифт')], ['postGen', it(C2.postGen[0], C2.postGen[1], 'штифт')],
+      ['impl', it(C2.impl[0], C2.impl[1], 'имплантат')], ['fill', it(C2.fill[0], C2.fill[1], 'пломба')], ['car', it(C2.car, C2.car, 'кариес', 1)],
+      ['pulp', it(C2.pulp, '#7f1d1d', 'пульпит', 1)], ['perio', it('#fff', C2.perio, 'периодонтит', 1)], ['endo', it(C2.endo, C2.endo, 'эндо')], ['temp', it('#fff', '#475569', 'временная (пунктир)')], ['base', it(C2.base[0], C2.base[1], 'съёмный протез')]];
+    const FULL = ['zr', 'em', 'mk', 'metal', 'plast', 'ex', 'fill', 'car', 'pulp', 'perio', 'endo', 'temp', 'base'];
+    const use = keys ? ALL_IT.filter(([k]) => keys.includes(k)) : ALL_IT.filter(([k]) => FULL.includes(k));
+    return use.length ? '<div class="fleg">' + use.map((x) => x[1]).join('') + '</div>' : '';
   }
+  // план с формулой (для пациента): две схемы «До лечения» / «После лечения» без описаний; легенда — только то, что есть на схемах
   function planFormulaHtml(FF) {
     const M = globalThis.SQNSMZ_FORMULA; if (!FF || !M) return '';
-    const one = (m, t) => '<div><h2>' + t + '</h2>' + M.staticSvg(m) + '<div class="ds">' + esc(M.descrOf(m)) + '</div></div>';
-    return '<div class="fsec"><div class="fpair">' + one(FF.now, 'Зубная формула — сейчас') + one(FF.after, 'После лечения') + '</div>' + legHtml() + '</div>';
+    const one = (m, t) => '<div><h2>' + t + '</h2>' + M.staticSvg(m) + '</div>';
+    const keys = M.legendKeysOf ? [...new Set(M.legendKeysOf(FF.now).concat(M.legendKeysOf(FF.after)))] : null;
+    return '<div class="fsec"><div class="fpair">' + one(FF.now, 'До лечения') + one(FF.after, 'После лечения') + '</div>' + legHtml(keys) + '</div>';
   }
   const cssStr = (s) => '"' + String(s || '').replace(/[\\"]/g, '\\$&').replace(/[\r\n]+/g, ' ') + '"';
   function headerHtml(s) {

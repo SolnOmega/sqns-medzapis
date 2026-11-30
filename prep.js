@@ -87,21 +87,31 @@
   }
   const clientOf = (tab) => { try { const c = tab.getClientInfo && tab.getClientInfo(); return c && c.id ? String(c.id) : null; } catch (e) { return null; } };
   // блок подготовки — отдельная строка в комментарии плана лечения (после рецепта плана, если он есть)
-  function prepAt(c) { c = String(c || ''); const i = c.indexOf(MARK); if (i < 0) return null; let j = c.indexOf('\n', i); if (j < 0) j = c.length; return { i, j }; }
-  function parse(c) {
-    c = String(c || ''); const L = prepAt(c); if (!L) return null;
-    try { const R = JSON.parse(c.slice(L.i + MARK.length, L.j)); if (R && Array.isArray(R.items)) return R; } catch (e) { /* */ }
+  // В комментарии плана — строки скрипта: подготовка ([sqnsmz-prep:v1]) и память скрипта ([sqnsmz-mem:v1], только в служебном плане)
+  const MEMK = '[sqnsmz-mem:v1]';
+  function prepAt(c, mk) { mk = mk || MARK; c = String(c || ''); const i = c.indexOf(mk); if (i < 0) return null; let j = c.indexOf('\n', i); if (j < 0) j = c.length; return { i, j }; }
+  function parse(c, mk) {
+    mk = mk || MARK; c = String(c || ''); const L = prepAt(c, mk); if (!L) return null;
+    try { const R = JSON.parse(c.slice(L.i + mk.length, L.j)); if (R && (mk !== MARK || Array.isArray(R.items))) return R; } catch (e) { /* */ }
     return null;
   }
-  function withPrep(c, R) {
-    c = String(c || ''); const L = prepAt(c);
+  function withPrep(c, R, mk) {
+    mk = mk || MARK; c = String(c || ''); const L = prepAt(c, mk);
     const rest = (L ? c.slice(0, L.i) + c.slice(L.j) : c).replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
-    return (rest ? rest + '\n' : '') + MARK + JSON.stringify(R);
+    return (rest ? rest + '\n' : '') + mk + JSON.stringify(R);
   }
   const isPrep = (p) => !!PCget(p);
-  const SYS_TITLE = 'Служебный: план подготовки';
+  // Служебный план пациента — один на пациента: память скрипта (отметки, ручная подготовка…). Скрипт его не удаляет никогда.
+  // Создаётся при первой записи, если его ещё нет. Старые «Служебный: план подготовки» тоже служебные — при записи переименуются.
+  const SYS_TITLE = 'Служебный НЕ УДАЛЯТЬ';
   // служебный план (создан только ради подготовки, с одной услугой) — скрипт его больше нигде не показывает
-  const isSys = (p) => !!p && (/^Служебный: план подготовки/.test(String(p.title || '')) || !!((PCget(p) || {}).sys));
+  const isSys = (p) => !!p && (/^Служебный( НЕ УДАЛЯТЬ|: план подготовки)/i.test(String(p.title || '')) || String(p.comment || '').indexOf(MEMK) >= 0 || !!((PCget(p) || {}).sys));
+  // служебный план пациента: с новым названием → с памятью → с действующей подготовкой → самый старый
+  function sysPlan(tab) {
+    const L = visiblePlans(tab).filter((p) => p.id && isSys(p)); if (!L.length) return null;
+    const sc = (p) => (/НЕ УДАЛЯТЬ/.test(String(p.title || '')) ? 4 : 0) + (String(p.comment || '').indexOf(MEMK) >= 0 ? 2 : 0) + (PCget(p) && !PCget(p).moved ? 1 : 0);
+    return L.slice().sort((a, b) => sc(b) - sc(a) || (+a.id || 0) - (+b.id || 0))[0];
+  }
   const PCM = {};   // разбор запоминается по тексту комментария
   function PCget(p) {
     const c = String((p && p.comment) || ''); if (c.indexOf(MARK) < 0) return null;
@@ -165,14 +175,28 @@
     if (!fs) throw new Error(NOFORM);
     return fs;
   }
-  // служебный план: новый план SQNS с одной услугой (приём ортопеда первичный) — только чтобы хранить подготовку
-  const SYS_SVC = 6;
+  // служебный план: новый план SQNS с одной услугой — «Телемедицинская консультация» (в клинике не оказывается,
+  // в SQNS есть всегда); без услуги SQNS план не сохраняет
+  let TELE = null;
+  async function teleCard() {
+    if (TELE) return TELE;
+    for (const t of ['Телемедицин', 'телемедицинск', 'Телемед']) {
+      try {
+        const r = await fetch('/admin/service/suggest?term=' + encodeURIComponent(t), { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
+        if (!r.ok) continue;
+        const arr = await r.json();
+        const x = (Array.isArray(arr) ? arr : []).find((y) => /телемедиц/i.test(String(y.name || y.title || y.label || y.value || '')));
+        if (x) return (TELE = x);
+      } catch (e) { /* следующий вариант поиска */ }
+    }
+    return null;
+  }
   async function createSys(tab) {
     await showPlanTab();
     tab.addNewTreatmentPlan(); applyRoot(tab);
     const fs = await waitForm((f) => !f.id, 6000); if (!fs) throw new Error('SQNS не создал новый план');
-    const V = globalThis.SQNSMZ_SVCVIEW, rec = V && V.plan ? await V.plan.loadCard(SYS_SVC) : null;
-    if (!rec) throw new Error('Не нашёл в SQNS услугу «Приём ортопеда первичный»');
+    const rec = await teleCard();
+    if (!rec) throw new Error('Не нашёл в SQNS услугу «Телемедицинская консультация» для служебного плана');
     await PV().sq.addPlanItem(fs, null, { teeth: [], qty: 1 }, rec);
     return fs;
   }
@@ -186,7 +210,7 @@
     for (const k of Object.keys(o)) { const r = findPlanObj(o[k], id, (d || 0) + 1); if (r) return r; }
     return null;
   }
-  async function fetchRecipe(id) {
+  async function fetchRecipe(id, mk) {
     const w = wid();
     const urls = (w ? ['/admin/treatmentPlan/getJson/page/0/wid/' + w + '/id/' + id + '/sessionKeyAction'] : []).concat(['/admin/treatmentPlan/getJson/page/0/id/' + id + '/sessionKeyAction', '/admin/treatmentPlan/getJson/id/' + id]);
     for (const u of urls) {
@@ -194,7 +218,7 @@
         const r = await fetch(u, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
         if (!r.ok) continue;
         const o = findPlanObj(await r.json(), id);
-        if (o) return { ok: true, R: parse(o.comment) };
+        if (o) return { ok: true, R: parse(o.comment, mk) };
       } catch (e) { /* следующий адрес */ }
     }
     return { ok: false, R: null };
@@ -223,24 +247,32 @@
     BUSYW = true;
     try {
       const tab = tabScope(); if (!tab) throw new Error('Откройте карточку пациента');
-      const cur0 = latest(tab), plan = opt.plan || (cur0 && cur0.plan) || null;
+      const mk = opt.mark || MARK, isMem = mk === MEMK;
+      // подготовка — где она уже есть; память и подготовка с нуля — в служебном плане (новый — только если его нет)
+      const cur0 = isMem ? null : latest(tab);
+      let plan = opt.plan || (cur0 && cur0.plan) || null;
+      if (!plan && (opt.sys || isMem)) plan = sysPlan(tab);
       let fs, R = null;
       if (plan) {
         fs = await openForm(tab, plan, !!opt.allowSwitch);
-        const fr = await fetchRecipe(plan.id);
-        R = fr.R || parse(getF(fs).comment) || (cur0 && cur0.plan === plan ? clone(cur0.R) : null);
-      } else if (opt.sys) fs = await createSys(tab);
+        const fr = await fetchRecipe(plan.id, mk);
+        R = fr.R || parse(getF(fs).comment, mk) || (cur0 && cur0.plan === plan ? clone(cur0.R) : null);
+      } else if (opt.sys || isMem) {
+        if (!opt.allowSwitch) throw new Error(NOFORM);   // создать план можно только на вкладке «Планы лечения»
+        fs = await createSys(tab);
+      }
       else throw new Error('План подготовки не найден');
       const f = getF(fs);
       if (!(f.treatmentPlanItems || []).length) throw new Error('Состав плана не загрузился — запись отменена');
-      R = R || blankR();
-      if (!plan) { R.sys = true; f.title = SYS_TITLE; }
+      R = R || (isMem ? { v: 1, dis: {} } : blankR());
+      const sysNow = !plan || isSys(plan);
+      if (sysNow) { f.title = SYS_TITLE; if (!isMem) R.sys = true; }
       const who = await me();
       mut(R, who);
       R.upd = { d: today(), by: who.n };
       if (!R.made) R.made = { d: today(), by: who.n };
-      if (R.__drop) { const L2 = prepAt(f.comment); f.comment = L2 ? (f.comment.slice(0, L2.i) + f.comment.slice(L2.j)).replace(/\s+$/, '') : f.comment; }
-      else f.comment = withPrep(f.comment, R);
+      if (R.__drop) { const L2 = prepAt(f.comment, mk); f.comment = L2 ? (f.comment.slice(0, L2.i) + f.comment.slice(L2.j)).replace(/\s+$/, '') : f.comment; }
+      else f.comment = withPrep(f.comment, R, mk);
       if (fs.$emit) fs.$emit('formSetChanged', true);
       applyRoot(fs);
       const key = (tab.selectedTreatmentPlan || {}).__id__;
@@ -252,29 +284,6 @@
       if (p) { p.comment = f2.comment; p.title = f2.title; if (!p.id) p.id = id; }
       return R;
     } finally { BUSYW = false; }
-  }
-
-  // подготовка с нуля удаляется целиком — вместе со служебным планом SQNS, в котором она хранилась.
-  // Удаление — штатной функцией SQNS (offTreatmentPlan, как кнопка удаления плана); план сначала выбирается,
-  // чтобы функция, берущая выбранный план, и функция, берущая план аргументом, удалили один и тот же план.
-  async function dropSys(plan) {
-    if (!isSys(plan)) throw new Error('Это не служебный план');
-    const tab = tabScope(); if (!tab) throw new Error('Откройте карточку пациента');
-    await showPlanTab();
-    if (!(formScope() && getF(formScope()) && getF(formScope()).id === plan.id)) { tab.selectTreatmentPlan(plan.__id__); applyRoot(tab); await waitForm((f) => f.id === plan.id, 6000); }
-    const fs = formScope(), f = fs && getF(fs);
-    if (!f || f.id !== plan.id) throw new Error('Служебный план не открылся в SQNS — удалите его вручную на вкладке «Планы лечения»');
-    const sc = [fs, tab].map((x) => x && up(x, 'offTreatmentPlan')).find(Boolean);
-    if (!sc) {   // функции нет — хотя бы убрать подготовку, план удалить вручную
-      await write((R) => { R.__drop = true; }, { allowSwitch: true, plan });
-      throw new Error('Подготовка удалена, а служебный план «' + SYS_TITLE + '» удалите вручную в SQNS (функция удаления плана не найдена)');
-    }
-    const obj = visiblePlans(tab).find((x) => x.id === plan.id) || plan;
-    sc.offTreatmentPlan(obj); applyRoot(sc);
-    const gone = () => !visiblePlans(tabScope() || tab).some((x) => x.id === plan.id && (x.visible === undefined || +x.visible !== 0) && x.visible !== false);
-    for (let i = 0; i < 60 && !gone(); i++) await sleep(150);
-    if (!gone()) throw new Error('SQNS не подтвердил удаление служебного плана — проверьте вкладку «Планы лечения» (возможно, ждёт подтверждения)');
-    const k = (plan.id || plan.__id__) + ''; delete PCM[k];
   }
 
   /* ---------------- отметки из «Услуг» ---------------- */
@@ -349,6 +358,7 @@
   // для боковой кнопки: сколько позиций не выполнено
   // где хранится подготовка пациента: { id, sys, title } или null
   function where() { try { const tab = tabQuick() || tabScope(), cur = tab && latest(tab); return cur ? { id: cur.plan.id, sys: isSys(cur.plan), title: cur.plan.title } : null; } catch (e) { return null; } }
+  function progress() { try { const tab = tabQuick() || tabScope(), cur = tab && latest(tab); if (!cur) return null; const L = cur.R.items.filter((it) => it.st !== 'skip'); return { done: L.filter((it) => it.st === 'done').length, total: L.length }; } catch (e) { return null; } }
   function count() { try { const tab = tabQuick(), cur = tab && latest(tab); return cur ? cur.R.items.filter(isOpen).length : 0; } catch (e) { return 0; } }
 
   /* ---------------- формула пациента (подсказки и метки) ---------------- */
@@ -492,7 +502,7 @@
     if (!R) {
       h += '<div class="sec"><div class="card empty">У пациента нет плана подготовки.<div class="hint" style="margin:8px 0 12px">Обычно он создаётся из плана лечения: «План» → откройте план → «Сделать план активным» → «Создать план подготовки» — пункты подставятся по этапам подготовки.</div>' +
         '<button class="btn sec2" data-pp="new" style="flex:none"' + (PP.busy ? ' disabled' : '') + '>＋ Создать с нуля</button>' +
-        '<div class="hint" style="margin-top:10px">С нуля — без плана лечения: скрипт заведёт служебный план SQNS (одна услуга — приём ортопеда первичный) только для хранения подготовки.</div></div></div>';
+        '<div class="hint" style="margin-top:10px">С нуля — без плана лечения: подготовка запишется в служебный план пациента «Служебный НЕ УДАЛЯТЬ» (если его ещё нет — скрипт заведёт его с услугой «Телемедицинская консультация»).</div></div></div>';
       if (PP.error) h += '<div class="sec"><div class="iss"><div class="bad">⛔ ' + esc(PP.error) + '</div></div></div>';
       h += archiveH(tab, null);
       return { body: h, foot: '' };
@@ -639,7 +649,7 @@
         // куда: план лечения, из которого пришли; иначе — где подготовка уже есть; иначе — новый служебный план
         const fromSys = PP.fromSys;
         run(API, async () => {
-          await write((R) => { if (R.closed) archiveR(R); mergeEdit(R, D, B); }, { allowSwitch: true, plan: tg, sys: true });
+          await write((R) => { if (R.closed) archiveR(R); if (R.moved) { delete R.moved; R.items = []; R.note = ''; R.made = null; } mergeEdit(R, D, B); }, { allowSwitch: true, plan: tg, sys: true });
           if (fromSys && tg) await write((R) => { R.moved = tg.id; }, { allowSwitch: true, plan: fromSys });   // служебный план больше не показывается
           PP.mode = 'view'; PP.draft = null; PP.target = null; PP.fromPlan = 0; PP.fromSys = null;
         }, 'План подготовки сохранён в SQNS');
@@ -655,7 +665,7 @@
       if (a === 'newprep') { const c = cur(); if (!c) return; PP.delConf = false;
         run(API, () => write((R, who) => { R.closed = { d: today(), by: who.n }; }, { allowSwitch: true, plan: c.plan }), 'Подготовка закрыта и перенесена в прошлые — создайте новую из плана лечения или с нуля'); return; }
       if (a === 'del') { const c = cur(); if (!c) return; if (!PP.delConf) { PP.delConf = true; rr(); return; } PP.delConf = false;
-        if (isSys(c.plan)) { run(API, () => dropSys(c.plan), 'Подготовка удалена вместе со служебным планом'); return; }
+        // удаляется только подготовка (строка в комментарии); сам план — служебный или план лечения — скрипт не удаляет никогда
         run(API, () => write((R, who) => { if ((R.arch || []).length) Object.assign(R, { items: [], note: '', closed: { d: today(), by: who.n }, del: true }); else R.__drop = true; }, { allowSwitch: true, plan: c.plan }), 'Подготовка удалена'); return; }
     });
   }
@@ -737,6 +747,115 @@
       return R ? sortItems((R.items || []).filter((it) => it && it.st !== 'skip' && KINDS[it.k])).map((it) => ({ k: it.k, teeth: teethOf(it), txt: it.txt || '', cat: catOf(it), man: !!it.man })) : [];
     } catch (e) { return []; }
   }
-  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, itemsFor, prepOf: (p) => { const R = PCget(p); return R && !R.closed ? R : null; },
-    _test: { parse, latest: () => { const t = tabScope(); return t && latest(t); }, state: () => PP, reset: () => { PP = null; }, mergeEdit, pend, write } };
+  /* ---------------- память скрипта: строка [sqnsmz-mem:v1] в служебном плане пациента ---------------- */
+  // Общая для всех ПК клиники. dis — отметки «×» по незаконченному лечению: 'rest|36' → дата (ГГГГ-ММ-ДД), с которой
+  // пункт скрыт (новое такое же лечение позже этой даты покажется снова). Не удалось записать сразу (нет служебного
+  // плана, форма плана не открылась) — отметка ждёт в браузере этого ПК и пишется при следующей возможности.
+  const MPK = 'sqnsmz.memPending';
+  const mpend = { get: (c) => { try { return (JSON.parse(localStorage.getItem(MPK) || '{}')[c]) || []; } catch (e) { return []; } },
+    set: (c, v) => { try { const o = JSON.parse(localStorage.getItem(MPK) || '{}'); if (v && v.length) o[c] = v; else delete o[c]; localStorage.setItem(MPK, JSON.stringify(o)); } catch (e) { /* */ } } };
+  const MC = { c: null, M: null };
+  function memOf(tab) {
+    const p = sysPlan(tab), c = p ? String(p.comment || '') : '';
+    if (MC.c !== c) { MC.c = c; MC.M = parse(c, MEMK) || { v: 1, dis: {} }; }
+    return MC.M;
+  }
+  const applyOps = (M, ops) => { M.dis = M.dis || {}; (ops || []).forEach((o) => { if (o.d) M.dis[o.k] = o.d; else delete M.dis[o.k]; }); return M; };
+  function mem() {
+    const tab = tabQuick() || tabScope(); if (!tab) return null;
+    const cl = clientOf(tab), M = clone(memOf(tab)); return applyOps(M, cl ? mpend.get(cl) : []);
+  }
+  const memPending = () => { const tab = tabQuick() || tabScope(), cl = tab && clientOf(tab); return cl ? mpend.get(cl).length : 0; };
+  let MBUSY = false, MLAST = 0;
+  // ops: [{ k, d }] (d = null — снять отметку); allowSwitch — можно открыть вкладку «Планы лечения» (создать служебный план)
+  async function memSet(ops, allowSwitch) {
+    const tab = tabQuick() || tabScope(), cl = tab && clientOf(tab); if (!cl) return { ok: false };
+    if (ops && ops.length) mpend.set(cl, mpend.get(cl).filter((o) => !ops.some((x) => x.k === o.k)).concat(ops));
+    const q = mpend.get(cl); if (!q.length) return { ok: true };
+    if (MBUSY || BUSYW) return { ok: false, pending: true };
+    MBUSY = true; MLAST = Date.now();
+    try {
+      await write((R) => applyOps(R, q), { mark: MEMK, allowSwitch: !!allowSwitch });
+      const same = (a, b) => a.k === b.k && a.d === b.d;
+      mpend.set(cl, mpend.get(cl).filter((o) => !q.some((x) => same(x, o))));
+      return { ok: true };
+    } catch (e) { return { ok: false, pending: true, error: String((e && e.message) || e) }; }
+    finally { MBUSY = false; }
+  }
+  // отложенные отметки — сами, не чаще раза в 30 с и без переключения вкладок
+  function memAutoFlush(cb) { if (!memPending() || MBUSY || BUSYW || Date.now() - MLAST < 30000) return; memSet([], false).then((r) => { if (r.ok && cb) cb(); }); }
+
+  /* ---------------- незаконченное лечение — по услугам прошлых визитов ---------------- */
+  const LATN = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
+  const codeOf = (n) => ((String(n || '').trim().split(/\s+/)[0]) || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LATN[c]);
+  // вид услуги по коду (и названию — где один код у разных услуг)
+  function svcKind(it) {
+    const n = String((it && (it.name || (it.service && it.service.name))) || ''), c = codeOf(n), id = +(it && it.serviceID);
+    if (/^A16\.07\.(001|024)/.test(c)) return 'ext';
+    if (/^A16\.07\.008\.00[12]$/.test(c)) return 'ob';                                   // пломбирование каналов
+    if (/^(A16\.07\.(009|010|082\.00[12]|030(\.00[123])?)|A22\.07\.004)$/.test(c) || id === 47) return 'st';   // этап эндо
+    if (/^A16\.07\.002\.009$/.test(c) || /временн\S*\s+пломб/i.test(n)) return 'tmp';
+    if (/^A16\.07\.(003|004|005|033)/.test(c)) return 'ortho';                            // вкладка, коронка, мост, культевая вкладка
+    if (/^A16\.07\.031$/.test(c) || (/^A16\.07\.002(\.0(0[1-8]|1\d))?$/.test(c) && !/прокладк|стенки|времен/i.test(n))) return 'perm';
+    return '';
+  }
+  const isoOf = (v) => {
+    if (v instanceof Date && !isNaN(v)) return v.getFullYear() + '-' + p2(v.getMonth() + 1) + '-' + p2(v.getDate());
+    const s = String(v || ''); let m = s.match(/(\d{2})\.(\d{2})\.(\d{4})/); if (m) return m[3] + '-' + m[2] + '-' + m[1];
+    m = s.match(/(\d{4})-(\d{2})-(\d{2})/); return m ? m[1] + '-' + m[2] + '-' + m[3] : '';
+  };
+  const dmyOf = (iso) => (iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '');
+  const todayIso = () => isoOf(new Date());
+  // по зубам: что сделано в визите
+  function flagsOf(items) {
+    const T = {};
+    (items || []).forEach((it) => {
+      if (!it || (it.type && it.type !== 'service')) return;
+      const k = svcKind(it); if (!k) return;
+      const tt = (it.teeth || []).map(String), q = +it.qty || 1;
+      tt.forEach((t) => { const F = T[t] = T[t] || {}; F[k] = true;
+        if (k === 'st' && /^A16\.07\.(010|030\.003)$/.test(codeOf(it.name))) F.can = Math.max(F.can || 0, Math.round(q / tt.length) || 1); });
+    });
+    return T;
+  }
+  // { open: [...], hidden: [...] }; пункт: { id, k: 'endo' | 'rest', t, d (дата начала), can }
+  function unfinished(API) {
+    const out = { open: [], hidden: [] };
+    try {
+      const pg = (API && API.page && API.page()) || {}, H = pg.history && pg.history.visits; if (!Array.isArray(H)) return out;
+      const cur = pg.visitId != null ? String(pg.visitId) : null, from = isoOf(new Date(Date.now() - 365 * 864e5));
+      const V = H.filter((v) => v && Array.isArray(v.visitItems) && v.visitItems.length)
+        .map((v) => ({ id: String(v.id != null ? v.id : ((v.visitItems[0] || {}).visitID || '')), d: isoOf(v.dateFormatted || v.date || v.startDate), F: flagsOf(v.visitItems) }))
+        .filter((v) => v.d && !(cur && v.id === cur)).sort((a, b) => a.d.localeCompare(b.d));
+      const E = {}, R = {};
+      V.forEach((v) => Object.keys(v.F).forEach((t) => {
+        const F = v.F[t];
+        if (F.ext) { delete E[t]; delete R[t]; return; }
+        if (F.ob) { delete E[t]; if (F.perm || F.ortho) delete R[t]; else R[t] = { d: v.d }; return; }
+        if (F.st) { E[t] = { d: v.d, can: F.can || (E[t] && E[t].can) || null }; delete R[t]; return; }
+        if (F.perm || F.ortho) { delete R[t]; return; }
+        if (F.tmp && !E[t]) R[t] = { d: v.d };
+      }));
+      // в открытом визите по этому зубу уже работают — не показывать
+      const C = flagsOf(pg.visitItems || []);
+      // зуб есть в подготовке (открытая позиция) или в ортопедии плана лечения — там и покажется
+      const tab = tabQuick() || tabScope(), cp = tab && latest(tab);
+      const prepT = new Set(); ((cp && cp.R.items) || []).forEach((it) => { if (isOpen(it)) teethOf(it).forEach((t) => prepT.add(t)); });
+      const orthoT = new Set(); (pg.plans || []).forEach((p) => { if (isSys(p)) return; (p.treatmentPlanItems || []).forEach((it) => { if (svcKind(it) === 'ortho') (it.teeth || []).forEach((t) => orthoT.add(String(t))); }); });
+      const M = mem() || { dis: {} }, dis = M.dis || {};
+      const add = (k, t, x) => {
+        if (x.d < from || C[t] || prepT.has(t) || (k === 'rest' && orthoT.has(t))) return;
+        const it = { id: k + '|' + t, k, t, d: dmyOf(x.d), iso: x.d, can: x.can || null };
+        (dis[it.id] && dis[it.id] >= x.d ? out.hidden : out.open).push(it);
+      };
+      Object.keys(E).forEach((t) => add('endo', t, E[t]));
+      Object.keys(R).forEach((t) => add('rest', t, R[t]));
+      const ord = (a, b) => tIdx(a.t) - tIdx(b.t) || (a.k === 'endo' ? -1 : 1);
+      out.open.sort(ord); out.hidden.sort(ord);
+    } catch (e) { console.warn('[Медзапись] незаконченное лечение', e); }
+    return out;
+  }
+
+  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, progress, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, itemsFor, mem, memSet, memPending, memAutoFlush, unfinished, sysPlan: () => { const t = tabQuick() || tabScope(); return t ? sysPlan(t) : null; }, todayIso, isoOf, prepOf: (p) => { const R = PCget(p); return R && !R.closed ? R : null; },
+    _test: { svcKind, flagsOf, mpend, parse, latest: () => { const t = tabScope(); return t && latest(t); }, state: () => PP, reset: () => { PP = null; }, mergeEdit, pend, write } };
 })();

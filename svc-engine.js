@@ -389,6 +389,22 @@
 
   /* ---------------- рендер ---------------- */
   const CSS = `
+  .ph{background:#fff;border:1.5px solid #c7d2fe;border-radius:14px;margin:0 0 12px;overflow:hidden}
+  .ph-r{padding:8px 11px} .ph-r+.ph-r{border-top:1px solid #e0e7ff}
+  .ph-h{display:flex;align-items:center;gap:7px;font-size:12.5px;color:#334155;min-width:0} .ph-h .sp{flex:1}
+  .ph-h b{color:#1e1b4b;white-space:nowrap} .ph-i{font-size:15px;flex:none}
+  .ph-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#3730a3;font-weight:600}
+  .ph-n{font-size:11.5px;font-weight:800;color:#4338ca;background:#eef2ff;border-radius:10px;padding:1px 7px;white-space:nowrap}
+  .ph-bar{width:56px;height:6px;border-radius:6px;background:#e2e8f0;overflow:hidden;flex:none} .ph-bar i{display:block;height:100%;background:#22c55e}
+  .ph-r .px-sb2{padding:5px 10px;font-size:12px} .ph-r .pp-chips{margin-top:6px}
+  .ph-w{background:#fffbeb;font-size:12.5px;color:#92400e;font-weight:600}
+  .uf-l{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+  .uf{display:inline-flex;align-items:stretch;border:1px solid #fca5a5;background:#fff;border-radius:10px;overflow:hidden;font-size:12px}
+  .uf.on{border-color:#dc2626;box-shadow:0 0 0 2px rgba(220,38,38,.15)}
+  .uf-t{display:flex;flex-direction:column;padding:4px 8px;line-height:1.2} .uf-t b{color:#991b1b;font-size:12.5px} .uf-t i{font-style:normal;color:#64748b;font-size:10.5px}
+  .uf button{border:0;border-left:1px solid #fee2e2;background:#fff;color:#b91c1c;font-weight:700;font-size:11.5px;padding:0 8px;cursor:pointer}
+  .uf button:hover{background:#fef2f2} .uf .uf-x{color:#94a3b8;font-size:14px;padding:0 9px} .uf .uf-x:hover{color:#b91c1c}
+  .uf.off{border-color:#e2e8f0;opacity:.75} .uf.off .uf-t b{color:#64748b} .uf.off button{color:#4f46e5;border-left-color:#e2e8f0}
   .vtabs{display:flex;gap:4px;background:#e2e8f0;padding:3px;border-radius:12px;margin-bottom:12px}
   .vtabs button{flex:1;border:0;background:transparent;border-radius:9px;padding:8px;font-weight:700;font-size:13px;color:#475569;cursor:pointer}
   .vtabs button.on{background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.12)}
@@ -630,6 +646,50 @@
       (M && (M.missing.length || M.implant.length) ? '<div class="ff"><span class="hint">формула пациента: 0 — нет зуба, И — имплантат</span></div>' : '') + hintH + '</div>';
   }
 
+  /* ---------------- шапка пациента: план · подготовка · не закончено ---------------- */
+  // Один блок вверху «Услуг»; строки — только если есть содержимое. Кнопка-чип — один путь: сценарий с зубом (и каналами).
+  let UF_SHOW = false;
+  function headH(API, LK) {
+    const P = PREP(), rows = [];
+    // 1. план лечения
+    if (PX() && !LK) { let r = ''; try { r = PX().stripRow ? PX().stripRow() : ''; } catch (e) { r = ''; } if (r) rows.push(r); }
+    // 2. подготовка
+    let W = null; try { W = prepOk() && P.where ? P.where() : null; } catch (e) { W = null; }
+    if (W) {
+      const PSEL = SS && !SS.done && Array.isArray(SS._prep) ? SS._prep : [];
+      let chips = '', pr = null; try { chips = P.strip(catOk, true, PSEL); pr = P.progress ? P.progress() : null; } catch (e) { /* */ }
+      rows.push('<div class="ph-r"><div class="ph-h"><span class="ph-i">🗂</span><b>Подготовка</b>' + (pr && pr.total ? '<span class="ph-n">' + pr.done + ' из ' + pr.total + '</span><span class="ph-bar"><i style="width:' + Math.round(100 * pr.done / pr.total) + '%"></i></span>' : '') +
+        '<span class="sp"></span><button class="link" data-prepopen="1">Открыть</button></div>' + chips + '</div>');
+    }
+    // 3. не закончено (по услугам прошлых визитов)
+    const U = P && P.unfinished ? P.unfinished(API) : { open: [], hidden: [] }, th = catOk('ther');
+    if (U.open.length || U.hidden.length) {
+      const nm = (u) => (u.k === 'endo' ? 'Эндо ' : 'Реставрация ') + API.fmtTooth(u.t);
+      const sub = (u) => (u.k === 'endo' ? 'этап от ' + u.d + (u.can ? ' · ' + u.can + ' кан.' : '') : 'временная пломба от ' + u.d);
+      const acts = (u) => !th ? '' : u.k === 'endo' ? '<button data-ufgo="' + u.id + '|recalc">Смена кальция</button><button data-ufgo="' + u.id + '|obturation">Пломбирование</button>' : '<button data-ufgo="' + u.id + '|caries">Реставрация</button>';
+      const chip = (u) => '<span class="uf' + (SS && SS._uf === u.id && !SS.done ? ' on' : '') + '"><span class="uf-t"><b>' + esc(nm(u)) + '</b><i>' + esc(sub(u)) + '</i></span>' + acts(u) + '<button class="uf-x" data-ufx="' + u.id + '" title="Лечение не продолжаем — убрать из списка (для всех врачей)">×</button></span>';
+      rows.push('<div class="ph-r"><div class="ph-h"><span class="ph-i">⏳</span><b>Не закончено</b>' + (U.open.length ? '<span class="ph-n">' + U.open.length + '</span>' : '') + '<span class="sp"></span>' +
+        (U.hidden.length ? '<button class="link" data-ufshow="1">' + (UF_SHOW ? 'скрыть убранные' : 'убрано: ' + U.hidden.length) + '</button>' : '') + '</div>' +
+        (U.open.length ? '<div class="uf-l">' + U.open.map(chip).join('') + '</div>' : '') +
+        (UF_SHOW && U.hidden.length ? '<div class="uf-l uf-h">' + U.hidden.map((u) => '<span class="uf off"><span class="uf-t"><b>' + esc(nm(u)) + '</b><i>' + esc(sub(u)) + '</i></span><button data-ufr="' + u.id + '">вернуть</button></span>').join('') + '</div>' : '') + '</div>');
+    }
+    // память скрипта ещё не в служебном плане
+    const np = P && P.memPending ? P.memPending() : 0;
+    if (np) rows.push('<div class="ph-r ph-w">⚠ Отметок не записано в служебный план: ' + np + ' <button class="link" data-memflush="1">Записать</button><span class="hint" style="display:block;margin:2px 0 0">Откроется вкладка «Планы лечения» SQNS; если служебного плана у пациента ещё нет — он создастся.</span></div>');
+    if (P && P.memAutoFlush) P.memAutoFlush(() => API.rerender());
+    return rows.length ? '<div class="ph">' + rows.join('') + '</div>' : '';
+  }
+  // «Без постоянной пломбы» в карточках зубов текущего сценария
+  function noPermTeeth() {
+    const sc = scnById(SS.scn), pr = sc && sc.params.find((x) => x.type === 'teethCards'); if (!pr) return [];
+    const E = effParams()[pr.key] || {}; return Object.keys(E).filter((t) => E[t] && E[t].noperm).sort();
+  }
+  function memOps(API, ops, okMsg) {
+    const P = PREP(); if (!P || !P.memSet) return;
+    API.rerender();
+    P.memSet(ops, false).then((r) => { if (r.ok) { if (okMsg) API.toast(okMsg, 'ok'); } else API.toast('Отметка сохранится в служебном плане позже — или нажмите «Записать» в шапке', 'warn'); API.rerender(); });
+  }
+
   // разделы, разрешённые текущему врачу (настройки врача в doctors.js)
   const catOk = (id) => { const D2 = globalThis.SQNSMZ_DOCTORS; return !D2 || D2.allowed(id); };
   function render(API) {
@@ -653,18 +713,7 @@
     let h = '';
     // план подготовки пациента: невыполненные позиции (клик — сценарий с этим зубом)
     const LK = linked();
-    if (!CTX.plan) {
-      // подготовка хранится в том же активном плане, что в плашке «Из плана», — одна общая плашка
-      let W = null, pid = null;
-      try { W = prepOk() && PREP().where ? PREP().where() : null; } catch (e) { W = null; }
-      try { pid = PX() && !LK ? PX().stripPlan() : null; } catch (e) { pid = null; }
-      const PSEL = SS && !SS.done && Array.isArray(SS._prep) ? SS._prep : [];
-      if (pid && W && !W.sys && W.id === pid) { let inner = ''; try { inner = PREP().strip(catOk, true, PSEL); } catch (e) { /* */ } try { h += PX().strip(inner); } catch (e) { /* */ } }
-      else {
-        if (PX() && !LK) { try { h += PX().strip(); } catch (e) { /* */ } }
-        if (prepOk()) { try { h += PREP().strip(catOk, false, PSEL); } catch (e) { /* */ } }
-      }
-    }
+    if (!CTX.plan) h += headH(API, LK);
     if (LK) { try { h += PX().banner(LK, API); } catch (e) { /* */ } }
     // выбор сценария: разделы → список шаблонов (подгруппы — sub)
     if (OPEN_CAT === undefined) OPEN_CAT = sc ? sc.cat : null;
@@ -686,6 +735,7 @@
       h += '<div class="sec"><div class="card done"><b>Добавлено в визит: ' + SS.done.length + '</b>' +
         (SS.lk ? '<div class="hint" style="margin:4px 0 0">Привязано к плану «' + esc(SS.lk.plan || '') + '»: ' + SS.lk.n + (SS.lk.extra ? (SS.lk.prep ? ' · вне плана лечения: ' : ' · сверх плана: ') + SS.lk.extra : '') + '. Отметка «оказано» появится в плане после сохранения визита.</div>' : '') +
         (SS.fText && SS.fText.length ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">Внесено в зубную формулу</div>' + fDiffH(SS.fText) + '</div>' : '') + tblNote(SS) + prepDoneH() +
+        (SS.np && SS.np.length ? '<div class="hint" style="margin:6px 0 0">Без постоянной пломбы: ' + esc(SS.np.map(API.fmtTooth).join(', ')) + ' — в «Не закончено» не появится.</div>' : '') +
         '<div class="hint" style="margin:6px 0 0">Проверьте строки услуг' + (SS.fText && SS.fText.length ? ' и формулу' : '') + ' и нажмите «Сохранить» в визите. Дневник теперь можно заполнить по этим услугам.</div>' +
         '</div></div>';
     }
@@ -768,6 +818,20 @@
     on('[data-sfon]', 'click', () => { SS.fon = !SS.fon; API.rerender(); });
     on('[data-spon]', 'click', () => { SS.pon = !SS.pon; API.rerender(); });
     on('[data-prepopen]', 'click', () => { if (API.openPrep) API.openPrep(); });
+    // незаконченное лечение: сценарий с зубом (и каналами); × — убрать для всех (память в служебном плане)
+    on('[data-ufgo]', 'click', (e) => {
+      const [k, t, scn] = e.currentTarget.dataset.ufgo.split('|'); if (!scnById(scn)) return;
+      const U = PREP().unfinished(API), u = U.open.concat(U.hidden).find((x) => x.id === k + '|' + t);
+      SS = fresh(scn); SS.teeth = [t]; SS._uf = k + '|' + t; autoParams(SS);
+      const ck = canalsKey(scnById(scn)); if (ck && u && u.can) { SS.params[ck][t] = u.can; SS.ctouched[t] = 1; autoParams(SS); }
+      const pc = scnById(scn).params.find((x) => x.type === 'teethCards'), c = pc && SS.params[pc.key] && SS.params[pc.key][t];
+      if (c && k === 'rest' && 'tempOff' in c) c.tempOff = true;   // реставрация после временной — временную снять
+      lsSet(SS.scn); OPEN_CAT = 'ther'; LINK = null; API.rerender();
+    });
+    on('[data-ufx]', 'click', (e) => memOps(API, [{ k: e.currentTarget.dataset.ufx, d: PREP().todayIso() }], 'Убрано из «Не закончено»'));
+    on('[data-ufr]', 'click', (e) => memOps(API, [{ k: e.currentTarget.dataset.ufr, d: null }], 'Возвращено в «Не закончено»'));
+    on('[data-ufshow]', 'click', () => { UF_SHOW = !UF_SHOW; API.rerender(); });
+    on('[data-memflush]', 'click', () => { const P = PREP(); if (!P) return; P.memSet([], true).then((r) => { API.toast(r.ok ? 'Записано в служебный план' : 'Не записалось: ' + (r.error || 'попробуйте ещё раз'), r.ok ? 'ok' : 'bad'); API.rerender(); }); });
     on('[data-prepgo]', 'click', (e) => {   // позиция плана подготовки → сценарий с этим зубом
       const id = e.currentTarget.dataset.prepgo, st0 = fStates(API);
       const g = PREP() && PREP().goto(id, st0); if (!g || !scnById(g.scn)) return;
@@ -893,6 +957,9 @@
         if (a.item) { PX().link(NEW, a.item, LK); nLink++; } else if (LK) nExtra++;
       }
       SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null; SS.tbl = null;
+      // «Без постоянной пломбы»: эти зубы не появятся в «Не закончено» (отметка — в служебном плане, для всех ПК)
+      SS.np = noPermTeeth();
+      if (SS.np.length && PREP() && PREP().memSet) PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: PREP().todayIso() })), false).then(() => API.rerender());
       // зубная формула — только если все услуги добавились
       let fMsg = '';
       SS.fch = null; SS.fText = null;
@@ -929,7 +996,8 @@
       catch (e) { fMsg = '. Формулу вернуть не удалось — проверьте её вручную'; }
     }
     if (SS.pmark && SS.pmark.marks && prepOk()) { const pm = SS.pmark; PREP().unmark(pm).then(() => API.toast('Отметки плана подготовки сняты', 'ok')).catch((e) => API.toast('План подготовки: снимите отметки вручную (' + ((e && e.message) || e) + ')', 'warn')); }
-    SS.done = null; SS.fch = null; SS.fText = null; SS.pmark = null; API.rebuild(); API.rerender(); API.toast('Добавленные строки удалены' + fMsg, 'ok');
+    if (SS.np && SS.np.length && PREP() && PREP().memSet) PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: null })), false);
+    SS.done = null; SS.fch = null; SS.fText = null; SS.pmark = null; SS.np = null; API.rebuild(); API.rerender(); API.toast('Добавленные строки удалены' + fMsg, 'ok');
   }
 
   /* ---------------- для вкладки «План» (plan.js) ---------------- */

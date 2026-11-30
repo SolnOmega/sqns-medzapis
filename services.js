@@ -234,6 +234,9 @@
     tmat: (show) => ({ key: 'tmat', label: 'Временная пломба', type: 'seg', options: [opt('22', 'Обычная'), opt('23', 'Светоотверждаемая'), opt('24', 'СИЦ')], default: '22', show }),
     obtur: (show) => ({ key: 'obtur', label: 'Пломбирование каналов', type: 'toggle', default: true, show }),
     resto: (show) => ({ key: 'resto', label: 'Пломба', type: 'seg', options: [opt('perm', 'Постоянная'), opt('temp', 'Временная')], default: 'perm', show }),
+    // временная пломба после пломбирования каналов, постоянной не будет (под ортопедию / не продолжаем): зуб не попадёт
+    // в «Не закончено» шапки «Услуг» (отметка — в служебном плане пациента). На услуги не влияет.
+    noperm: (show) => ({ key: 'noperm', label: 'Без постоянной пломбы', type: 'toggle', default: false, show }),
     rare: [
       { key: 'wall', label: 'Восстановление стенки зуба', type: 'toggle', default: false, adv: true },
       { key: 'usFrag', label: 'УЗ-извлечение фрагмента инструмента', type: 'toggle', default: false, adv: true },
@@ -253,6 +256,7 @@
       f.obtur(obt),
       f.resto(obt),
       f.tmat((c) => ca(c) || (obt(c) && c.resto === 'temp')),
+      f.noperm((c) => obt(c) && c.resto === 'temp'),
       ...permFields((c) => obt(c) && c.resto === 'perm'),
     ];
   };
@@ -629,6 +633,7 @@
           { key: 'h2', label: 'Пломба', type: 'heading' },
           { key: 'resto', label: '', type: 'seg', wide: true, options: [opt('perm', 'Постоянная'), opt('temp', 'Временная')], default: 'perm' },
           f.tmat((c) => c.resto === 'temp'),
+          f.noperm((c) => c.resto === 'temp'),
           ...permFields((c) => c.resto === 'perm'),
         ] },
       ],

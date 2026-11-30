@@ -584,6 +584,14 @@
     if (!inner) return '<div class="px-strip">' + row + '</div>';
     return '<div class="px-strip"><div style="flex:1;min-width:0">' + row + '<div class="px-pp"><div class="px-pph">🗂 Подготовка<span class="sp"></span><button class="link" data-prepopen="1">Открыть</button></div>' + inner + '</div></div></div>';
   }
+  // строка «План» общей шапки пациента во вкладке «Услуги»
+  function stripRow() {
+    const tab = ensure(); if (!tab) return '';
+    const L = plansOf(tab); if (!L.length) return '';
+    const act = L.filter((p) => +p.applied);
+    const t = act.length === 1 ? '«' + (act[0].title || 'без названия') + '»' : act.length ? 'активных: ' + act.length : 'планов: ' + L.length + ', активного нет';
+    return '<div class="ph-r"><div class="ph-h"><span class="ph-i">📋</span><b>План</b><span class="ph-t" title="' + esc(t) + '">' + esc(t) + '</span><span class="sp"></span><button class="px-sb2" data-pxopen="1">Из плана ▸</button></div></div>';
+  }
   // id активного плана в плашке (если он один)
   function stripPlan() { const tab = ensure(), act = plansOf(tab).filter((p) => +p.applied); return act.length === 1 ? act[0].id : null; }
   // позиция плана подготовки, которая хранится в плане лечения: строки привязываются к любому этапу этого плана
@@ -777,6 +785,6 @@
 
   // смена визита (engine.js): добавленное в прошлый визит отменять уже нельзя
   function reset() { if (X && !X.busy) { X.done = null; X.sel = {}; X.error = ''; X.on = false; } }
-  globalThis.SQNSMZ_PLANEXEC = { css: CSS, reset, strip, stripPlan, prepLink, prepBlock, active, open, render, bind, banner, preview, allocate, link: linkLine,
+  globalThis.SQNSMZ_PLANEXEC = { css: CSS, reset, strip, stripRow, stripPlan, prepLink, prepBlock, active, open, render, bind, banner, preview, allocate, link: linkLine,
     _test: { state: () => X, reset: () => { X = null; }, snap, chosen: () => chosen(), groupsOf, allocSync } };
 })();

@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.19.5';
+  const ENGINE_VERSION = '1.19.6';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -556,11 +556,13 @@
   .di.doc .cv{font-size:11px;opacity:.85}
   .di.warn{--c:#f59e0b} .di.gray{--c:#94a3b8}
   .di .nd{position:absolute;left:6px;top:6px;width:9px;height:9px;border-radius:50%;background:#ef4444;border:2px solid #fff}
-  .alrpin{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483000;display:none}
-  .alrpin.show{display:block}
+  .alrpin{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483000;display:none;gap:6px}
+  .alrpin.show{display:flex}
+  .alrpin .pi{position:relative}
   .alrpin .ai{width:26px;height:26px;border-radius:50%;background:#dc2626;color:#fff;font-size:14px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(220,38,38,.45);cursor:default}
+  .alrpin .pi.al .ai{background:#ea580c;box-shadow:0 2px 8px rgba(234,88,12,.45)}
   .alrpin .at{display:none;position:absolute;top:32px;left:50%;transform:translateX(-50%);white-space:nowrap;background:#7f1d1d;color:#fff;font-size:12.5px;font-weight:700;padding:7px 11px;border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.3)}
-  .alrpin:hover .at{display:block}
+  .alrpin .pi:hover .at{display:block}
   .alrb{display:flex;align-items:flex-start;gap:8px;background:#fef2f2;border:1.5px solid #f87171;color:#991b1b;border-radius:12px;padding:8px 11px;margin:0 0 12px;font-size:12.5px;font-weight:700;line-height:1.4}
   .alrb .ai{flex:none;width:20px;height:20px;border-radius:50%;background:#dc2626;color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center}
   .lock{position:fixed;inset:0;z-index:2147483003;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center}
@@ -916,10 +918,12 @@
   function alertBar() { const t = alertText(alertsNow()); return t ? '<div class="alrb"><span class="ai">!</span><span>' + esc(t) + '</span></div>' : ''; }
   function renderAlertPin() {
     const el = root && root.getElementById('alrpin'); if (!el) return;
-    const t = document.querySelector('[ng-controller="VisitFormController"], [ng-controller="TreatmentPlanTab"], [ng-controller="ClientMedicalCardFormController"]') ? alertText(alertsNow()) : '';
+    // «А» — аллергии, «!» — инфекции; текст — только при наведении
+    const a = document.querySelector('[ng-controller="VisitFormController"], [ng-controller="TreatmentPlanTab"], [ng-controller="ClientMedicalCardFormController"]') ? alertsNow() : null;
+    const al = a && a.al.length ? 'Аллергия: ' + a.al.join(', ') : '', inf = a && a.inf.length ? a.inf.join(', ') : '', t = al + '|' + inf;
     if (t === ALR.txt) return;
-    ALR.txt = t; el.classList.toggle('show', !!t);
-    el.innerHTML = t ? '<div class="ai">!</div><div class="at">' + esc(t) + '</div>' : '';
+    ALR.txt = t; el.classList.toggle('show', !!(al || inf));
+    el.innerHTML = (al ? '<div class="pi al"><div class="ai">А</div><div class="at">' + esc(al) + '</div></div>' : '') + (inf ? '<div class="pi"><div class="ai">!</div><div class="at">' + esc(inf) + '</div></div>' : '');
   }
   SVC_API.alerts = () => alertsNow();
   SVC_API.openFormula = () => { if (PRIMV()) { VIEW = 'fview'; render(); } };

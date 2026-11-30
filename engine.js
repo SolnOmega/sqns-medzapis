@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.19.8';
+  const ENGINE_VERSION = '1.20.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -775,7 +775,7 @@
     if (k === 'plan' && PLANV()) {
       const a = document.querySelector('a[href="#treatmentPlan"]');
       if (!a) { toast('Откройте карточку пациента', 'warn'); return; }
-      if (isOpen && VIEW === 'plan') closePanel(); else { if (a.parentElement && !a.parentElement.classList.contains('ui-state-active')) a.click(); openPanel('plan'); }
+      if (isOpen && VIEW === 'plan') closePanel(); else { if (a.parentElement && !a.parentElement.classList.contains('ui-state-active')) { PLAN_FROM = tabsApi() ? tabsApi().now() : null; a.click(); } openPanel('plan'); }
       return;
     }
     if (k === 'plan') {   // plan.js не загружен — открываем «Планы лечения» в карточке пациента
@@ -1164,8 +1164,18 @@
     histFilter(P);
   }
 
+  // «План» сам открывает вкладку «Планы лечения» SQNS; ушли из «Плана» в «Услуги» / «Медзапись» / «Первичный приём» — вернуть вкладку, с которой пришли (визит)
+  let PLAN_FROM = null;
+  const tabsApi = () => (globalThis.SQNSMZ_SVCVIEW || {}).tabs;
+  function planTabBack() {
+    if (!PLAN_FROM || VIEW === 'plan' || VIEW === 'print') return;
+    const h = PLAN_FROM; PLAN_FROM = null;
+    if (!['svc', 'diary', 'prim', 'fview'].includes(VIEW)) return;
+    const T = tabsApi(); if (T && T.now() === '#treatmentPlan') T.go(h);
+  }
   function render() {
     const P = root.getElementById('panel'); const ctx = getCtx();
+    planTabBack();
     if (!S) buildInitialState();
     if (VIEW !== 'prim' && VIEW !== 'fview' && PRIMV()) PRIMV().leave();
     if ((VIEW === 'prim' || VIEW === 'fview') && PRIMV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); renderPrim(P, VIEW === 'fview' ? 'formula' : 'prim'); return; }

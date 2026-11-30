@@ -62,6 +62,8 @@
   // MODE — какая вкладка рисуется: 'prim' — «Первичный приём» (формула + поля «Анамнеза»), 'formula' — «Зубная формула»
   // (текущая формула: смотреть, менять, печатать; поля «Анамнеза» не трогаются). REFILL — «Первичный приём» открыт на правку
   let MODE = 'prim', REFILL = false;
+  // вкладка «Зубная формула»: по умолчанию — просмотр (схема, описание, печать); правка кистями — по кнопке «Редактировать»
+  let FEDIT = false;
   const get = (t) => (F.t[t] = F.t[t] || blank());
   const peek = (t) => (F && F.t[t]) || blank();
   const hasFix = (x) => !!(x.cons && (x.cons.k === 'crown' || x.cons.k === 'pont'));
@@ -161,7 +163,7 @@
     if (n.cl && !F.cl && fresh()) return true;
     return false;
   }
-  function reset() { F = null; DONE = null; REFILL = false; H = { past: [], fut: [] }; MENU = null; DRAG = null; WIPE = null; FS = {}; }
+  function reset() { F = null; DONE = null; REFILL = false; FEDIT = false; H = { past: [], fut: [] }; MENU = null; DRAG = null; WIPE = null; FS = {}; }
   function guard() { if (!BUSY && stale()) reset(); }
 
   // Материал коронки и вид штифта, поставленные из «Услуг» / «Из плана»: в формуле SQNS для них места нет, их место —
@@ -655,6 +657,29 @@
   // неподвижная схема (план, печать): без точек «изменено» и без кружков-перемычек
   const staticSvg = (M) => withModel(M, () => TD.map({ view: (t) => Object.assign(view(t), { chg: false }), linked: (a, b) => !!F.links[lk(a, b)], cls: 'omap pmap', attr: 'data-pt',
     labels: (t) => esc(letters(F.t[t], false)) }));
+  // схема формулы пациента для других вкладок (подготовка): рисунок не редактируется, клик — по атрибуту o.attr,
+  // подписи и подсветка зубов — свои (o.labels, o.gcls)
+  const mapSvg = (M, o) => withModel(M, () => TD.map({ view: (t) => Object.assign(view(t), { chg: false }), linked: (a, b) => !!F.links[lk(a, b)],
+    cls: 'omap ' + (o.cls || ''), attr: o.attr || 'data-pt', labels: o.labels || null, gcls: o.gcls || null }));
+  const MCACHE = new WeakMap();
+  // модель формулы пациента по JSON формулы страницы (запоминается по объекту формулы)
+  function modelOfPage(pg) {
+    const j = pg && pg.formula; if (!j || typeof j !== 'object') return null;
+    const tb = anamTable(), c = MCACHE.get(j);
+    if (c && c.tb === tb) return c.M;
+    const M = modelFromJson(j, tb); MCACHE.set(j, { tb, M }); return M;
+  }
+  // легенда для панели: только обозначения, которые есть на схеме
+  function legendHtml(keys) {
+    const C2 = TD.COL, it = (bg, bd, l, r) => '<span><i style="background:' + bg + ';border-color:' + bd + (r ? ';border-radius:50%' : '') + '"></i>' + l + '</span>';
+    const ALL_IT = [['zr', it(C2.zr[0], C2.zr[1], 'цирконий')], ['em', it(C2.em[0], C2.em[1], 'керамика')], ['mk', it(C2.mk[0], '#475569', 'МК')], ['metal', it(C2.metal[0], C2.metal[1], 'металл')],
+      ['plast', it(C2.plast[0], C2.plast[1], 'пластмасса')], ['stamp', it(C2.stamp[0], C2.stamp[1], 'штампованная')], ['ex', it(C2.ex[0], C2.ex[1], 'коронка (материал не указан)')],
+      ['postMet', it(C2.postMet[0], C2.postMet[1], 'металлический штифт')], ['postFib', it(C2.postFib[0], C2.postFib[1], 'стекловолоконный штифт')], ['postGen', it(C2.postGen[0], C2.postGen[1], 'штифт')],
+      ['impl', it(C2.impl[0], C2.impl[1], 'имплантат')], ['fill', it(C2.fill[0], C2.fill[1], 'пломба')], ['car', it(C2.car, C2.car, 'кариес', 1)],
+      ['pulp', it(C2.pulp, '#7f1d1d', 'пульпит', 1)], ['perio', it('#fff', C2.perio, 'периодонтит', 1)], ['endo', it(C2.endo, C2.endo, 'каналы запломбированы')], ['temp', it('#fff', '#475569', 'временная (пунктир)')], ['base', it(C2.base[0], C2.base[1], 'съёмный протез')]];
+    const use = ALL_IT.filter(([k]) => (keys || []).includes(k));
+    return use.length ? '<div class="oleg">' + use.map((x) => x[1]).join('') + '</div>' : '';
+  }
   // условные обозначения, которые реально есть на схеме (для легенды печати плана): группы цвета и отметки
   const legendKeysOf = (M) => withModel(M, () => {
     const K = new Set();
@@ -755,6 +780,7 @@
         }
       }
       DONE = { fch, comp, prevA, s, base: clone(F.base), baseLinks: clone(F.baseLinks), fText: comp && j && fch.length ? fx.changesText(j, fch, API) : [] };
+      if (MODE === 'formula') FEDIT = false;
       F.base = clone(F.t); F.baseLinks = clone(F.links);
       FIELDS.forEach((f) => { const st = FS[f.k]; st.orig = fieldVal(f); });
       API.toast((res.f ? 'Формула: изменений ' + res.f + '. ' : '') + (res.a ? '«Анамнез» сохранён. ' : '') + (res.f ? 'Сохраните визит.' : '') + (res.msg.length ? ' ' + res.msg.join('; ') : ''), res.msg.length ? 'warn' : 'ok');
@@ -782,6 +808,7 @@
       F.base = DONE.base; F.baseLinks = DONE.baseLinks;
       const A = anamData(); FIELDS.forEach((f) => { FS[f.k].orig = A && A[f.k] != null ? String(A[f.k]) : ''; });
       DONE = null;
+      if (MODE === 'formula' && !FEDIT) { F.t = clone(F.base); F.links = clone(F.baseLinks); }
       API.toast('Запись отменена' + (msg.length ? ': ' + msg.join('; ') : ''), msg.length ? 'warn' : 'ok');
     } catch (e) { API.toast('Ошибка: ' + ((e && e.message) || e), 'bad'); }
     BUSY = false; API.rerender();
@@ -871,6 +898,7 @@
     guard();
     if (!F) load(API);
     if (MODE === 'prim' && !REFILL && !DONE && filled()) return renderPrimView(API);
+    if (MODE === 'formula' && !FEDIT) return renderFormulaView(API);
     let h = '';
     const fx = FXo(), comp = fx && fx.fComp(), hasVisit = !!document.querySelector('[ng-controller="VisitFormController"]');
     const iss = [];
@@ -910,8 +938,26 @@
     if (MODE === 'prim' && REFILL) h = '<div class="sec"><div class="card pp-pend"><b>Перезаполнение первичного приёма</b><div class="hint" style="margin:4px 0 0">Поля «Анамнеза» и формула — как при первом приёме. <button class="link" data-fview="1">Отмена — к просмотру</button></div></div></div>' + h;
     const nothing = !ch.length && !C.fields.length && !C.cells.length;
     const foot = (DONE ? '<div class="ftnote">✓ Записано. Формулу сохраните кнопкой «Сохранить» в визите; «Анамнез» уже сохранён.</div><button class="btn sec2" id="fundo"' + (BUSY ? ' disabled' : '') + '>↶ Отменить запись</button>' : '') +
-      (MODE === 'formula' && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) && F.src.j ? '<button class="btn sec2" id="fprint" title="Печать зубной формулы">🖨 Печать</button>' : '') +
+      (MODE === 'formula' ? (() => { const ed = changedTeeth().length > 0 || JSON.stringify(F.links || {}) !== JSON.stringify(F.baseLinks || {});
+        return '<button class="btn sec2" id="fviewb" title="' + (ed ? 'Изменения на схеме не записаны — они сбросятся' : 'Вернуться к просмотру') + '">' + (ed ? '✕ Отменить правку' : '← К просмотру') + '</button>'; })() : '') +
       '<button class="btn pri" id="fwrite"' + (BUSY || nothing || !F.src.j ? ' disabled' : '') + '>' + (BUSY ? 'Записываю…' : nothing ? 'Изменений нет' : MODE === 'formula' ? 'Записать в формулу' : 'Записать в формулу и «Анамнез»') + '</button>';
+    return { body: h, foot };
+  }
+  // «Зубная формула» — просмотр: схема формулы пациента, описание, легенда; печать и «Редактировать» — в подвале
+  function renderFormulaView(API) {
+    const fx = FXo(), comp = fx && fx.fComp();
+    let h = '';
+    if (!F.src.j) return { body: '<div class="sec"><div class="iss"><div class="bad">⛔ Зубная формула пациента не найдена — откройте карточку пациента с визитом</div></div></div>', foot: '' };
+    const M = { t: F.t, links: F.links };
+    h += '<div class="sec"><div class="card"><div class="fwrap">' + staticSvg(M) + '</div>' + legendHtml(legendKeysOf(M)) +
+      '<div class="fdescr">' + esc(descr() || 'В формуле нет отметок.') + '</div></div></div>';
+    if (DONE) h = '<div class="sec"><div class="card pp-pend"><b>✓ Изменения внесены в формулу</b>' + (DONE.fText && DONE.fText.length ? '<div class="fdiff" style="margin-top:6px">' + fx.fDiffH(DONE.fText) + '</div>' : '') +
+      '<div class="hint" style="margin:6px 0 0">Формула сохранится вместе с визитом — нажмите «Сохранить» в визите.</div></div></div>' + h;
+    const canPrint = globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print'));
+    const foot = (DONE ? '<button class="btn sec2" id="fundo"' + (BUSY ? ' disabled' : '') + '>↶ Отменить запись</button>' : '') + '<span style="flex:1"></span>' +
+      (canPrint ? '<button class="btn sec2" id="fprint" title="Печать зубной формулы">🖨 Печать</button>' : '') +
+      '<button class="btn pri" id="fedit"' + (comp ? '' : ' title="Визит не открыт — изменения можно будет только посмотреть"') + '>✎ Редактировать</button>';
+    void API;
     return { body: h, foot };
   }
   // «Первичный приём» после заполнения: только просмотр — схема и поля «Анамнеза» текстом; «Перезаполнить» — правка как раньше
@@ -1025,6 +1071,8 @@
     const w = P.querySelector('#fwrite'); if (w) w.onclick = () => doWrite(API);
     const u = P.querySelector('#fundo'); if (u) u.onclick = () => doUndo(API);
     const pr = P.querySelector('#fprint'); if (pr) pr.onclick = () => printNow(API);
+    const fe = P.querySelector('#fedit'); if (fe) fe.onclick = () => { FEDIT = true; MENU = null; API.rerender(); };
+    const fv = P.querySelector('#fviewb'); if (fv) fv.onclick = () => { F.t = clone(F.base); F.links = clone(F.baseLinks); F.anchor = null; MENU = null; WIPE = null; FEDIT = false; API.rerender(); };
     const rf = P.querySelector('#frefill'); if (rf) rf.onclick = () => { REFILL = true; API.rerender(); };
     on('[data-fview]', 'click', () => { REFILL = false; reload(API); API.rerender(); });
     const fo = P.querySelector('#fformula'); if (fo) fo.onclick = () => { if (API.openFormula) API.openFormula(); };
@@ -1037,7 +1085,7 @@
   }
   // вход на вкладку: формулу читаем заново (если ничего не правили)
   function leave() { MENU = null; DRAG = null; WIPE = null; }
-  function reload(API) { F = null; REFILL = false; load(API); }
+  function reload(API) { F = null; REFILL = false; FEDIT = false; load(API); }
   const fresh = () => !F || (!changedTeeth().length && !DONE && !H.past.length);
 
   const CSS = `
@@ -1059,6 +1107,7 @@
   .fwb{display:flex;justify-content:flex-end;gap:6px;margin-top:8px} .fwb .btn{flex:none;padding:7px 12px}
   .btn.dang{background:#dc2626;color:#fff;border-color:#dc2626}
   .fal .chip.alr{background:#fee2e2;border-color:#f87171;color:#991b1b;font-weight:800}
+  .fdescr{margin:8px 2px 0;font-size:12.5px;line-height:1.5;color:#1e293b}
   .flegd{margin-top:6px} .flegd summary{font-size:11.5px;color:#4f46e5;cursor:pointer;font-weight:600}
   `;
 
@@ -1069,7 +1118,7 @@
     // перед сборкой медзаписи: другой пациент / визит — сброс; без правки на вкладке — формула перечитается при обращении
     sync: () => { guard(); if (F && fresh() && !BUSY && !Object.keys(FS).some((k) => FS[k] && (FS[k].src === 'user' || FS[k].src === 'chips'))) F = null; },
     descr: () => (F ? descr() : ''), diags: () => diags(), forDiary,
-    modelFromJson, staticSvg, legendKeysOf, anamTable, current,
+    modelFromJson, staticSvg, mapSvg, modelOfPage, legendHtml, legendKeysOf, anamTable, current,
     descrOf: (M) => withModel(M, descr), tableOf: (M) => withModel(M, tableHtml), diagOf: (M) => withModel(M, diagText), letters: (t, full) => (F ? letters(F.t[t], full, t) : ''), LEGEND_TXT, colOf,
     _test: { detect, toggleIn, ALG, INF, pendOf, pendAdd, whoNow, model: () => F, setBrush, setRoot, clickTooth, allOps, opsFor, fromStates, fromCell, letters, descr, diagText, anamChanges, tableRow, FS: () => FS, load },
   };

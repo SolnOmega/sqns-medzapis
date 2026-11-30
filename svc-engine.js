@@ -108,7 +108,28 @@
   async function showVisitTab() {
     const a = document.querySelector('a[href="#caseHistory"]');
     if (a && a.parentElement && !a.parentElement.classList.contains('ui-state-active')) { a.click(); await sleep(600); }
+    if (TH.n) TH.home = '#caseHistory';   // работа с визитом — вернуться потом сюда
   }
+  /* ---------------- вкладки карточки SQNS (jQuery UI Tabs): перейти для записи и вернуть врача на его вкладку ---------------- */
+  const tabsUl = () => { const a = document.querySelector('a[href="#caseHistory"]') || document.querySelector('a[href="#treatmentPlan"]'); return a && a.closest('ul'); };
+  function tabNow() { const ul = tabsUl(), a = ul && ul.querySelector('li.ui-state-active > a, li.ui-tabs-active > a'); return a ? a.getAttribute('href') : null; }
+  const tabHref = (re) => { const ul = tabsUl(), a = ul && [...ul.querySelectorAll('a[href^="#"]')].find((x) => re.test(x.textContent || '')); return a ? a.getAttribute('href') : null; };
+  async function tabGo(href) {
+    if (!href) return false; if (tabNow() === href) return true;
+    const ul = tabsUl(), a = ul && [...ul.querySelectorAll('a')].find((x) => x.getAttribute('href') === href); if (!a) return false;
+    a.click();
+    for (let i = 0; i < 24 && tabNow() !== href; i++) await sleep(50);
+    await sleep(200); return tabNow() === href;
+  }
+  // запись, которой нужна другая вкладка: первая из идущих подряд запоминает вкладку врача, последняя — возвращает на неё
+  const TH = { n: 0, home: null };
+  async function tabHold(fn) {
+    if (!TH.n) TH.home = tabNow();
+    TH.n++;
+    try { return await fn(); }
+    finally { TH.n--; if (!TH.n && TH.home && tabNow() !== TH.home) { const h = TH.home; TH.home = null; try { await tabGo(h); } catch (e) { /* */ } } }
+  }
+  const TABS = { now: tabNow, go: tabGo, href: tabHref, hold: tabHold };
   async function addOne(vf, line, rec) {
     let NEW = null;
     vf.addItem('service', (it) => { NEW = it; });
@@ -268,7 +289,7 @@
     if (m.busy) return '<div class="fdiff" style="margin-top:8px"><div class="flbl">План подготовки</div><div class="hint">⏳ Отмечаю…</div></div>';
     const L = (m.marks || []).map((x) => '<div class="fdr"><span class="fon">' + (x.st === 'done' ? '✓' : '◐') + '</span><span>' + esc(x.text) + (x.st === 'prog' ? ' — в процессе' : '') + '</span></div>').join('');
     return '<div class="fdiff" style="margin-top:8px"><div class="flbl">' + (m.ok ? 'Отмечено в плане подготовки' : 'План подготовки: отметки не записаны') + '</div>' + L +
-      (m.ok ? '' : '<div class="hint" style="margin:4px 0 0">Форма плана SQNS не открылась без смены вкладки. После сохранения визита откройте «Подготовку» и нажмите «Записать отметки».</div>') + '</div>';
+      (m.ok ? '' : '<div class="hint" style="margin:4px 0 0">' + esc(m.error || 'План SQNS не открылся') + '. Отметки ждут во вкладке «Подготовка» — кнопка «Записать отметки».</div>') + '</div>';
   }
 
   /* ---------------- состояние вкладки ---------------- */
@@ -676,7 +697,7 @@
     }
     // память скрипта ещё не в служебном плане
     const np = P && P.memPending ? P.memPending() : 0;
-    if (np) rows.push('<div class="ph-r ph-w">⚠ Отметок не записано в служебный план: ' + np + ' <button class="link" data-memflush="1">Записать</button><span class="hint" style="display:block;margin:2px 0 0">Откроется вкладка «Планы лечения» SQNS; если служебного плана у пациента ещё нет — он создастся.</span></div>');
+    if (np) rows.push('<div class="ph-r ph-w">⚠ Отметок не записано в служебный план: ' + np + ' <button class="link" data-memflush="1">Записать</button><span class="hint" style="display:block;margin:2px 0 0">Сразу записать не получилось; скрипт повторяет сам раз в 30 с.</span></div>');
     if (P && P.memAutoFlush) P.memAutoFlush(() => API.rerender());
     return rows.length ? '<div class="ph">' + rows.join('') + '</div>' : '';
   }
@@ -688,7 +709,7 @@
   function memOps(API, ops, okMsg) {
     const P = PREP(); if (!P || !P.memSet) return;
     API.rerender();
-    P.memSet(ops, false).then((r) => { if (r.ok) { if (okMsg) API.toast(okMsg, 'ok'); } else API.toast('Отметка сохранится в служебном плане позже — или нажмите «Записать» в шапке', 'warn'); API.rerender(); });
+    P.memSet(ops, true).then((r) => { if (r.ok) { if (okMsg) API.toast(okMsg, 'ok'); } else API.toast('Служебный план: ' + (r.error || 'не записано') + ' — скрипт повторит сам', 'warn'); API.rerender(); });
   }
 
   // разделы, разрешённые текущему врачу (настройки врача в doctors.js)
@@ -960,7 +981,7 @@
       SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null; SS.tbl = null;
       // «Без постоянной пломбы»: эти зубы не появятся в «Не закончено» (отметка — в служебном плане, для всех ПК)
       SS.np = noPermTeeth();
-      if (SS.np.length && PREP() && PREP().memSet) PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: PREP().todayIso() })), false).then(() => API.rerender());
+      if (SS.np.length && PREP() && PREP().memSet) PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: PREP().todayIso() })), true).then(() => API.rerender());
       // зубная формула — только если все услуги добавились
       let fMsg = '';
       SS.fch = null; SS.fText = null;
@@ -997,7 +1018,7 @@
       catch (e) { fMsg = '. Формулу вернуть не удалось — проверьте её вручную'; }
     }
     if (SS.pmark && SS.pmark.marks && prepOk()) { const pm = SS.pmark; PREP().unmark(pm).then(() => API.toast('Отметки плана подготовки сняты', 'ok')).catch((e) => API.toast('План подготовки: снимите отметки вручную (' + ((e && e.message) || e) + ')', 'warn')); }
-    if (SS.np && SS.np.length && PREP() && PREP().memSet) PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: null })), false);
+    if (SS.np && SS.np.length && PREP() && PREP().memSet) PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: null })), true);
     SS.done = null; SS.fch = null; SS.fText = null; SS.pmark = null; SS.np = null; API.rebuild(); API.rerender(); API.toast('Добавленные строки удалены' + fMsg, 'ok');
   }
 
@@ -1051,5 +1072,5 @@
     if (CTX.plan) { if (VISIT && VISIT.SS && !VISIT.SS.busy) VISIT.SS = fresh(VISIT.SS.scn); return; }   // открыт «План»: сбросить отложенное состояние «Услуг»
     if (SS && !SS.busy) SS = fresh(SS.scn);
   }
-  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, reset, plan: PLAN, fx: FX, visit: VISIT_API, scnOf, tableSync, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
+  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, reset, plan: PLAN, fx: FX, visit: VISIT_API, tabs: TABS, scnOf, tableSync, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
 })();

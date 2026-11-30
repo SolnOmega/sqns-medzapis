@@ -170,7 +170,7 @@
       if (!(fs && getF(fs) && getF(fs).id === plan.id)) { tab.selectTreatmentPlan(plan.__id__); applyRoot(tab); }
       return waitItems(plan.id, ms);
     };
-    let fs = await tryOpen(2000);
+    let fs = await tryOpen(allowSwitch ? 700 : 2000);   // можно перейти на вкладку планов — долго не ждём
     if (!fs && allowSwitch) { await showPlanTab(); fs = await tryOpen(9000); }
     if (!fs) throw new Error(NOFORM);
     return fs;
@@ -240,10 +240,16 @@
   }
   // запись: план с подготовкой (opt.plan, иначе тот, где она уже есть; opt.sys — создать служебный) →
   // свежий рецепт с сервера → изменение mut(R) → строка подготовки в комментарии (рецепт плана и прочее не трогаем) → сохранить
-  let BUSYW = false;
-  async function write(mut, opt) {
+  // Записи идут по очереди (отметки подготовки и память после «Добавить в визит» не мешают друг другу). Если нужна
+  // вкладка «Планы лечения», скрипт переходит туда сам и после записи возвращает врача на его вкладку (визит).
+  let BUSYW = false, QW = Promise.resolve();
+  const TABS = () => (globalThis.SQNSMZ_SVCVIEW || {}).tabs;
+  function write(mut, opt) {
+    const go = () => (TABS() ? TABS().hold(() => write0(mut, opt)) : write0(mut, opt));
+    const r = QW.then(go, go); QW = r.catch(() => {}); return r;
+  }
+  async function write0(mut, opt) {
     opt = opt || {};
-    if (BUSYW) throw new Error('Предыдущая запись плана подготовки ещё идёт');
     BUSYW = true;
     try {
       const tab = tabScope(); if (!tab) throw new Error('Откройте карточку пациента');
@@ -317,7 +323,7 @@
     const tab = tabScope(), client = tab && clientOf(tab);
     const pg = API && API.page && API.page(), d = dmy(pg && pg.visitDate), who = await me();
     const marks = list.map((m) => Object.assign({}, m, { d, by: who.n }));
-    try { await write((R) => applyMarks(R, marks), { allowSwitch: false }); return { ok: true, marks }; }
+    try { await write((R) => applyMarks(R, marks), { allowSwitch: true }); return { ok: true, marks }; }
     catch (e) {
       if (client) pend.set(client, pend.get(client).concat(marks.filter((m) => !pend.get(client).some((x) => x.id === m.id))));
       return { ok: false, pending: true, marks, error: String((e && e.message) || e) };
@@ -327,7 +333,7 @@
     if (!res || !res.marks) return;
     const tab = tabScope(), client = tab && clientOf(tab);
     if (!res.ok) { if (client) pend.set(client, pend.get(client).filter((x) => !res.marks.some((m) => m.id === x.id))); return; }
-    await write((R) => applyMarks(R, res.marks.map((m) => Object.assign({}, m, { undo: true }))), { allowSwitch: false });
+    await write((R) => applyMarks(R, res.marks.map((m) => Object.assign({}, m, { undo: true }))), { allowSwitch: true });
   }
   // сценарий «Услуг» для позиции: эндо — по формуле (периодонтит / временно запломбированные каналы / пульпит)
   function goto(id, states) {
@@ -462,12 +468,28 @@
   .pp-oth{display:flex;gap:6px;align-items:center;margin-top:8px} .pp-oth input{flex:1}
   .pp-done{background:#f0fdf4;border-color:#bbf7d0}
   .pp-pend{background:#fffbeb;border-color:#fcd34d}
+  .ppmap .ot.has .otb{fill:#ffedd5;stroke:#fb923c;stroke-width:1.2} .ppmap .ot.alldone .otb{fill:#dcfce7;stroke:#4ade80;stroke-width:1.2}
+  .ppmap .ot.on .otb{fill:#c7d2fe;stroke:#4f46e5;stroke-width:1.6} .ppmap .ot.dv .otb{stroke:#f59e0b;stroke-width:1.3;stroke-dasharray:3 2}
+  .ppmap.ro .ot{cursor:default} .ppmap.ro .ot:not(.has):not(.alldone):hover .otb{fill:transparent}
+  .ppmap .otl{font-size:9.5px} .ppmap .otl .op{fill:#c2410c} .ppmap .otl .dn{fill:#15803d} .ppmap .otl .sk{fill:#94a3b8;text-decoration:line-through} .ppmap .otl .sp{fill:#94a3b8}
   `;
 
+  // схема зубов — рисунок формулы пациента (как в ортопедии и «Зубной формуле»), сама формула здесь не меняется;
+  // над / под зубом — буквы подготовки, подсветка: оранжевая — есть подготовка, зелёная — всё выполнено, синяя — текущая кисть
+  function picture(items, API, edit, by, H) {
+    const FM = globalThis.SQNSMZ_FORMULA; if (!FM || !FM.mapSvg || !FM.modelOfPage) return null;
+    let M = null; try { M = FM.modelOfPage(API.page && API.page()); } catch (e) { M = null; }
+    if (!M) return null;
+    const lab = (t) => sortItems(by[t] || []).map((x) => '<tspan class="' + (x.st === 'done' ? 'dn' : x.st === 'skip' ? 'sk' : 'op') + '">' + esc(KINDS[x.k].s) + '</tspan>').join('<tspan class="sp">·</tspan>');
+    const cls = (t) => { const L = by[t] || []; if (edit && L.some((x) => x.k === PP.brush)) return 'on'; if (L.length) return L.every((x) => !isOpen(x)) ? 'alldone' : 'has'; return H.includes(t) ? 'dv' : ''; };
+    let svg = ''; try { svg = FM.mapSvg(M, { cls: 'ppmap' + (edit ? '' : ' ro'), attr: edit ? 'data-ppt' : 'data-ppv', labels: lab, gcls: cls }); } catch (e) { return null; }
+    return '<div class="pp-pic">' + svg + '</div>' + (edit && H.length ? '<div class="ff"><span class="hint">пунктир — ' + esc(HINTS[PP.brush].text) + '</span></div>' : '');
+  }
   function grid(items, API, edit) {
     const M = API.marks ? API.marks() : null;
     const by = {}; items.forEach((it) => teethOf(it).forEach((t) => { (by[t] = by[t] || []).push(it); }));
     const H = edit && HINTS[PP.brush] && PP.fst ? Object.keys(PP.fst).filter((t) => HINTS[PP.brush].test(PP.fst[t])) : [];
+    const pic = picture(items, API, edit, by, H); if (pic) return pic;
     const btn = (t) => {
       t = String(t); const L = by[t] || [], miss = M && M.missing.includes(t), impl = M && M.implant.includes(t);
       const on = edit && L.some((x) => x.k === PP.brush);
@@ -497,7 +519,7 @@
     let h = '';
     const P = cl ? pend.get(cl) : [];
     if (P.length && R) h += '<div class="sec"><div class="card pp-pend"><b>Не записано в план: ' + P.length + ' ' + plural(P.length, 'отметка', 'отметки', 'отметок') + '</b>' +
-      '<div class="hint" style="margin:4px 0 8px">' + esc(P.map((m) => m.text).join(', ')) + ' — по услугам визита. При записи откроется вкладка «Планы лечения» SQNS.</div>' +
+      '<div class="hint" style="margin:4px 0 8px">' + esc(P.map((m) => m.text).join(', ')) + ' — по услугам визита: сразу записать не получилось.</div>' +
       '<button class="btn sec2" data-pp="flush"' + (PP.busy ? ' disabled' : '') + '>💾 Записать отметки</button> <button class="link" data-pp="dropp">Не записывать</button></div></div>';
     if (!R) {
       h += '<div class="sec"><div class="card empty">У пациента нет плана подготовки.<div class="hint" style="margin:8px 0 12px">Обычно он создаётся из плана лечения: «План» → откройте план → «Сделать план активным» → «Создать план подготовки» — пункты подставятся по этапам подготовки.</div>' +
@@ -772,7 +794,7 @@
     const tab = tabQuick() || tabScope(), cl = tab && clientOf(tab); if (!cl) return { ok: false };
     if (ops && ops.length) mpend.set(cl, mpend.get(cl).filter((o) => !ops.some((x) => x.k === o.k)).concat(ops));
     const q = mpend.get(cl); if (!q.length) return { ok: true };
-    if (MBUSY || BUSYW) return { ok: false, pending: true };
+    if (MBUSY || (BUSYW && !allowSwitch)) return { ok: false, pending: true };
     MBUSY = true; MLAST = Date.now();
     try {
       await write((R) => applyOps(R, q), { mark: MEMK, allowSwitch: !!allowSwitch });

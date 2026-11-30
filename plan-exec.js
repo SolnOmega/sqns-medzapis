@@ -718,7 +718,7 @@
     if (m) h += m.busy ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">План подготовки</div><div class="hint">⏳ Отмечаю…</div></div>'
       : '<div class="fdiff" style="margin-top:8px"><div class="flbl">' + (m.ok ? 'Отмечено в плане подготовки' : 'План подготовки: отметки не записаны') + '</div>' +
         (m.marks || []).map((x) => '<div class="fdr"><span class="fon">' + (x.st === 'done' ? '✓' : '◐') + '</span><span>' + esc(x.text) + '</span></div>').join('') +
-        (m.ok ? '' : '<div class="hint" style="margin:4px 0 0">После сохранения визита откройте «Подготовку» и нажмите «Записать отметки».</div>') + '</div>';
+        (m.ok ? '' : '<div class="hint" style="margin:4px 0 0">' + esc(m.error || 'План SQNS не открылся') + '. Отметки ждут во вкладке «Подготовка» — кнопка «Записать отметки».</div>') + '</div>';
     if (d.tbl === 'ok') h += '<div class="hint" style="margin:8px 0 0">Таблица формулы в «Анамнезе» обновлена.</div>';
     else if (d.tbl === 'wait') h += '<div style="margin-top:8px">' + badge('warn', 'Материал коронок ещё не в «Анамнезе»: карточка не открыта. Запишется кнопкой «Записать» во вкладке «Зубная формула» или при следующем добавлении услуг') + '</div>';
     if (d.priceWarn) h += '<div style="margin-top:8px">' + badge('warn', 'цену из плана поставить не удалось у ' + d.priceWarn + ' ' + plural(d.priceWarn, 'строки', 'строк', 'строк') + ' — стоит цена прайса, проверьте') + '</div>';

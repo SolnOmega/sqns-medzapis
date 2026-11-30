@@ -303,7 +303,7 @@
       });
       SEQ[J].forEach((t) => {
         const X = cx(J, t);
-        h += '<g class="ot' + (o.anchor === t ? ' anc' : '') + (o.sel && o.sel(t) ? ' sel' : '') + '" ' + attr + '="' + t + '"><rect class="otb" x="' + X + '" y="' + (J === 'U' ? 4 : LY) + '" width="' + cw(t) + '" height="92" rx="5"/>' +
+        h += '<g class="ot' + (o.anchor === t ? ' anc' : '') + (o.sel && o.sel(t) ? ' sel' : '') + (o.gcls ? ' ' + (o.gcls(t) || '') : '') + '" ' + attr + '="' + t + '"><rect class="otb" x="' + X + '" y="' + (J === 'U' ? 4 : LY) + '" width="' + cw(t) + '" height="92" rx="5"/>' +
           '<g transform="' + tf(J, t, X) + '">' + tooth(o.view(t), t, o.roots && o.roots(t) ? { zones: rattr } : null) + '</g></g>';
       });
       if (o.linkBtn && !band) SEQ[J].forEach((t, i) => {

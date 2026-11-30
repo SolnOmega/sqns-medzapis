@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.20.3';
+  const ENGINE_VERSION = '1.21.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -711,7 +711,7 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis';
     document.body.appendChild(host);
     root = host.attachShadow({ mode: 'open' });
-    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + '</style>' +
+    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + '</style>' +
       '<div class="strip" id="strip"></div><div class="alrpin" id="alrpin"></div><div class="dock" id="dock"></div><div class="dpop" id="dpop"></div>' +
       '<div class="wrap" id="wrap"><div class="shade" id="shade"></div><div class="panel" id="panel"></div></div>' +
       '<div class="toast" id="toast"></div><div class="lock" id="lock"></div>';
@@ -726,6 +726,7 @@
     else if (v === 'plan' && PLANV()) VIEW = 'plan';
     else if (v === 'print' && PRINTV()) VIEW = 'print';
     else if (v === 'prep' && PREPV()) VIEW = 'prep';
+    else if (v === 'pat' && PATV()) VIEW = 'pat';
     else if (SVCV()) VIEW = v === 'svc' || v === 'diary' ? v : (S.services.length ? 'diary' : 'svc');
     render(); wrap.classList.add('open'); isOpen = true; }
   function closePanel() { wrap.classList.remove('open'); isOpen = false; }
@@ -754,7 +755,12 @@
     }
     const it = (k, ic, t, dot, extra, num) => '<button class="di' + (extra || '') + '" data-dk="' + k + '">' + (num ? '<span class="nb">' + num + '</span>' : dot ? '<span class="nd"></span>' : '') + '<span class="ic">' + ic + '</span><span>' + t + '</span>' +  '</button>';
     const prepN = PREPV() && ok('prep') ? PREPV().count() : 0;
-    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    // «Пациент»: инициалы открытого пациента или «Пациент не выбран» (patients.js)
+    let pat = '';
+    if (PATV()) { const pc = PATV().current();
+      pat = pc ? '<button class="di doc pat" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">' + esc(pc.ini) + '</span><span>' + esc(pc.name) + '</span><span class="cv">▾</span></button>'
+        : '<button class="di doc pat none" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">?</span><span>Пациент не выбран</span><span class="cv">▾</span></button>'; }
+    const h = cur && cur.mode === 'login' ? doc : doc + pat + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) { D.innerHTML = h; DOCK_HTML = h; }
     D.classList.toggle('pin', popOpen);
     const S2 = root.getElementById('strip');
@@ -773,6 +779,9 @@
   function dockAction(k) {
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
+    if (k === 'pat') { if (!PATV()) return; if (isOpen && VIEW === 'pat') closePanel(); else { PATV().enter(null); openPanel('pat'); } return; }
+    // кнопки, которым нужен пациент: пациента на странице нет — сначала выбрать его, потом откроется нужное
+    if (PATV() && NEED_PAT.includes(k) && !PATV().hasContext()) { PATV().enter(k); openPanel('pat'); return; }
     if (k === 'svc') { if (isOpen && VIEW === 'svc') closePanel(); else visitEntry(); return; }
     if (k === 'diary') { if (isOpen && VIEW === k) closePanel(); else openPanel(k); return; }
     if (k === 'prim' || k === 'fview') { if (!PRIMV() || (DOCS() && !DOCS().allowed('prim'))) return; if (isOpen && VIEW === k) closePanel(); else openPanel(k); return; }
@@ -791,6 +800,18 @@
     if (k === 'prep') { if (!PREPV() || (DOCS() && !DOCS().allowed('prep'))) return; if (isOpen && VIEW === 'prep') closePanel(); else openPanel('prep'); return; }
     if (k === 'print') { if (DOCS() && !DOCS().allowed('print')) return; if (!PRINTV()) { toast('Модуль печати не загружен', 'warn'); return; }
       if (isOpen && VIEW === 'print') closePanel(); else openPanel('print'); }
+  }
+  const NEED_PAT = ['svc', 'diary', 'plan', 'prim', 'fview', 'prep', 'print'];
+  const PATV = () => globalThis.SQNSMZ_PATIENTS || null;
+  // после выбора пациента: открыть нужную вкладку карточки и выполнить нажатую кнопку
+  async function afterPatient(k) {
+    if (['svc', 'diary', 'prim', 'fview', 'prep', 'print'].includes(k)) {
+      const a = document.querySelector('a[href="#caseHistory"]');
+      if (a && a.parentElement && !a.parentElement.classList.contains('ui-state-active')) a.click();
+      for (let i = 0; i < 80 && !document.querySelector('[ng-controller="CaseHistory"]'); i++) await sleep(100);
+      await sleep(300);
+    }
+    checkPage(); renderDock(); dockAction(k);
   }
   function lockTab(msg) {
     const L = root && root.getElementById('lock'); if (!L) return;
@@ -915,6 +936,9 @@
   const PRINTV = () => globalThis.SQNSMZ_PRINT || null;
   const PRIMV = () => globalThis.SQNSMZ_FORMULA || null;
   const PREPV = () => globalThis.SQNSMZ_PREP || null;
+  SVC_API.closePanel = () => closePanel();
+  SVC_API.redock = () => renderDock();
+  SVC_API.after = (k) => { afterPatient(k); };
   SVC_API.openPrep = () => { if (PREPV()) { VIEW = 'prep'; render(); } };
   // аллергии и инфекции из «Анамнеза» карточки (formula.js): значок на странице и строка вверху всех вкладок панели
   let ALR = { txt: '' };
@@ -1354,8 +1378,17 @@
     if (!['svc', 'diary', 'prim', 'fview'].includes(VIEW)) return;
     const T = tabsApi(); if (T && T.now() === '#treatmentPlan') T.go(h);
   }
+  function renderPat(P) {
+    const v = PATV().render(SVC_API);
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">👤</div><h1>Пациенты<small>поиск по ФИО или телефону · открыть карточку · v' + ENGINE_VERSION + '</small></h1>' +
+      '<button class="x" id="close">×</button></div><div class="body">' + v.body + '</div><div class="ft">' + v.foot + '</div>';
+    P.querySelector('#close').onclick = closePanel;
+    PATV().bind(P, SVC_API);
+    renderDock();
+  }
   function render() {
     const P = root.getElementById('panel'); const ctx = getCtx();
+    if (VIEW === 'pat' && PATV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); if (PRIMV()) PRIMV().leave(); renderPat(P); return; }
     planTabBack();
     if (!S) buildInitialState();
     if (VIEW !== 'prim' && VIEW !== 'fview' && PRIMV()) PRIMV().leave();
@@ -1624,7 +1657,7 @@
   document.addEventListener('keydown', (e) => {
     if (!root) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', Digit6: 'prep', Digit7: 'fview', KeyD: 'doc' }[e.code];
+      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', Digit6: 'prep', Digit7: 'fview', KeyD: 'doc', KeyP: 'pat' }[e.code];
       if (k) { e.preventDefault(); if (k === 'toggle') { isOpen ? closePanel() : openPanel(); } else dockAction(k); }
     }
     if (e.key === 'Escape') { if (popOpen) togglePop(false); else if (isOpen) closePanel(); }

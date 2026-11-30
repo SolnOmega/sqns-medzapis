@@ -203,6 +203,24 @@
     { key: 'abx', label: 'Схема антибиотика', type: 'seg', options: Object.keys(RX.abx).map((k) => opt(k, RX.abx[k].l)), default: 'amx500', show: (p) => cond(p) && p.rxAbx },
     { key: 'rinse', label: 'Полоскания', type: 'seg', options: [opt('', 'Нет')].concat(Object.keys(RX.rinse).map((k) => opt(k, RX.rinse[k].l))), default: '', show: cond },
   ];
+  // аллергии из «Анамнеза» карточки (formula.js): ключи novo, lido, arti, pen, nsaid, latex, hiv, hbv, hcv
+  const ALR = () => { const M = globalThis.SQNSMZ_FORMULA; try { return (M && M.alerts && M.alerts()) || null; } catch (e) { return null; } };
+  const alHas = (k) => { const a = ALR(); return !!(a && a.keys.includes(k)); };
+  // назначения после операций: при аллергии на пенициллины — Цифран, при непереносимости НПВС обезболивающее не назначается
+  function rxAllergy(b) {
+    if (alHas('pen') && !b.touched.abx && /^amx/.test(b.params.abx || '')) { b.params.abx = 'cif'; b.auto.abx = 1; }
+    if (alHas('nsaid') && !b.touched.rxPain && b.params.rxPain) { b.params.rxPain = false; b.auto.rxPain = 1; }
+  }
+  function rxCheck(b) {
+    const out = [], p = b.params;
+    if (alHas('pen') && p.rxAbx && /^amx/.test(p.abx || '')) out.push({ lvl: 'bad', text: 'Аллергия на пенициллины — Амоксиклав назначать нельзя, выберите другой антибиотик' });
+    if (alHas('nsaid') && p.rxPain) out.push({ lvl: 'bad', text: 'Непереносимость НПВС — Нимесил / Найз назначать нельзя' });
+    if (alHas('nsaid') && !p.rxPain && b.auto.rxPain) out.push({ lvl: 'warn', text: 'Непереносимость НПВС: обезболивающее не назначено — при необходимости впишите вручную' });
+    return out;
+  }
+  const rxNote = { key: 'alRx', label: '⚠ Аллергия', type: 'note', text: () => { const a = ALR(), L = []; if (alHas('pen')) L.push('пенициллины → Цифран'); if (alHas('nsaid')) L.push('НПВС → обезболивающее не назначено'); return a && L.length ? '<b style="color:#b91c1c">' + esc2(L.join('; ')) + '</b>' : ''; } };
+  // анестетик блока → аллергия (бензокаин — эфирный, как новокаин)
+  const DRUG_AL = (d) => (/Articaini/i.test(d) ? 'arti' : /Lidocaini/i.test(d) ? 'lido' : /Benzocaini/i.test(d) ? 'novo' : null);
   const rxText = (p) => { const a = []; if (p.rxPain) a.push(RX.pain); if (p.rxAbx && RX.abx[p.abx]) a.push(RX.abx[p.abx].t); if (p.rinse && RX.rinse[p.rinse]) a.push(RX.rinse[p.rinse].t); const x = a.join(' '); return x ? 'Назначено: ' + x.charAt(0).toLowerCase() + x.slice(1) : ''; };
 
 
@@ -1110,7 +1128,8 @@
         { key: 'hygiene', label: 'Гигиена', type: 'seg', options: [opt('хорошая', 'Хорошая'), opt('удовлетворительная', 'Удовл.'), opt('неудовлетворительная', 'Неудовл.')], default: 'удовлетворительная' },
       ],
       fields: (p) => ({
-        anamnesisVitae: p.vitae.replace('{vitaeExtra}', p.vitaeExtra || '___'),
+        // в карточке записаны аллергия / инфекции — общий анамнез берётся оттуда (иначе запись противоречит карточке)
+        anamnesisVitae: (() => { const a = ALR(); return a && a.keys.length ? [a.diseasesText, a.allergyText].filter(Boolean).join(' ') : p.vitae.replace('{vitaeExtra}', p.vitaeExtra || '___'); })(),
         objective: 'Общее состояние удовлетворительное. Конфигурация лица не изменена, кожные покровы обычной окраски. ' +
           'Регионарные лимфатические узлы не пальпируются. Открывание рта в полном объёме. ' +
           'Слизистая оболочка полости рта бледно-розовая, умеренно увлажнена. Гигиена полости рта ' + p.hygiene + '.',
@@ -1143,7 +1162,11 @@
 
     {
       id: 'anesthesia', title: 'Анестезия', icon: '💉', order: 10, triggers: ['B01.003.004'], teethFromOthers: true,
+      check: (b) => { const k = DRUG_AL(b.params.drug || ''), a = ALR();
+        return k && alHas(k) ? [{ lvl: 'bad', text: 'Анестезия: у пациента ' + ({ arti: 'аллергия на артикаин', lido: 'аллергия на лидокаин', novo: 'аллергия на новокаин (бензокаин — того же ряда)' }[k]) + ' — выберите другой препарат' }]
+          : a && a.al.length ? [{ lvl: 'warn', text: 'Аллергия: ' + a.al.join(', ') }] : []; },
       params: [
+        { key: 'alNote', label: '⚠ Аллергия', type: 'note', text: () => { const a = ALR(); return a && a.al.length ? '<b style="color:#b91c1c">' + esc2(a.al.join(', ')) + '</b>' : ''; } },
         { key: 'kind', label: 'Вид', type: 'select', options: [
           opt('Инфильтрационная'), opt('Проводниковая мандибулярная'), opt('Проводниковая торусальная'),
           opt('Проводниковая ментальная'), opt('Проводниковая туберальная'), opt('Проводниковая палатинальная'),
@@ -1561,6 +1584,7 @@
         { key: 'sutures', label: 'Швы', type: 'toggle', default: false },
         { key: 'sutMat', label: 'Шовный материал', type: 'seg', options: [opt('кетгут', 'Кетгут'), opt('еврокрил', 'Еврокрил'), opt('PTFE')], default: 'кетгут', show: (p) => p.sutures },
         ...rxParams(() => true),
+        rxNote,
         { key: 'isol', label: 'Изоляция', type: 'seg', options: [opt('', 'Нет'), opt('ретрактором OptraGate', 'OptraGate')], default: '', adv: true },
         { key: 'mob', label: 'Подвижность', type: 'seg', options: [opt('отсутствует', 'Нет'), opt('I степени', 'I'), opt('II степени', 'II'), opt('III степени', 'III')], default: 'отсутствует', adv: true },
         { key: 'xray', label: 'Рентген', type: 'seg', options: [opt('', 'Нет'), opt('yes', 'Есть')], default: '', adv: true },
@@ -1569,6 +1593,8 @@
         if (key === 'method' && !b.touched.flap) b.params.flap = b.params.method === 'impacted';
         if (key === 'method' && b.params.method === 'impacted' && !b.touched.mkb) b.params.mkb = 'K01.1';
       },
+      finalize: (b) => rxAllergy(b),
+      check: (b) => rxCheck(b),
       mkb: (p, P) => P.mkb.mkb,
       fields: (p, T, P) => {
         const imp = p.method === 'impacted';
@@ -1658,6 +1684,7 @@
         { key: 'sutures', label: 'Швы', type: 'toggle', default: true },
         { key: 'sutMat', label: 'Шовный материал', type: 'seg', options: [opt('кетгут', 'Кетгут'), opt('еврокрил', 'Еврокрил'), opt('PTFE')], default: 'еврокрил', show: (p) => p.sutures },
         ...rxParams(() => true),
+        rxNote,
         { key: 'rxNasal', label: 'Сосудосуживающие капли', type: 'toggle', default: true, show: (p) => has(p, 'graft') && sinus(p) },
         { key: 'isol', label: 'Изоляция', type: 'seg', options: [opt('', 'Нет'), opt('ретрактором OptraGate', 'OptraGate')], default: '', adv: true },
         { key: 'sysDefault', label: 'Система по умолчанию', type: 'select', options: [opt('osstem', 'Osstem TSIII'), opt('dentium', 'Dentium SuperLine'), opt('anyridge', 'MegaGen AnyRidge'), opt('mini', 'Мини-имплантат')], default: 'osstem', adv: true },
@@ -1687,6 +1714,7 @@
         if (b.params.prf && has(b.params, 'graft') && !(b.params.mems || []).includes('prf')) { b.params.mems = (b.params.mems || []).concat('prf'); b.auto.mems = 1; }
         if (has(b.params, 'graft') && !(b.params.methods || []).length) { b.params.methods = [has(b.params, 'ext') && !has(b.params, 'imp') ? 'socket' : 'gbr']; b.auto.methods = 1; }
         if (b.params.access === 'flapless' && !b.auto.sutures) b.params.sutures = false;
+        rxAllergy(b);
       },
       check: (b) => {
         const p = b.params, out = [];
@@ -1702,7 +1730,7 @@
           if (!(p.mats || []).length) out.push({ lvl: 'warn', text: 'Костная пластика: не выбран костный материал' });
           if ((p.methods || []).includes('socket') && !has(p, 'ext')) out.push({ lvl: 'warn', text: 'Сохранение лунки без удаления зуба в составе операции' });
         }
-        return out;
+        return out.concat(rxCheck(b));
       },
       mkb: (p, P) => (has(p, 'ext') ? P.extDiag.mkb : has(p, 'imp') || has(p, 'rem') ? K081 : K082),
       fields: (p, T, P, X) => surgeryText(p, T, P, X),

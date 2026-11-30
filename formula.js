@@ -486,6 +486,54 @@
     { k: 'diagnosis', l: 'Диагноз', auto: 'diag' },
   ];
   let FS = {};      // k → { v, src: sqns | def | auto | user, orig, rest, compl:[] }
+
+  /* ---------------- аллергии и инфекции (поля «Аллергические реакции» и «Перенесённые заболевания») ---------------- */
+  // Источник — текст карточки: распознаётся и то, что вписано вручную. Переключатель вписывает / убирает свою фразу.
+  // [ключ, кнопка, фраза в поле, распознавание]
+  const NOLET = '(?![A-Za-zА-Яа-яЁё])';
+  const ALG = [
+    ['novo', 'Новокаин', 'Аллергия на новокаин.', /новокаин|прокаин/i],
+    ['lido', 'Лидокаин', 'Аллергия на лидокаин.', /лидокаин/i],
+    ['arti', 'Артикаин', 'Аллергия на артикаин.', /артикаин|ультракаин|убистезин|септанест|брилокаин/i],
+    ['pen', 'Пенициллины', 'Аллергия на антибиотики пенициллинового ряда.', /пеницил|амоксицил|амоксиклав|ампицил|аугментин|флемокс/i],
+    ['nsaid', 'НПВС', 'Непереносимость НПВС.', /нпвс|нестероидн|ибупрофен|нимесул|нимесил|найз|аспирин|ацетилсалицил|кеторол|диклофенак/i],
+    ['latex', 'Латекс', 'Аллергия на латекс.', /латекс/i],
+  ];
+  const INF = [
+    ['hiv', 'ВИЧ', 'ВИЧ-инфекция.', /ВИЧ|HIV/],
+    ['hbv', 'Гепатит B', 'Хронический вирусный гепатит B.', new RegExp('гепатит[а-я]*\\s*[BВ]' + NOLET, 'i')],
+    ['hcv', 'Гепатит C', 'Хронический вирусный гепатит C.', new RegExp('гепатит[а-я]*\\s*[CС]' + NOLET, 'i')],
+  ];
+  const ALF = { allergicReactions: ALG, diseases: INF };
+  // фраза-отрицание («не отягощён», «отрицает», «нет») — ничего не утверждает
+  const NEG = /отриц|не\s+отягощ|не\s+выявлен|отсутству|(^|[^а-яё])нет([^а-яё]|$)/i;
+  const sentences = (t) => String(t || '').split(/(?<=[.;!\n])\s*/).map((x) => x.trim()).filter(Boolean);
+  function detect(text, list) {
+    const S = sentences(text).filter((x) => !NEG.test(x));
+    return list.filter(([, , , re]) => S.some((x) => re.test(x))).map((x) => x[0]);
+  }
+  // включить / выключить пункт в тексте поля
+  function toggleIn(text, list, k, def) {
+    const it = list.find((x) => x[0] === k); if (!it) return text;
+    const on = detect(text, list).includes(k);
+    let S = sentences(text);
+    if (on) S = S.filter((x) => NEG.test(x) || !it[3].test(x));
+    else { S = S.filter((x) => !NEG.test(x)); S.push(it[2]); }
+    const out = S.join(' ').trim();
+    return out || def;
+  }
+  // для всех вкладок, медзаписи и значка на странице: { al: [подписи], inf: [подписи], keys: [ключи] }
+  function alerts() {
+    const A = anamData(); if (!A) return { al: [], inf: [], keys: [] };
+    const a = detect(A.allergicReactions, ALG), i = detect(A.diseases, INF);
+    return { al: ALG.filter((x) => a.includes(x[0])).map((x) => x[1]), inf: INF.filter((x) => i.includes(x[0])).map((x) => x[1]), keys: a.concat(i),
+      allergyText: String(A.allergicReactions || '').trim(), diseasesText: String(A.diseases || '').trim() };
+  }
+  function alChips(fk, text) {
+    const list = ALF[fk]; if (!list) return '';
+    const on = detect(text, list);
+    return '<div class="chips fch fal">' + list.map(([k, l]) => '<button class="chip' + (on.includes(k) ? ' on alr' : '') + '" data-falg="' + fk + '|' + k + '">' + (on.includes(k) ? '⚠ ' : '') + esc(l) + '</button>').join('') + '</div>';
+  }
   const VIS_RE = /\n*Зубная формула:[^\n]*/;
   function anamScope() {
     const el = document.querySelector('[ng-controller="ClientMedicalCardFormController"]');
@@ -629,6 +677,20 @@
     const PR = globalThis.SQNSMZ_PRINT; if (!PR || !PR.printFormula) { API.toast('Модуль печати не загружен', 'bad'); return; }
     if (!F || !F.src.j) { API.toast('Зубная формула не найдена', 'warn'); return; }
     await PR.printFormula(API);
+  }
+
+  // «Первичный приём» уже заполнен: аллергии и инфекции — только эти два поля, сразу в «Анамнез»
+  async function writeAlerts(API) {
+    if (BUSY) return;
+    const s = anamScope(); if (!s) { API.toast('«Анамнез» не найден на странице — откройте карточку пациента', 'bad'); return; }
+    BUSY = true; API.rerender();
+    const M = s.form.medicalClientInfoData, keys = ['allergicReactions', 'diseases'], prev = {};
+    keys.forEach((k) => { prev[k] = M[k]; });
+    ap(s, () => keys.forEach((k) => { M[k] = fieldVal(FIELDS.find((f) => f.k === k)); }));
+    const ok = await saveAnam(s);
+    if (ok) { keys.forEach((k) => { FS[k].orig = M[k]; FS[k].v = M[k]; FS[k].src = 'sqns'; }); API.toast('«Анамнез» сохранён', 'ok'); }
+    else { ap(s, () => keys.forEach((k) => { M[k] = prev[k]; })); API.toast('«Анамнез» не сохранился — попробуйте ещё раз', 'bad'); }
+    BUSY = false; API.rerender();
   }
 
   /* ---------------- таблица «Анамнеза» после «Услуг» / «Из плана» ---------------- */
@@ -797,6 +859,7 @@
       const reset = st.src === 'user' || (f.auto && st.src === 'sqns') ? '<button class="rs" data-ffr="' + f.k + '" title="' + (f.auto ? 'Собрать по формуле' : 'Вернуть') + '">↺</button>' : '';
       let chips = '';
       if (f.chips === 'compl') chips = '<div class="chips fch">' + '<button class="chip' + (!st.compl.length && (st.src === 'def' || st.src === 'chips') ? ' on' : '') + '" data-fcc="none">Жалоб нет</button>' + COMPL.map(([k, l]) => '<button class="chip' + (st.compl.includes(k) ? ' on' : '') + '" data-fcc="' + k + '">' + esc(l) + '</button>').join('') + '</div>';
+      if (ALF[f.k]) chips = alChips(f.k, v);
       if (f.chips === 'bite') chips = '<div class="chips fch">' + BITE.map((b) => '<button class="chip' + (v.trim() === b + '.' ? ' on' : '') + '" data-fbite="' + esc(b) + '">' + esc(b) + '</button>').join('') + '</div>';
       return '<div class="pf"><div class="lb">' + esc(f.l) + '<span class="sp"></span>' + src + repl + reset + '</div>' + chips + '<textarea data-ff="' + f.k + '" placeholder="—">' + esc(v) + '</textarea></div>';
     }).join('') + (A ? '' : '<div style="margin-top:4px">' + badge('warn', 'карточка пациента не найдена — поля запишутся, когда откроется «Общая информация»') + '</div>');
@@ -856,7 +919,12 @@
     const A = anamData() || {};
     let h = '<div class="sec"><h2>Зубная формула</h2><div class="card">' + (F.src.j ? '<div class="fwrap">' + staticSvg({ t: F.t, links: F.links }) + '</div><div class="hint" style="margin:6px 2px 0">' + esc(descr() || 'В формуле нет отметок.') + '</div>' : '<div class="hint">Зубная формула пациента не найдена</div>') +
       '<div class="hint" style="margin:8px 2px 0">Посмотреть, изменить и распечатать текущую формулу — кнопка «Зубная формула».</div></div></div>';
-    h += '<div class="sec"><h2>Анамнез · карточка пациента</h2><div class="card">' + FIELDS.map((f) => { const v = String(A[f.k] == null ? '' : A[f.k]).trim();
+    // аллергии и инфекции — можно поменять без перезаполнения всего приёма
+    const AF = ['allergicReactions', 'diseases'], chg = AF.filter((k) => FS[k] && fieldVal(FIELDS.find((f) => f.k === k)) !== String(A[k] == null ? '' : A[k]));
+    h += '<div class="sec"><h2>Аллергии и инфекции</h2><div class="card">' + AF.map((k) => { const f = FIELDS.find((x) => x.k === k), v = fieldVal(f);
+      return '<div class="pf"><div class="lb">' + esc(f.l) + '</div>' + alChips(k, v) + '<div class="hv">' + esc(v || '—') + '</div></div>'; }).join('') +
+      (chg.length ? '<div class="pp-acts"><button class="link" data-falx="1">Отмена</button><button class="btn pri" id="falw" style="flex:none"' + (BUSY ? ' disabled' : '') + '>' + (BUSY ? 'Записываю…' : 'Записать в «Анамнез»') + '</button></div>' : '') + '</div></div>';
+    h += '<div class="sec"><h2>Анамнез · карточка пациента</h2><div class="card">' + FIELDS.filter((f) => !ALF[f.k]).map((f) => { const v = String(A[f.k] == null ? '' : A[f.k]).trim();
       return '<div class="pf"><div class="lb">' + esc(f.l) + '</div><div class="hv">' + (v ? esc(v).replace(/\n/g, '<br>') : '<span class="muted">—</span>') + '</div></div>'; }).join('') + '</div></div>';
     void API;
     return { body: h, foot: '<span class="hint" style="flex:1">Первичный приём заполнен</span><button class="btn sec2" id="fformula">🦷 Зубная формула</button><button class="btn pri" id="frefill">✎ Перезаполнить</button>' };
@@ -947,6 +1015,12 @@
     on('[data-fcc]', 'click', (e) => { const k = e.currentTarget.dataset.fcc, st = FS.complaints;
       st.compl = k === 'none' ? [] : st.compl.includes(k) ? st.compl.filter((x) => x !== k) : st.compl.concat(k);
       st.v = complText(st.compl); st.src = 'chips'; API.rerender(); });
+    on('[data-falg]', 'click', (e) => {
+      const [fk, k] = e.currentTarget.dataset.falg.split('|'), f = FIELDS.find((x) => x.k === fk), st = FS[fk]; if (!f || !st) return;
+      st.v = toggleIn(fieldVal(f), ALF[fk], k, f.def); st.src = 'chips'; API.rerender();
+    });
+    on('[data-falx]', 'click', () => { ['allergicReactions', 'diseases'].forEach((k) => { const st = FS[k]; if (st) { st.v = st.orig; st.src = String(st.orig || '').trim() ? 'sqns' : 'def'; } }); API.rerender(); });
+    const aw = P.querySelector('#falw'); if (aw) aw.onclick = () => writeAlerts(API);
     on('[data-fbite]', 'click', (e) => { const st = FS.bite; st.v = e.currentTarget.dataset.fbite + '.'; st.src = 'chips'; API.rerender(); });
     const w = P.querySelector('#fwrite'); if (w) w.onclick = () => doWrite(API);
     const u = P.querySelector('#fundo'); if (u) u.onclick = () => doUndo(API);
@@ -984,11 +1058,12 @@
   .fwipe{margin-top:6px;padding:9px 11px;border:1px solid #fca5a5;background:#fef2f2;border-radius:10px;font-size:12.5px;line-height:1.45;color:#7f1d1d}
   .fwb{display:flex;justify-content:flex-end;gap:6px;margin-top:8px} .fwb .btn{flex:none;padding:7px 12px}
   .btn.dang{background:#dc2626;color:#fff;border-color:#dc2626}
+  .fal .chip.alr{background:#fee2e2;border-color:#f87171;color:#991b1b;font-weight:800}
   .flegd{margin-top:6px} .flegd summary{font-size:11.5px;color:#4f46e5;cursor:pointer;font-weight:600}
   `;
 
   globalThis.SQNSMZ_FORMULA = {
-    css: CSS + TD.CSS, render, bind, leave, reload, fresh, reset, afterServices,
+    css: CSS + TD.CSS, render, bind, leave, reload, fresh, reset, afterServices, alerts,
     // отмена добавления услуг: ожидающий материал этих зубов больше не нужен
     forget: (omaps) => { const cl = whoNow().cl, t = Object.keys(hintsOf(omaps)); if (cl && t.length) pendDrop(cl, t); },
     // перед сборкой медзаписи: другой пациент / визит — сброс; без правки на вкладке — формула перечитается при обращении
@@ -996,6 +1071,6 @@
     descr: () => (F ? descr() : ''), diags: () => diags(), forDiary,
     modelFromJson, staticSvg, legendKeysOf, anamTable, current,
     descrOf: (M) => withModel(M, descr), tableOf: (M) => withModel(M, tableHtml), diagOf: (M) => withModel(M, diagText), letters: (t, full) => (F ? letters(F.t[t], full, t) : ''), LEGEND_TXT, colOf,
-    _test: { pendOf, pendAdd, whoNow, model: () => F, setBrush, setRoot, clickTooth, allOps, opsFor, fromStates, fromCell, letters, descr, diagText, anamChanges, tableRow, FS: () => FS, load },
+    _test: { detect, toggleIn, ALG, INF, pendOf, pendAdd, whoNow, model: () => F, setBrush, setRoot, clickTooth, allOps, opsFor, fromStates, fromCell, letters, descr, diagText, anamChanges, tableRow, FS: () => FS, load },
   };
 })();

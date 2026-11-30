@@ -130,6 +130,20 @@
     finally { TH.n--; if (!TH.n && TH.home && tabNow() !== TH.home) { const h = TH.home; TH.home = null; try { await tabGo(h); } catch (e) { /* */ } } }
   }
   const TABS = { now: tabNow, go: tabGo, href: tabHref, hold: tabHold };
+  // Сохранить визит — как кнопка «Сохранить» SQNS (CaseHistory.saveAll: формула, дневники, сам визит). С пробитым чеком,
+  // который изменили, SQNS не сохраняет (alert) — тогда не трогаем. Результат: true / false (ошибка) / null (нет ответа)
+  function chScopeS() { const el = document.querySelector('[ng-controller="CaseHistory"]'); for (let sc = el && scopeOf(el); sc; sc = sc.$parent) if (typeof sc.saveAll === 'function') return sc; return null; }
+  function saveVisit() {
+    return new Promise((res) => {
+      const ch = chScopeS(), el = document.querySelector('[ng-controller="VisitFormController"]'), vs = el && scopeOf(el);
+      if (!ch || !vs) { res(false); return; }
+      try { if (vs.isReceipted && vs.isReceipted() && vs.cashReceiptIsChanged && vs.cashReceiptIsChanged()) { res(false); return; } } catch (e) { /* */ }
+      let done = false; const fin = (ok) => { if (!done) { done = true; res(ok); } };
+      try { const r = ch.$root || ch; const run = () => ch.saveAll(undefined, () => fin(true), () => fin(false)); if (r.$$phase) run(); else ch.$apply(run); } catch (e) { fin(false); }
+      setTimeout(() => fin(null), 25000);
+    });
+  }
+  TABS.saveVisit = saveVisit;
   async function addOne(vf, line, rec) {
     let NEW = null;
     vf.addItem('service', (it) => { NEW = it; });
@@ -1062,7 +1076,7 @@
   const FX = { fComp, fJson, formulaChanges, applyChanges, invert, changesText, fDiffH, toothOf };
   // строки визита — для plan-exec.js (вставка из плана лечения)
   const hasItems = () => { const vf = visitForm(); return !!vf && visitItems(vf).some((it) => it && it.name); };
-  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up, tagScn,
+  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up, tagScn, saveVisit,
     // открыть блок плана в «Услугах» с привязкой к плану
     enterLinked: (st, info) => { SS = st; OPEN_CAT = (scnById(st.scn) || {}).cat || null; LINK = Object.assign({}, info, { st }); },
     unlink: () => { LINK = null; }, refresh: (st) => autoParams(st), lines: (st) => withState(st, () => lines()) };

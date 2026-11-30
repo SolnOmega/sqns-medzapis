@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.20.1';
+  const ENGINE_VERSION = '1.20.2';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -1031,8 +1031,13 @@
     try {
       const a = document.querySelector('a[href="#caseHistory"]'); if (a && a.parentElement && !a.parentElement.classList.contains('ui-state-active')) { a.click(); await sleep(400); }
       PAGE_QUIET = Date.now(); apply(ch, () => ch.clickAddVisit());
-      const ok = await waitSel(ch, (v) => v && v !== cur && !v.id, 6000);
-      if (ok) { await sleep(500); VLIST = false; PAGE_QUIET = Date.now(); toast('Новый визит создан — добавьте услуги и сохраните визит', 'ok'); }
+      const ok = await waitSel(ch, (v) => v && v !== cur && !v.id, 30000);   // SQNS может спросить про несохранённое — ждём ответа
+      if (ok) {
+        await sleep(800); VLIST = false; PAGE_QUIET = Date.now();
+        const T = (globalThis.SQNSMZ_SVCVIEW || {}).tabs, sv = T && T.saveVisit ? await T.saveVisit() : false;
+        PAGE_QUIET = Date.now();
+        toast(sv ? 'Новый визит создан и сохранён' : 'Новый визит создан, но не сохранился — сохраните его в SQNS', sv ? 'ok' : 'warn');
+      }
       else toast('SQNS не открыл новый визит (возможно, ждёт ответа про несохранённые изменения)', 'warn');
     } catch (e) { toast('Новый визит: ' + ((e && e.message) || e), 'bad'); }
     VBUSY = false; buildInitialState(); render();
@@ -1045,7 +1050,7 @@
     try {
       const a = document.querySelector('a[href="#caseHistory"]'); if (a && a.parentElement && !a.parentElement.classList.contains('ui-state-active')) { a.click(); await sleep(400); }
       PAGE_QUIET = Date.now(); apply(ch, () => ch.clickSelectVisit(v));
-      const ok = await waitSel(ch, (x) => x === v || (v.id && x && x.id === v.id), 6000);
+      const ok = await waitSel(ch, (x) => x === v || (v.id && x && x.id === v.id), 30000);
       if (ok) { await sleep(600); VLIST = false; PAGE_QUIET = Date.now(); }
       else toast('Визит не открылся (возможно, SQNS ждёт ответа про несохранённые изменения)', 'warn');
     } catch (e) { toast('Открыть визит: ' + ((e && e.message) || e), 'bad'); }
@@ -1057,7 +1062,7 @@
     const v = ch.selectedVisit; if (!v) return '';
     const d = vDate(v), today = sameDay(d, new Date()), doc = vDoc(v);
     const old = !today || (v.id && vSvc(v).length && String(v.employeeID) !== String(meEid()));
-    return '<div class="vbar' + (old ? ' old' : '') + '"><span class="vbi">🗓</span><span class="vbt">' + (!v.id ? '<b>Новый визит</b> · не сохранён' : '<b>Визит от ' + esc(dmyS(d)) + '</b>' + (today ? ' · сегодня' : '')) +
+    return '<div class="vbar' + (old ? ' old' : '') + '"><span class="vbi">🗓</span><span class="vbt">' + (!v.id ? '<b>Новый визит</b> · не сохранён — сохраните в SQNS' : '<b>Визит от ' + esc(dmyS(d)) + '</b>' + (today ? ' · сегодня' : '')) +
       (doc ? ' · ' + esc(doc.name) : '') + (old ? '<br><span class="vbw">' + (!today ? 'Визит не сегодняшний — услуги добавятся в него' : 'Визит другого врача') + '</span>' : '') + '</span>' +
       (old ? '<button class="vbb" data-vnew="1"' + (VBUSY ? ' disabled' : '') + '>＋ Новый визит</button>' : '') + '<button class="link" data-vlist="1">Визиты</button></div>';
   }
@@ -1065,7 +1070,7 @@
     const ch = chScope();
     if (!ch) return { body: '<div class="card empty">Откройте карточку пациента — вкладку «История болезни».</div>', foot: '' };
     const V = visitsAll(ch), today = new Date();
-    let h = '<div class="sec"><button class="btn pri" data-vnew="1" style="width:100%"' + (VBUSY ? ' disabled' : '') + '>' + (VBUSY ? '⏳ Открываю…' : '＋ Новый визит') + '</button></div>';
+    let h = '<div class="sec"><button class="btn pri" data-vnew="1" style="width:100%"' + (VBUSY ? ' disabled' : '') + '>' + (VBUSY ? '⏳ Открываю… (если SQNS спрашивает про сохранение — ответьте)' : '＋ Новый визит') + '</button></div>';
     h += '<div class="sec"><h2>Визиты пациента · ' + V.length + '</h2><div class="hlist">';
     V.forEach((v) => {
       const d = vDate(v), cur = ch.selectedVisit === v || (v.id && v.id === ch.selectedVisitID), sv = vSvc(v), k = vKind(v), doc = vDoc(v);

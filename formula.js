@@ -577,9 +577,21 @@
     const cells = Object.keys(row).filter((c) => (row[c] || '') !== String(((T[c] || {})['1']) || ''));
     return { fields, cells, row };
   }
-  // Форма «Анамнеза» появляется, когда открыта вкладка «Общая информация». Сами вкладки не переключаем:
-  // при несохранённом визите SQNS может спросить про сохранение.
-  const ensureAnam = async () => anamScope();
+  // Форма «Анамнеза» — на вкладке «Общая информация». Нет её на странице — скрипт сохраняет визит (иначе при смене
+  // вкладки SQNS спросит про сохранение, а без сохранения визит потеряется), переходит на «Общую информацию»,
+  // делает fn(s) и возвращает врача на его вкладку. Визит не сохранился — fn(null), ничего не переключаем.
+  async function withAnam(fn) {
+    const s0 = anamScope(); if (s0) return fn(s0, false);
+    const V = globalThis.SQNSMZ_SVCVIEW || {}, T = V.tabs; if (!T || !T.saveVisit) return fn(null, false);
+    return T.hold(async () => {
+      let saved = false;
+      if (document.querySelector('[ng-controller="VisitFormController"]')) { const ok = await T.saveVisit(); if (!ok) return fn(null, false); saved = true; await sleep(500); }
+      const h = T.href(/Общая\s+информ/i) || '#general';
+      if (!(await T.go(h))) return fn(null, saved);
+      let s = null; for (let i = 0; i < 60 && !(s = anamScope()); i++) await sleep(100);
+      return fn(s, saved);
+    });
+  }
   function saveAnam(s) {
     return new Promise((res) => {
       let done = false; const fin = (ok) => { if (!done) { done = true; res(ok); } };
@@ -707,14 +719,16 @@
   // «Первичный приём» уже заполнен: аллергии и инфекции — только эти два поля, сразу в «Анамнез»
   async function writeAlerts(API) {
     if (BUSY) return;
-    const s = anamScope(); if (!s) { API.toast('«Анамнез» не найден на странице — откройте карточку пациента', 'bad'); return; }
     BUSY = true; API.rerender();
+    await withAnam(async (s) => {
+    if (!s) { API.toast('«Анамнез» не открылся (визит не сохранился?) — попробуйте ещё раз', 'bad'); return; }
     const M = s.form.medicalClientInfoData, keys = ['allergicReactions', 'diseases'], prev = {};
     keys.forEach((k) => { prev[k] = M[k]; });
     ap(s, () => keys.forEach((k) => { M[k] = fieldVal(FIELDS.find((f) => f.k === k)); }));
     const ok = await saveAnam(s);
     if (ok) { keys.forEach((k) => { FS[k].orig = M[k]; FS[k].v = M[k]; FS[k].src = 'sqns'; }); API.toast('«Анамнез» сохранён', 'ok'); }
     else { ap(s, () => keys.forEach((k) => { M[k] = prev[k]; })); API.toast('«Анамнез» не сохранился — попробуйте ещё раз', 'bad'); }
+    });
     BUSY = false; API.rerender();
   }
 
@@ -727,7 +741,11 @@
     pendAdd(who.cl, hintsOf(omaps));
     guard();
     if (BUSY || (F && !fresh())) return { ok: false, pending: true };   // формулу правят во вкладке — запишется оттуда
-    const s = anamScope(); if (!s) return { ok: false, pending: true };
+    if (!anamScope() && !Object.keys(hintsOf(omaps)).length) return { ok: false, pending: true };   // без материала коронок вкладку не трогаем
+    return withAnam((s) => tableWrite(s, who));
+  }
+  async function tableWrite(s, who) {
+    if (!s) return { ok: false, pending: true };
     const fx = FXo(), comp = fx && fx.fComp(), j = comp && fx.fJson(comp); if (!j) return { ok: false, pending: true };
     const A = s.form.medicalClientInfoData, T = A.dentalFormulaTable && typeof A.dentalFormulaTable === 'object' ? A.dentalFormulaTable : {};
     const M = modelFromJson(j, T, []);
@@ -762,9 +780,9 @@
       const C = anamChanges();
       if (MODE === 'formula') C.fields = [];   // во вкладке «Зубная формула» поля «Анамнеза» не пишутся, только таблица формулы
       let prevA = null, s = null;
-      if (C.fields.length || C.cells.length) {
-        s = await ensureAnam();
-        if (!s) res.msg.push('«Анамнез» не записан: откройте вкладку «Общая информация» карточки и нажмите «Записать» ещё раз' + (res.f ? ' (формула уже внесена)' : ''));
+      if (C.fields.length || C.cells.length) await withAnam(async (s1, saved) => {
+        s = s1; if (saved) res.saved = true;
+        if (!s) res.msg.push('«Анамнез» не записан: визит не сохранился или «Общая информация» не открылась — сохраните визит и нажмите «Записать» ещё раз' + (res.f ? ' (формула уже внесена)' : ''));
         else {
           const M = s.form.medicalClientInfoData;
           prevA = { f: {}, T: clone(M.dentalFormulaTable) };
@@ -778,12 +796,12 @@
           if (ok) { res.a = C.fields.length + C.cells.length; pendDrop(F.cl); }
           else res.msg.push(ok === null ? '«Анамнез» не ответил на сохранение — проверьте вкладку «Общая информация»' : '«Анамнез» не сохранился — сохраните его вручную на вкладке «Общая информация»');
         }
-      }
-      DONE = { fch, comp, prevA, s, base: clone(F.base), baseLinks: clone(F.baseLinks), fText: comp && j && fch.length ? fx.changesText(j, fch, API) : [] };
+      });
+      DONE = { saved: !!res.saved, fch, comp, prevA, s, base: clone(F.base), baseLinks: clone(F.baseLinks), fText: comp && j && fch.length ? fx.changesText(j, fch, API) : [] };
       if (MODE === 'formula') FEDIT = false;
       F.base = clone(F.t); F.baseLinks = clone(F.links);
       FIELDS.forEach((f) => { const st = FS[f.k]; st.orig = fieldVal(f); });
-      API.toast((res.f ? 'Формула: изменений ' + res.f + '. ' : '') + (res.a ? '«Анамнез» сохранён. ' : '') + (res.f ? 'Сохраните визит.' : '') + (res.msg.length ? ' ' + res.msg.join('; ') : ''), res.msg.length ? 'warn' : 'ok');
+      API.toast((res.f ? 'Формула: изменений ' + res.f + '. ' : '') + (res.a ? '«Анамнез» сохранён. ' : '') + (res.f ? (res.saved ? 'Визит сохранён.' : 'Сохраните визит.') : '') + (res.msg.length ? ' ' + res.msg.join('; ') : ''), res.msg.length ? 'warn' : 'ok');
     } catch (e) {
       console.warn('[Медзапись] первичный приём', e);
       API.toast('Ошибка: ' + ((e && e.message) || e), 'bad');
@@ -937,7 +955,7 @@
     if (MODE === 'formula' && F.src.j) h = '<div class="sec"><div class="card"><div class="hint" style="margin:0">' + esc(descr() || 'В формуле нет отметок.') + '</div></div></div>' + h;
     if (MODE === 'prim' && REFILL) h = '<div class="sec"><div class="card pp-pend"><b>Перезаполнение первичного приёма</b><div class="hint" style="margin:4px 0 0">Поля «Анамнеза» и формула — как при первом приёме. <button class="link" data-fview="1">Отмена — к просмотру</button></div></div></div>' + h;
     const nothing = !ch.length && !C.fields.length && !C.cells.length;
-    const foot = (DONE ? '<div class="ftnote">✓ Записано. Формулу сохраните кнопкой «Сохранить» в визите; «Анамнез» уже сохранён.</div><button class="btn sec2" id="fundo"' + (BUSY ? ' disabled' : '') + '>↶ Отменить запись</button>' : '') +
+    const foot = (DONE ? '<div class="ftnote">✓ Записано. ' + (DONE.saved ? 'Визит и «Анамнез» сохранены.' : 'Формулу сохраните кнопкой «Сохранить» в визите; «Анамнез» уже сохранён.') + '</div><button class="btn sec2" id="fundo"' + (BUSY ? ' disabled' : '') + '>↶ Отменить запись</button>' : '') +
       (MODE === 'formula' ? (() => { const ed = changedTeeth().length > 0 || JSON.stringify(F.links || {}) !== JSON.stringify(F.baseLinks || {});
         return '<button class="btn sec2" id="fviewb" title="' + (ed ? 'Изменения на схеме не записаны — они сбросятся' : 'Вернуться к просмотру') + '">' + (ed ? '✕ Отменить правку' : '← К просмотру') + '</button>'; })() : '') +
       '<button class="btn pri" id="fwrite"' + (BUSY || nothing || !F.src.j ? ' disabled' : '') + '>' + (BUSY ? 'Записываю…' : nothing ? 'Изменений нет' : MODE === 'formula' ? 'Записать в формулу' : 'Записать в формулу и «Анамнез»') + '</button>';
@@ -952,7 +970,7 @@
     h += '<div class="sec"><div class="card"><div class="fwrap">' + staticSvg(M) + '</div>' + legendHtml(legendKeysOf(M)) +
       '<div class="fdescr">' + esc(descr() || 'В формуле нет отметок.') + '</div></div></div>';
     if (DONE) h = '<div class="sec"><div class="card pp-pend"><b>✓ Изменения внесены в формулу</b>' + (DONE.fText && DONE.fText.length ? '<div class="fdiff" style="margin-top:6px">' + fx.fDiffH(DONE.fText) + '</div>' : '') +
-      '<div class="hint" style="margin:6px 0 0">Формула сохранится вместе с визитом — нажмите «Сохранить» в визите.</div></div></div>' + h;
+      '<div class="hint" style="margin:6px 0 0">' + (DONE.saved ? 'Визит сохранён вместе с формулой.' : 'Формула сохранится вместе с визитом — нажмите «Сохранить» в визите.') + '</div></div></div>' + h;
     const canPrint = globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print'));
     const foot = (DONE ? '<button class="btn sec2" id="fundo"' + (BUSY ? ' disabled' : '') + '>↶ Отменить запись</button>' : '') + '<span style="flex:1"></span>' +
       (canPrint ? '<button class="btn sec2" id="fprint" title="Печать зубной формулы">🖨 Печать</button>' : '') +

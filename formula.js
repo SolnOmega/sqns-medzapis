@@ -627,7 +627,8 @@
       linked: (a, b) => !!F.links[lk(a, b)],
       linkBtn: (a, b) => hasFix(peek(a)) && hasFix(peek(b)),
       labels: (t) => esc(letters(F.t[t], false)),
-      roots: (t) => { const x = peek(t); return x.root === 'nat' || x.root === 'frag'; }, rootAttr: 'data-fr',
+      // зоны корней — только если в формуле SQNS у корней свои каналы (у 14 / 24 там один общий — статус на весь зуб)
+      roots: (t) => { const x = peek(t); return (x.root === 'nat' || x.root === 'frag') && canalLocs(t).some((l) => TD.canalRoot(t, l)); }, rootAttr: 'data-fr',
     });
   }
 

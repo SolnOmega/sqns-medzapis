@@ -145,14 +145,20 @@
   const rootsOf = (t) => geoOf(t).roots.map((x) => x.id).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
   // корень по умолчанию (штифт, штырь вкладки): самый широкий канал — нёбный у верхних, дистальный у нижних моляров
   const defRoot = (t) => { const a = rootsOf(t); return a.includes('P') ? 'P' : a.includes('D') ? 'D' : a[0]; };
-  // канал SQNS → корень схемы (null — канал на весь зуб, например canalMain у многокорневого)
+  // канал SQNS → корень схемы (null — канал на весь зуб: canalMain у многокорневого).
+  // Имена — по подписям SQNS (проба 30.11.2026): canalPosteriorBuccal — «медиальный щечный», canalAnteriorBuccal — «дистальный щечный»,
+  // canalPalatine — нёбный, canalLingual — язычный (у нижних моляров — к мезиальному корню), canalBuccal — щёчный, canalExtra — дополнительный.
+  // У 14 / 24 в SQNS один canalMain — статусы по корням там не различаются.
+  const CANAL_ROOT = {
+    MB: { canalPosteriorBuccal: 'MB', canalAnteriorBuccal: 'DB', canalPalatine: 'P', canalLingual: 'P', canalExtra: 'MB' },
+    M: { canalPosteriorBuccal: 'M', canalAnteriorBuccal: 'D', canalLingual: 'M', canalExtra: 'M' },
+    B: { canalBuccal: 'B', canalPalatine: 'P', canalLingual: 'P', canalExtra: 'B' },
+  };
   function canalRoot(t, loc) {
-    const ids = rootsOf(t), l = String(loc || '').replace(/^canal/, '');
+    const ids = rootsOf(t);
     if (ids.length === 1) return ids[0];
-    if (ids.includes('MB')) { if (/Palat|Lingu/i.test(l)) return 'P'; if (/Poster|Distal/i.test(l)) return 'DB'; if (/Anter|Mesial|Extra/i.test(l)) return 'MB'; return null; }
-    if (ids.includes('M')) { if (/Poster|Distal/i.test(l)) return 'D'; if (/Anter|Mesial|Lingu|Extra/i.test(l)) return 'M'; return null; }
-    if (ids.includes('B')) { if (/Palat|Lingu/i.test(l)) return 'P'; if (/Bucc|Vestib|Extra/i.test(l)) return 'B'; return null; }
-    return null;
+    const m = CANAL_ROOT[ids.includes('MB') ? 'MB' : ids.includes('M') ? 'M' : 'B'];
+    return (m && m[loc]) || null;
   }
   // набор корней → true (все) / false (нет) / [id…] в порядке rootsOf
   function canonRoots(t, v) {

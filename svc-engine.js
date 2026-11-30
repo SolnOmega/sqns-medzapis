@@ -180,8 +180,8 @@
       Object.keys(L).forEach((l) => Object.keys((L[l] || {}).states || {}).forEach((k) => { const key = t + '|' + l + '|' + k; cur[key] = want[key] = !!(L[l].states[k] || {}).isActive; }));
     });
     const canalLocs = (T, n) => Object.keys(T.locations || {}).filter((l) => /^canal/.test(l) && (l !== 'canalExtra' || n >= 2));
-    // штифт — в один, самый широкий канал: основной → нёбный → дистальный (задний щёчный) → первый по списку
-    const postCanal = (T) => { const L = Object.keys(T.locations || {}).filter((l) => /^canal/.test(l)); return ['canalMain', 'canalPalatine', 'canalPosteriorBuccal'].find((x) => L.includes(x)) || L[0]; };
+    // штифт — в один, самый широкий канал: основной → нёбный → дистальный щёчный (в SQNS это canalAnteriorBuccal) → первый по списку
+    const postCanal = (T) => { const L = Object.keys(T.locations || {}).filter((l) => /^canal/.test(l)); return ['canalMain', 'canalPalatine', 'canalAnteriorBuccal'].find((x) => L.includes(x)) || L[0]; };
     ops.forEach((o) => {
       const t = String(o.t), T = toothOf(j, t); if (!T) return;
       Object.keys(want).forEach((key) => {

@@ -582,12 +582,20 @@
     if (c.startsWith('A16.07.002')) return 'prepCaries';
     return '';
   }
+  // план подготовки (prep.js) для выбранного плана: позиции, которые врачи отметили в «Подготовке» (в т. ч. добавленные вручную)
+  const prepItemsOf = (ids) => { const P = globalThis.SQNSMZ_PREP; try { return P && P.itemsFor ? P.itemsFor(ids) || [] : []; } catch (e) { return []; } };
+  // услуги плана лечения, которые уже описаны позициями подготовки (гигиена, костная пластика, синус-лифт) — в тексте плана не повторять
+  function prepSidSkip(PI) {
+    const P = globalThis.SQNSMZ_PREP, K = (P && P.KINDS) || {}, ids = new Set();
+    PI.forEach((x) => { if (['hyg', 'bone', 'sinus'].includes(x.k) && K[x.k]) [].concat(K[x.k].done || [], K[x.k].prog || []).forEach((id) => ids.add(+id)); });
+    return (it) => ids.has(+it.serviceID || +((it.service || {}).id) || 0);
+  }
   const planItems = (plans, ids) => { const out = []; plans.filter((p) => (ids || []).includes(String(p.id))).forEach((p) => (p.treatmentPlanItems || []).forEach((it) => { if (it.type === 'service' || it.name) out.push(it); })); return out; };
   function planText(plans, ids, O) {
     O = O || {};
     const sel = plans.filter((p) => (ids || []).includes(String(p.id)));
     const items = []; sel.forEach((p) => (p.treatmentPlanItems || []).forEach((it) => { if (it.type === 'service' || it.name) items.push(it); }));
-    const prep = items.filter((it) => !isOrthoItem(it) && !isSkipItem(it) && !(O.takePrep && prepKind(it))).map((it) => { const t = (it.teeth || []).length ? ' — ' + listT(it.teeth) : ''; return it.name.replace(/^\S+\s/, '').replace(/,?\s*1\s*ед\.?/gi, '').replace(/\(\s*\)/, '').trim() + t; });
+    const prep = items.filter((it) => !isOrthoItem(it) && !isSkipItem(it) && !(O.takePrep && prepKind(it)) && !(O.skipItem && O.skipItem(it))).map((it) => { const t = (it.teeth || []).length ? ' — ' + listT(it.teeth) : ''; return it.name.replace(/^\S+\s/, '').replace(/,?\s*1\s*ед\.?/gi, '').replace(/\(\s*\)/, '').trim() + t; });
     const orth = items.filter(isOrthoItem).map((it) => {
       if ((it.teeth || []).length) return it;
       const t = isRemoveItem(it) ? O.remove : isPostItem(it) ? O.removePost : null;
@@ -621,8 +629,10 @@
     if (code === 'K08.8') return 'K08.8 Другие уточнённые изменения зубов и их опорного аппарата' + (crownT && crownT.length ? ': дефект коронковой части ' + (crownT.length > 1 ? 'зубов ' : 'зуба ') + listT(crownT) : ': дефекты коронковой части зубов') + '.';
     return 'K08.1 Потеря зубов вследствие несчастного случая, удаления или локальной периодонтальной болезни.' + (kenn && kenn.length ? ' ' + kenn.map((x, i) => (i ? x.charAt(0).toLowerCase() + x.slice(1) : x)).join('; ') + '.' : '');
   }
+  // в записи включён блок «Зубная формула» — формула уже описана в «Объективно»: ортопедия её не повторяет
+  const dfOn = (X) => ((X && X.blocks) || []).some((b) => b.tpl === 'dentalFormula' && !b.off);
   function orthoExamText(p, X) {
-    const pg = X.page || {}, f = pg.formula, F = f ? readFormula(f) : {}, d = formulaText(F, f);
+    const pg = X.page || {}, f = pg.formula, F = f ? readFormula(f) : {}, d = formulaText(F, f), DF = dfOn(X);
     const kU = kennedy('upper', F), kL = kennedy('lower', F);
     const kTxt = (k, jaw) => !k ? '' : k.full ? 'Полная вторичная адентия ' + JAW_RU[jaw] : 'Частичная вторичная адентия ' + JAW_RU[jaw] + ', ' + k.cls + ' класс по Кеннеди' + (k.mod ? ', ' + k.mod + ' подкласс' : '');
     const dg = [kTxt(kU, 'upper'), kTxt(kL, 'lower')].filter(Boolean);
@@ -638,7 +648,7 @@
     const compl = (p.complaints || []).map((k) => C[k]).filter(Boolean);
     const prevDone = p.prev === 'yes' || (p.prev === 'auto' && hasCons);
     const st = [];
-    st.push(...d.status);
+    if (!DF) st.push(...d.status);
     // конструкции: снимаемые — несостоятельны, остальные — состоятельны
     const good = [], bad = [], seen = new Set();
     const lab = (it, t) => it.text || ((t.length > 1 ? it.label[1] : it.label[0]) + ' ' + listT(t));
@@ -650,25 +660,39 @@
     });
     const extraR = R.filter((t) => !seen.has(t));
     if (extraR.length) bad.push('конструкции в области ' + listT(extraR));
-    if (good.length || bad.length) st.push('Имеющиеся несъёмные конструкции: ' + [good.length ? 'состоятельны — ' + good.join('; ') : '', bad.length ? 'несостоятельны, подлежат снятию — ' + bad.join('; ') : ''].filter(Boolean).join('; ') + '.');
+    if (DF) { if (bad.length) st.push('Несостоятельные несъёмные конструкции, подлежат снятию: ' + bad.join('; ') + '.'); }
+    else if (good.length || bad.length) st.push('Имеющиеся несъёмные конструкции: ' + [good.length ? 'состоятельны — ' + good.join('; ') : '', bad.length ? 'несостоятельны, подлежат снятию — ' + bad.join('; ') : ''].filter(Boolean).join('; ') + '.');
     const REM = { keep: 'состоятелен, пациент продолжает пользоваться', replace: 'несостоятелен, подлежит замене' };
     if (REM[p.remU]) st.push('Съёмный протез верхней челюсти: ' + REM[p.remU] + '.');
     if (REM[p.remL]) st.push('Съёмный протез нижней челюсти: ' + REM[p.remL] + '.');
-    if (d.other.length) st.push(d.other.join('; ') + '.');
+    if (d.other.length && !DF) st.push(d.other.join('; ') + '.');
     st.push('Прикус ' + p.bite + '.');
     st.push({ ok: 'ВНЧС: движения в суставах плавные, безболезненные.', click: 'ВНЧС: щелчок при открывании рта.', pain: 'ВНЧС: болезненность при пальпации.' }[p.tmj]);
     st.push({ ok: 'Слизистая оболочка протезного ложа бледно-розовая, без патологических изменений.', atrophy: 'Атрофия альвеолярного гребня в области дефектов зубного ряда.', inflam: 'Слизистая оболочка протезного ложа гиперемирована.' }[p.mucosa]);
     const plans = pg.plans || [], ids = p.plans || [];
     const main = ids.length > 1 ? [p.mainPlan || ids[0]] : ids;
-    const P1 = planText(plans, main, { takePrep: true, remove: R, removePost: RP.length ? RP : null }), others = ids.filter((x) => !main.includes(x));
+    void plans;
+    const PI = prepItemsOf(main);
+    const P1 = planText(plans, main, { takePrep: true, remove: R, removePost: RP.length ? RP : null, skipItem: prepSidSkip(PI) }), others = ids.filter((x) => !main.includes(x));
     const t = ['Консультация врача-стоматолога-ортопеда. Проведён осмотр, оценка зубной формулы, имеющихся конструкций и окклюзии.' + (p.xray ? ' Анализ рентгенограмм / КЛКТ.' : ''), 'Составлен план лечения:'];
     const tw = (a, one, many) => (a.length > 1 ? many : one) + ' ' + listT(a);
     const surg = [], ther = [];
-    if ((p.prepExt || []).length) surg.push(tw(p.prepExt, 'удаление зуба', 'удаление зубов'));
-    if ((p.prepImp || []).length) surg.push('дентальная имплантация в области ' + listT(p.prepImp));
+    // зубы — из плана лечения (поля блока) и из «Подготовки» (позиции, добавленные врачами вручную, — тоже)
+    const pt = (k) => [].concat(...PI.filter((x) => x.k === k).map((x) => x.teeth.map(String)));
+    const uni = (a, b) => [...new Set((a || []).map(String).concat(b || []))].sort();
+    const reendoT = uni([], pt('reendo')), extT = uni(p.prepExt, pt('ext')), impT = uni(p.prepImp, pt('impl')), carT = uni(p.prepCaries, pt('caries'));
+    const endoT = uni(p.prepEndo, pt('endo')).filter((t) => !reendoT.includes(t));
+    const area = (k, l) => PI.filter((x) => x.k === k).forEach((x) => surg.push(l + (x.teeth.length ? ' в области ' + listT(x.teeth) : '')));
+    if (extT.length) surg.push(tw(extT, 'удаление зуба', 'удаление зубов'));
+    if (impT.length) surg.push('дентальная имплантация в области ' + listT(impT));
+    area('bone', 'костная пластика'); area('sinus', 'синус-лифтинг');
+    PI.filter((x) => x.k === 'other' && x.cat === 'surg' && x.txt).forEach((x) => surg.push(x.txt));
     if ((p.prepSurgText || '').trim()) surg.push(p.prepSurgText.trim());
-    if ((p.prepCaries || []).length) ther.push(tw(p.prepCaries, 'лечение кариеса зуба', 'лечение кариеса зубов'));
-    if ((p.prepEndo || []).length) ther.push(tw(p.prepEndo, 'эндодонтическое лечение зуба', 'эндодонтическое лечение зубов'));
+    if (PI.some((x) => x.k === 'hyg')) ther.push('профессиональная гигиена полости рта');
+    if (carT.length) ther.push(tw(carT, 'лечение кариеса зуба', 'лечение кариеса зубов'));
+    if (endoT.length) ther.push(tw(endoT, 'эндодонтическое лечение зуба', 'эндодонтическое лечение зубов'));
+    if (reendoT.length) ther.push(tw(reendoT, 'перелечивание корневых каналов зуба', 'перелечивание корневых каналов зубов'));
+    PI.filter((x) => x.k === 'other' && x.cat !== 'surg' && x.txt).forEach((x) => ther.push(x.txt));
     if ((p.prepTherText || '').trim()) ther.push(p.prepTherText.trim());
     const prepParts = [];
     if (surg.length) prepParts.push('хирургическая подготовка — ' + surg.join(', '));
@@ -1085,8 +1109,7 @@
         { key: 'vitaeExtra', label: 'Сопутствующие / аллергия', type: 'text', placeholder: 'например: гипертоническая болезнь' },
         { key: 'hygiene', label: 'Гигиена', type: 'seg', options: [opt('хорошая', 'Хорошая'), opt('удовлетворительная', 'Удовл.'), opt('неудовлетворительная', 'Неудовл.')], default: 'удовлетворительная' },
       ],
-      // анамнез и общий осмотр берёт блок «Зубная формула», если включено «из Первичного приёма»
-      fields: (p, T, P, X) => ((X && X.blocks || []).some((b) => b.tpl === 'dentalFormula' && b.params.anam) ? { prognosis: 'Благоприятный.' } : {
+      fields: (p) => ({
         anamnesisVitae: p.vitae.replace('{vitaeExtra}', p.vitaeExtra || '___'),
         objective: 'Общее состояние удовлетворительное. Конфигурация лица не изменена, кожные покровы обычной окраски. ' +
           'Регионарные лимфатические узлы не пальпируются. Открывание рта в полном объёме. ' +
@@ -1096,14 +1119,13 @@
     },
 
     // Зубная формула из вкладки «Первичный приём» (formula.js): таблица в начало «Объективно» (только дневник),
-    // текст формулы — в «Объективно» дневника и протокола; жалобы, анамнез, осмотр — из полей «Анамнеза».
+    // текст формулы — в «Объективно» дневника и протокола. Больше ничего: жалобы, анамнез, осмотр — из блоков лечения.
     // Включается сам на первичных приёмах (postBuild), можно добавить в любую медзапись.
     {
       id: 'dentalFormula', title: 'Зубная формула', icon: '🦷', order: 2,
       params: [
         { key: 'fNote', label: 'Формула', type: 'note', text: (b, pg) => { const D = fdia(pg); return D ? esc2(D.descr) : '⚠️ Зубная формула не найдена — откройте визит пациента.'; } },
         { key: 'table', label: 'Таблица формулы в дневнике', type: 'toggle', default: true },
-        { key: 'anam', label: 'Жалобы, анамнез, осмотр — из «Первичного приёма»', type: 'toggle', default: true },
         { key: 'diag', label: 'Диагноз по формуле', type: 'toggle', default: false },
       ],
       // диагноз по формуле — сам, только если в медзаписи нет других лечебных блоков
@@ -1111,17 +1133,9 @@
       mkb: (p) => { if (!p.diag) return null; const D = fdia(null); const d = D && D.diags[0]; return d ? [d[0], d[1]] : null; },
       fields: (p, T, P, X) => {
         const D = fdia(X && X.page); if (!D) return {};
-        const out = {}, A = D.anam;
+        // только формула: таблица в начало «Объективно» и описание; жалобы, анамнез и осмотр — из блоков лечения и «Общих данных»
+        const out = { objective: D.descr };
         if (p.table) out.objectiveHtml = D.html;
-        if (p.anam) {
-          if (A.complaints) out.complaints = A.complaints;
-          const vit = [A.diseases, A.allergicReactions].filter(Boolean).join(' ');
-          if (vit) out.anamnesisVitae = vit;
-          if (A.diseaseState) out.anamnesisMorbi = A.diseaseState;
-          const bite = String(A.bite || '').trim().replace(/\.$/, '');
-          out.objective = [A.external, bite ? 'Прикус ' + bite.charAt(0).toLowerCase() + bite.slice(1) + '.' : '', A.oralHealth, D.descr].filter(Boolean).join('\n');
-          if (A.laboratoryData) out.xray = A.laboratoryData;
-        } else out.objective = D.descr;
         if (p.diag && D.diag) out.diagnosis = D.diag;
         return out;
       },
@@ -1854,7 +1868,8 @@
         const kenn = p.diag === 'auto' ? dgF : p.diag === 'full' ? ['Полная вторичная адентия'] : p.diag === 'partial' ? ['Частичная вторичная адентия'] : [];
         const diag = diagText(ORTHO_MKB, p.kennedy ? kenn : [], []);
         const st = [];
-        if (p.useFormula && f && (d.status.length || d.constructions.length)) { st.push(...d.status); if (d.constructions.length) st.push('Имеющиеся конструкции: ' + d.constructions.join('; ') + '.'); }
+        if (dfOn(X)) { /* формула — в блоке «Зубная формула» */ }
+        else if (p.useFormula && f && (d.status.length || d.constructions.length)) { st.push(...d.status); if (d.constructions.length) st.push('Имеющиеся конструкции: ' + d.constructions.join('; ') + '.'); }
         else st.push('Дефекты зубных рядов.');
         const N = { fixed: 'несъёмное', implant: 'с опорой на имплантаты', removable: 'съёмное', replace: 'с заменой несостоятельных конструкций' };
         const needs = (p.needs || []).map((k) => N[k]).filter(Boolean), ex = p.need === 'yes' ? (p.extra || []) : [];
@@ -1899,6 +1914,10 @@
         { key: 'remove', autoText: 'из плана', label: 'Снимаем конструкции (несостоятельны)', type: 'toothSet', hl: (b, pg) => consTeeth(pg), hlText: 'конструкции в формуле', need: (b) => !!(b.miss || {}).remove, needText: 'снятие в плане без зубов — укажите' },
         { key: 'removePost', autoText: 'из плана', label: 'Извлекаем штифты / вкладки', type: 'toothSet', hl: (b, pg) => consTeeth(pg), hlText: 'конструкции в формуле', show: (p) => !!p._post, need: (b) => !!(b.miss || {}).removePost, needText: 'в плане без зубов — укажите' },
         { key: 'h2', label: 'Подготовка', type: 'heading' },
+        { key: 'prepNote', label: 'Из «Подготовки»', type: 'note', text: (b) => {
+          const ids = b.params.plans || [], main = ids.length > 1 ? [b.params.mainPlan || ids[0]] : ids, PI = prepItemsOf(main), K = ((globalThis.SQNSMZ_PREP || {}).KINDS) || {};
+          return PI.length ? esc2(PI.map((x) => (x.k === 'other' ? x.txt : (K[x.k] || {}).t || x.k) + (x.teeth.length ? ' ' + listT(x.teeth) : '')).join('; ')) + '<br><span style="color:#64748b">войдёт в «Этап подготовки» вместе с полями ниже</span>' : '';
+        } },
         { key: 'prepExt', autoText: 'из плана', label: 'Хирургия: удаление', type: 'toothSet', need: (b) => !!(b.miss || {}).prepExt, needText: 'в плане без зубов — укажите' },
         { key: 'prepImp', autoText: 'из плана', label: 'Хирургия: имплантация', type: 'toothSet', hl: (b, pg) => missTeeth(pg), hlText: 'отсутствующие зубы', need: (b) => !!(b.miss || {}).prepImp, needText: 'в плане без зубов — укажите' },
         { key: 'prepSurgText', label: 'Хирургия: прочее', type: 'text', placeholder: 'например: удаление экзостозов в области 3.4–3.6' },

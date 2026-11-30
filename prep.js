@@ -725,6 +725,18 @@
     PP.fromPlan = items.length;
   }
 
-  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, prepOf: (p) => { const R = PCget(p); return R && !R.closed ? R : null; },
+  // позиции подготовки для медзаписи (обследование и план): подготовка в выбранном плане лечения, иначе — последняя у пациента.
+  // «не будем» не берётся. teeth — зубы позиции (у синус-лифта и костной пластики — область)
+  function itemsFor(ids) {
+    try {
+      const tab = tabQuick() || tabScope(); if (!tab) return [];
+      const L = visiblePlans(tab).filter((p) => p.id);
+      let R = null;
+      (ids || []).some((id) => { const p = L.find((x) => String(x.id) === String(id)), r = p && PCget(p); if (r && !r.closed && !r.moved) { R = r; return true; } return false; });
+      if (!R) { const c = latest(tab); R = c && c.R; }
+      return R ? sortItems((R.items || []).filter((it) => it && it.st !== 'skip' && KINDS[it.k])).map((it) => ({ k: it.k, teeth: teethOf(it), txt: it.txt || '', cat: catOf(it), man: !!it.man })) : [];
+    } catch (e) { return []; }
+  }
+  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, itemsFor, prepOf: (p) => { const R = PCget(p); return R && !R.closed ? R : null; },
     _test: { parse, latest: () => { const t = tabScope(); return t && latest(t); }, state: () => PP, reset: () => { PP = null; }, mergeEdit, pend, write } };
 })();

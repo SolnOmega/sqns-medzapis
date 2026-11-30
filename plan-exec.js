@@ -179,6 +179,15 @@
     }
     return null;
   }
+  // ортопедия (материал коронок, штифты) из блоков рецепта этапов, строки которых вставляются
+  function orthoMaps(C) {
+    const E = V().plan, out = [];
+    X.plan.groups.forEach((g) => {
+      if (!g.blocks || !C.some((c) => c.g === g)) return;
+      g.blocks.forEach((b) => { let st; try { st = E.stateFrom(b); } catch (e) { return; } if (st && st.scn === 'ortho' && st.params && st.params.omap) out.push(st.params.omap); });
+    });
+    return out;
+  }
   function fPlan(C) {
     const fx = V().fx, comp = fx.fComp(), j = comp && fx.fJson(comp);
     const ops = opsFor(C);
@@ -293,7 +302,8 @@
       const d = X.done = { rows: created, vf, n: created.length, priceWarn, plan: X.plan.title, split: C0.some((c) => c.split) };
       let fMsg = '';
       if (F && F.ok && F.ch.length) {
-        try { fx.applyChanges(F.comp, F.ch); d.fch = F.ch; d.fComp = F.comp; d.fText = fx.changesText(F.j, F.ch, API); fMsg = ', зубная формула обновлена'; }
+        try { fx.applyChanges(F.comp, F.ch); d.fch = F.ch; d.fComp = F.comp; d.fText = fx.changesText(F.j, F.ch, API); fMsg = ', зубная формула обновлена';
+          d.omaps = orthoMaps(C); if (V().tableSync) V().tableSync(API, d, d.omaps); }
         catch (e) { fMsg = '. Формулу обновить не удалось'; }
       }
       API.toast('Добавлено из плана: ' + created.length + fMsg + '. Проверьте и сохраните визит.', 'ok');
@@ -315,7 +325,8 @@
     let fMsg = '';
     if (d.fch && d.fch.length) {
       const comp = d.fComp && !d.fComp.$$destroyed ? d.fComp : fx.fComp();
-      try { if (!comp) throw new Error('нет формулы'); fx.applyChanges(comp, fx.invert(d.fch)); fMsg = ', изменения формулы отменены'; }
+      try { if (!comp) throw new Error('нет формулы'); fx.applyChanges(comp, fx.invert(d.fch)); fMsg = ', изменения формулы отменены';
+        const FM = globalThis.SQNSMZ_FORMULA; if (FM && FM.forget) FM.forget(d.omaps); if (V().tableSync) V().tableSync(API, null, []); }
       catch (e) { fMsg = '. Формулу вернуть не удалось — проверьте её вручную'; }
     }
     if (d.pmark && d.pmark.marks && prepOk()) PREP().unmark(d.pmark).then(() => API.toast('Отметки плана подготовки сняты', 'ok')).catch((e) => API.toast('План подготовки: снимите отметки вручную (' + msg(e) + ')', 'warn'));
@@ -700,6 +711,8 @@
       : '<div class="fdiff" style="margin-top:8px"><div class="flbl">' + (m.ok ? 'Отмечено в плане подготовки' : 'План подготовки: отметки не записаны') + '</div>' +
         (m.marks || []).map((x) => '<div class="fdr"><span class="fon">' + (x.st === 'done' ? '✓' : '◐') + '</span><span>' + esc(x.text) + '</span></div>').join('') +
         (m.ok ? '' : '<div class="hint" style="margin:4px 0 0">После сохранения визита откройте «Подготовку» и нажмите «Записать отметки».</div>') + '</div>';
+    if (d.tbl === 'ok') h += '<div class="hint" style="margin:8px 0 0">Таблица формулы в «Анамнезе» обновлена.</div>';
+    else if (d.tbl === 'wait') h += '<div style="margin-top:8px">' + badge('warn', 'Материал коронок ещё не в «Анамнезе»: карточка не открыта. Запишется кнопкой «Записать» во вкладке «Зубная формула» или при следующем добавлении услуг') + '</div>';
     if (d.priceWarn) h += '<div style="margin-top:8px">' + badge('warn', 'цену из плана поставить не удалось у ' + d.priceWarn + ' ' + plural(d.priceWarn, 'строки', 'строк', 'строк') + ' — стоит цена прайса, проверьте') + '</div>';
     h += '<div class="hint" style="margin:8px 0 0">Проверьте строки и нажмите «Сохранить» в визите — после этого SQNS отметит их в плане как оказанные. Дневник можно заполнить по этим услугам.</div></div></div>';
     if (X.error) h += '<div class="sec"><div class="iss"><div class="bad">⛔ ' + esc(X.error) + '</div></div></div>';
@@ -762,6 +775,8 @@
     });
   }
 
-  globalThis.SQNSMZ_PLANEXEC = { css: CSS, strip, stripPlan, prepLink, prepBlock, active, open, render, bind, banner, preview, allocate, link: linkLine,
+  // смена визита (engine.js): добавленное в прошлый визит отменять уже нельзя
+  function reset() { if (X && !X.busy) { X.done = null; X.sel = {}; X.error = ''; X.on = false; } }
+  globalThis.SQNSMZ_PLANEXEC = { css: CSS, reset, strip, stripPlan, prepLink, prepBlock, active, open, render, bind, banner, preview, allocate, link: linkLine,
     _test: { state: () => X, reset: () => { X = null; }, snap, chosen: () => chosen(), groupsOf, allocSync } };
 })();

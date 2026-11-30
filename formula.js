@@ -133,14 +133,88 @@
     });
     if (x.root === 'impl' && parts.length) x.cons = parts.some((p) => /^(К|ИК)(\s|$)/i.test(p)) ? (x.cons && x.cons.k === 'crown' ? x.cons : { k: 'crown' }) : null;
   }
+  /* ---------------- чья формула: пациент и визит ---------------- */
+  // Модель формулы и поля «Анамнеза» принадлежат одному пациенту и визиту. Сменился пациент или визит — модель
+  // читается заново (иначе печать, медзапись и запись «Анамнеза» взяли бы формулу прошлого пациента).
+  const ownK = (o, k) => o && Object.prototype.hasOwnProperty.call(o, k);
+  function whoNow() {
+    let clV = null, clT = null, vis = null;
+    try {
+      const vEl = document.querySelector('[ng-controller="VisitFormController"]');
+      for (let sc = vEl && scopeOf(vEl); sc; sc = sc.$parent) {
+        if (ownK(sc, 'form') && sc.form && Array.isArray(sc.form.visitItems)) {
+          const f = sc.form, c = f.clientInfo, id = (c && c.id != null ? c.id : null) ?? f.clientInfoID ?? f.clientID ?? null;
+          vis = f.id != null && f.id !== '' ? String(f.id) : 'new'; if (id != null && id !== '') clV = String(id); break;
+        }
+      }
+      const tEl = document.querySelector('[ng-controller="TreatmentPlanTab"]');
+      for (let sc = tEl && scopeOf(tEl); sc; sc = sc.$parent) if (ownK(sc, 'getClientInfo') && typeof sc.getClientInfo === 'function') { const c = sc.getClientInfo(); if (c && c.id != null) clT = String(c.id); break; }
+    } catch (e) { /* */ }
+    return { clV, clT, cl: clV || clT, vis };   // сравнивать — только номера из одного места (форма визита / вкладка планов)
+  }
+  // модель от другого пациента / визита (или пациент тогда был неизвестен) — сбросить
+  function stale() {
+    if (!F) return false;
+    const n = whoNow();
+    if ((n.clV && F.clV && n.clV !== F.clV) || (n.clT && F.clT && n.clT !== F.clT)) return true;
+    if (n.vis && F.vis && n.vis !== F.vis && F.vis !== 'new') return true;
+    if (n.cl && !F.cl && fresh()) return true;
+    return false;
+  }
+  function reset() { F = null; DONE = null; REFILL = false; H = { past: [], fut: [] }; MENU = null; DRAG = null; WIPE = null; FS = {}; }
+  function guard() { if (!BUSY && stale()) reset(); }
+
+  // Материал коронки и вид штифта, поставленные из «Услуг» / «Из плана»: в формуле SQNS для них места нет, их место —
+  // клетка таблицы «Анамнеза». Пока «Анамнез» не записан (карточка не открыта), они ждут здесь (по пациенту и зубу).
+  const PKEY = 'sqnsmz.fmPend';
+  const pendAll = () => { try { return JSON.parse(localStorage.getItem(PKEY) || '{}') || {}; } catch (e) { return {}; } };
+  const pendSave = (o) => { try { localStorage.setItem(PKEY, JSON.stringify(o)); } catch (e) { /* */ } };
+  function pendOf(cl) {
+    if (!cl) return {};
+    const A = pendAll(), P = A[cl] || {}, old = Date.now() - 60 * 864e5;
+    Object.keys(P).forEach((t) => { if (!P[t] || (P[t].at || 0) < old) delete P[t]; });
+    return P;
+  }
+  function pendAdd(cl, hints) {
+    if (!cl || !Object.keys(hints).length) return;
+    const A = pendAll(), P = A[cl] = A[cl] || {};
+    Object.keys(hints).forEach((t) => { P[t] = Object.assign({}, P[t] || {}, hints[t], { at: Date.now() }); });
+    pendSave(A);
+  }
+  function pendDrop(cl, teeth) {
+    if (!cl) return;
+    const A = pendAll(); if (!A[cl]) return;
+    (teeth || Object.keys(A[cl])).forEach((t) => { delete A[cl][t]; });
+    if (!Object.keys(A[cl]).length) delete A[cl];
+    pendSave(A);
+  }
+  // ожидающий материал / штифт — поверх клетки таблицы (он новее: коронку могли поменять)
+  function applyPend(x, t, P) {
+    const h = P && P[t]; if (!h) return;
+    if (h.m && x.cons && (x.cons.k === 'crown' || x.cons.k === 'pont')) x.cons.m = h.m;
+    if (h.post && x.post && (x.root === 'nat' || x.root === 'frag')) x.post = h.post;
+  }
+  const OMAT = { zr: 'zr', zrc: 'zr', em: 'em', mkp: 'mk', mk: 'mk', mkl: 'mk', mklp: 'mk', cl: 'cl' };
+  // ортопедия сценария (omap): материал коронок / промежуточных и вид штифта по зубам
+  function hintsOf(omaps) {
+    const H2 = {};
+    (omaps || []).forEach((om) => Object.keys((om && om.t) || {}).forEach((t) => {
+      const o2 = om.t[t]; if (!o2) return;
+      if (o2.perm && (o2.perm.k === 'crown' || o2.perm.k === 'pont') && OMAT[o2.perm.m]) (H2[t] = H2[t] || {}).m = OMAT[o2.perm.m];
+      if (o2.post === 'met' || o2.post === 'fib') (H2[t] = H2[t] || {}).post = o2.post;
+    }));
+    return H2;
+  }
+
   function load(API) {
     H = { past: [], fut: [] }; MENU = null; DONE = null; WIPE = null;
-    const fx = FXo(), comp = fx && fx.fComp(), j = comp && fx.fJson(comp);
-    F = { t: {}, links: {}, base: {}, baseLinks: {}, anchor: null, src: { comp, j }, ok: !!j };
+    const fx = FXo(), comp = fx && fx.fComp(), j = comp && fx.fJson(comp), who = whoNow();
+    F = { t: {}, links: {}, base: {}, baseLinks: {}, anchor: null, src: { comp, j }, ok: !!j, cl: who.cl, clV: who.clV, clT: who.clT, vis: who.vis };
+    const PND = pendOf(who.cl);
     if (!j) { const pg = API && API.page && API.page(); F.src.j = (pg && pg.formula && pg.formula.permanentTeeth) ? pg.formula : null; }
     const A = anamData();
     const T = (A && A.dentalFormulaTable) || {};
-    if (F.src.j) ALL.forEach((t) => { const x = fromStates(activeStates(F.src.j, t), t); fromCell(x, ((T[colOf(t)] || {})['1']), t); F.t[t] = x; });
+    if (F.src.j) ALL.forEach((t) => { const x = fromStates(activeStates(F.src.j, t), t); fromCell(x, ((T[colOf(t)] || {})['1']), t); applyPend(x, t, PND); F.t[t] = x; });
     else ALL.forEach((t) => { F.t[t] = blank(); });
     // мосты: соседи с коронкой / промежуточной, если хотя бы один — промежуточная
     ['U', 'L'].forEach((J) => SEQ[J].forEach((t, i) => {
@@ -493,6 +567,7 @@
   const visRest = () => { const st = FS.visualInspection || {}; return st.src === 'user' ? String(st.v || '').replace(VIS_RE, '').trim() : (st.rest || EXT); };
   // данные «Первичного приёма» для дневника: формула (текст, таблица, диагнозы) и поля «Анамнеза» (с несохранёнными правками на вкладке)
   function forDiary(page) {
+    guard();
     if (!F) load({ page: () => page || null });
     if (!F || !F.src.j) return null;
     const v = (k) => fieldVal(FIELDS.find((f) => f.k === k));
@@ -506,12 +581,12 @@
   /* ---------------- модель без вкладки: план лечения и печать ---------------- */
   // временно подменить модель (описание, буквы, таблица, схема считаются по F)
   function withModel(M, fn) { const prev = F; F = { t: M.t, links: M.links || {}, base: M.t, anchor: null, src: prev ? prev.src : {} }; try { return fn(); } finally { F = prev; } }
-  const OMAT = { zr: 'zr', zrc: 'zr', em: 'em', mkp: 'mk', mk: 'mk', mkl: 'mk', mklp: 'mk', cl: 'cl' };
   // формула (JSON SQNS или облегчённая копия) + таблица «Анамнеза» + ортопедия из плана (omap: материалы, штифты, мосты)
   function modelFromJson(j, table, omaps) {
     const M = { t: {}, links: {} }; if (!j) return null;
     const T = table || {};
-    ALL.forEach((t) => { const x = fromStates(activeStates(j, t), t); fromCell(x, ((T[colOf(t)] || {})['1']), t); M.t[t] = x; });
+    const PND = pendOf(whoNow().cl);
+    ALL.forEach((t) => { const x = fromStates(activeStates(j, t), t); fromCell(x, ((T[colOf(t)] || {})['1']), t); applyPend(x, t, PND); M.t[t] = x; });
     (omaps || []).forEach((om) => {
       if (!om || !om.t) return;
       Object.keys(om.t).forEach((t) => {
@@ -549,11 +624,38 @@
   });
   const anamTable = () => { const A = anamData(); return (A && A.dentalFormulaTable) || {}; };
   // текущая формула пациента (с правками на вкладке, если открывали)
-  function current(page) { if (!F) load({ page: () => page || null }); return F && F.src.j ? { t: F.t, links: F.links } : null; }
+  function current(page) { guard(); if (!F) load({ page: () => page || null }); return F && F.src.j ? { t: F.t, links: F.links } : null; }
   async function printNow(API) {
     const PR = globalThis.SQNSMZ_PRINT; if (!PR || !PR.printFormula) { API.toast('Модуль печати не загружен', 'bad'); return; }
     if (!F || !F.src.j) { API.toast('Зубная формула не найдена', 'warn'); return; }
     await PR.printFormula(API);
+  }
+
+  /* ---------------- таблица «Анамнеза» после «Услуг» / «Из плана» ---------------- */
+  // Формула SQNS изменилась услугами — таблица формулы в «Анамнезе» догоняет её: буквы по зубам и материал коронок
+  // (omaps — ортопедия сценария). «Анамнез» сохраняется сразу, если карточка («Общая информация») есть на странице;
+  // иначе материал ждёт (pend) и запишется кнопкой во вкладке «Зубная формула» или следующим добавлением услуг.
+  async function afterServices(omaps) {
+    const who = whoNow(); if (!who.cl) return { ok: false, pending: false };
+    pendAdd(who.cl, hintsOf(omaps));
+    guard();
+    if (BUSY || (F && !fresh())) return { ok: false, pending: true };   // формулу правят во вкладке — запишется оттуда
+    const s = anamScope(); if (!s) return { ok: false, pending: true };
+    const fx = FXo(), comp = fx && fx.fComp(), j = comp && fx.fJson(comp); if (!j) return { ok: false, pending: true };
+    const A = s.form.medicalClientInfoData, T = A.dentalFormulaTable && typeof A.dentalFormulaTable === 'object' ? A.dentalFormulaTable : {};
+    const M = modelFromJson(j, T, []);
+    const cells = ALL.map((t) => [colOf(t), letters(M.t[t], true, t)]).filter(([c, v]) => (v || '') !== String(((T[c] || {})['1']) || ''));
+    if (cells.length) {
+      ap(s, () => {
+        const T2 = A.dentalFormulaTable && typeof A.dentalFormulaTable === 'object' ? A.dentalFormulaTable : (A.dentalFormulaTable = {});
+        cells.forEach(([c, v]) => { T2[c] = Object.assign({}, T2[c] || {}, { 1: v }); });
+      });
+      const ok = await saveAnam(s);
+      if (!ok) return { ok: false, pending: true };
+    }
+    pendDrop(who.cl);
+    if (F) F = null;   // вкладка перечитает формулу и таблицу
+    return { ok: true, cells: cells.length };
   }
 
   /* ---------------- запись ---------------- */
@@ -586,7 +688,7 @@
             C.cells.forEach((c) => { T[c] = Object.assign({}, T[c] || {}, { 1: C.row[c] }); });
           });
           const ok = await saveAnam(s);
-          if (ok) res.a = C.fields.length + C.cells.length;
+          if (ok) { res.a = C.fields.length + C.cells.length; pendDrop(F.cl); }
           else res.msg.push(ok === null ? '«Анамнез» не ответил на сохранение — проверьте вкладку «Общая информация»' : '«Анамнез» не сохранился — сохраните его вручную на вкладке «Общая информация»');
         }
       }
@@ -703,6 +805,7 @@
   function filled() { const A = anamData(); return !!A && FIELDS.some((f) => String(A[f.k] == null ? '' : A[f.k]).trim()); }
   function render(API, mode) {
     MODE = mode === 'formula' ? 'formula' : 'prim';
+    guard();
     if (!F) load(API);
     if (MODE === 'prim' && !REFILL && !DONE && filled()) return renderPrimView(API);
     let h = '';
@@ -885,10 +988,14 @@
   `;
 
   globalThis.SQNSMZ_FORMULA = {
-    css: CSS + TD.CSS, render, bind, leave, reload, fresh,
+    css: CSS + TD.CSS, render, bind, leave, reload, fresh, reset, afterServices,
+    // отмена добавления услуг: ожидающий материал этих зубов больше не нужен
+    forget: (omaps) => { const cl = whoNow().cl, t = Object.keys(hintsOf(omaps)); if (cl && t.length) pendDrop(cl, t); },
+    // перед сборкой медзаписи: другой пациент / визит — сброс; без правки на вкладке — формула перечитается при обращении
+    sync: () => { guard(); if (F && fresh() && !BUSY && !Object.keys(FS).some((k) => FS[k] && (FS[k].src === 'user' || FS[k].src === 'chips'))) F = null; },
     descr: () => (F ? descr() : ''), diags: () => diags(), forDiary,
     modelFromJson, staticSvg, legendKeysOf, anamTable, current,
     descrOf: (M) => withModel(M, descr), tableOf: (M) => withModel(M, tableHtml), diagOf: (M) => withModel(M, diagText), letters: (t, full) => (F ? letters(F.t[t], full, t) : ''), LEGEND_TXT, colOf,
-    _test: { model: () => F, setBrush, setRoot, clickTooth, allOps, opsFor, fromStates, fromCell, letters, descr, diagText, anamChanges, tableRow, FS: () => FS, load },
+    _test: { pendOf, pendAdd, whoNow, model: () => F, setBrush, setRoot, clickTooth, allOps, opsFor, fromStates, fromCell, letters, descr, diagText, anamChanges, tableRow, FS: () => FS, load },
   };
 })();

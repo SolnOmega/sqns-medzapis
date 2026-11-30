@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.19.3';
+  const ENGINE_VERSION = '1.19.4';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -218,6 +218,8 @@
   }
   const tagScn = (b, s) => { if (b && s && s.scn) { b.scn = b.scn || []; if (!b.scn.includes(s.scn)) b.scn.push(s.scn); } };
   function buildInitialState() {
+    // формула «Первичного приёма» для медзаписи и печати: перечитать, если на вкладке нет несохранённой правки
+    if (PRIMV() && PRIMV().sync) { try { PRIMV().sync(); } catch (e) { /* */ } }
     PAGE = readPage();
     const services = (PAGE.services || getServices()).map((x) => Object.assign({}, x));
     const blocks = [newBlock('base', [], 'fixed')];
@@ -428,6 +430,7 @@
   function snapshot(ctx) {
     const { j, d } = ctx;
     return {
+      j,   // отмена — только для этого дневника (другой визит / другой дневник — отменять нечего)
       items: j.journalItems.map((it) => it.content), startTime: j.startTime, startDate: j.startDate,
       d: d ? JSON.parse(JSON.stringify({ f: EGISZ_FIELDS.map(([k]) => d[k]), pos: d.employeePosition, ac: d.admissionCondition, dg: d.diagnosesSemd227, sc: d.semdCode })) : null,
       mkb: (j.uniqueJournalItems || []).map((u) => ({ content: u.content, mkbDisease: u.mkbDisease })),
@@ -499,6 +502,7 @@
 
   function doUndo() {
     const ctx = getCtx(); if (!ctx || !undoSnap) return;
+    if (undoSnap.j !== ctx.j) { undoSnap = null; render(); toast('Вставка была в другом дневнике — отменять нечего', 'warn'); return; }
     restore(ctx, undoSnap); undoSnap = null; render(); toast('Вставка отменена', 'ok');
   }
 
@@ -552,7 +556,6 @@
   .di.doc .cv{font-size:11px;opacity:.85}
   .di.warn{--c:#f59e0b} .di.gray{--c:#94a3b8}
   .di .nd{position:absolute;left:6px;top:6px;width:9px;height:9px;border-radius:50%;background:#ef4444;border:2px solid #fff}
-  .di.soon{color:#94a3b8} .di .sn{font-size:10px;font-weight:700;background:#f1f5f9;color:#64748b;border-radius:8px;padding:1px 6px}
   .lock{position:fixed;inset:0;z-index:2147483003;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center}
   .lock.show{display:flex}
   .lk{background:#fff;color:#0f172a;border-radius:18px;padding:22px 24px;max-width:420px;box-shadow:0 24px 64px rgba(15,23,42,.35);font-size:14px;line-height:1.5}
@@ -705,7 +708,7 @@
     DOCK_HTML = ''; renderDock(); renderPopIfOpen();
   }
   // Открыть панель на нужной вкладке. Без указания: в визите нет услуг → «Услуги», есть → «Медзапись».
-  function openPanel(v) { buildInitialState(); undoSnap = undoSnap || null; togglePop(false); HVIEW = null; HOPEN = null; HEDIT = null; HK = '';
+  function openPanel(v) { checkPage(); buildInitialState(); togglePop(false); HVIEW = null; HOPEN = null; HEDIT = null; HK = '';
     if ((v === 'prim' || v === 'fview') && PRIMV()) { VIEW = v; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
     else if (v === 'plan' && PLANV()) VIEW = 'plan';
     else if (v === 'print' && PRINTV()) VIEW = 'print';
@@ -719,7 +722,7 @@
   const tplAllowed = (t) => !DOCS() || DOCS().allowedPos(t.position);   // шаблоны дневника по разделам врача
   let DOCK_HTML = '', popOpen = false;
   function dockState() {   // красные точки: что ещё не сделано в открытом визите
-    const out = { svc: false, diary: false };
+    const out = { diary: false };
     try {
       if (!document.querySelector('[ng-controller="VisitFormController"]')) return out;
       // визит без услуг бывает нормой (ортопедия с оплатой в конце) — точку ставим только на пустой дневник
@@ -738,7 +741,7 @@
     }
     const it = (k, ic, t, dot, extra, num) => '<button class="di' + (extra || '') + '" data-dk="' + k + '">' + (num ? '<span class="nb">' + num + '</span>' : dot ? '<span class="nd"></span>' : '') + '<span class="ic">' + ic + '</span><span>' + t + '</span>' +  '</button>';
     const prepN = PREPV() && ok('prep') ? PREPV().count() : 0;
-    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Услуги', st.svc) : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Услуги') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) { D.innerHTML = h; DOCK_HTML = h; }
     D.classList.toggle('pin', popOpen);
     const S2 = root.getElementById('strip');
@@ -932,7 +935,6 @@
     PRINTV().bind(P, SVC_API);
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }
-  const viewTabs = () => '';   // вкладки заменены боковыми кнопками
   // вкладка «План» (plan.js): план лечения из сценариев «Услуг»
   function renderPlan(P) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
@@ -950,7 +952,7 @@
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = SVCV().render(SVC_API);
     P.innerHTML = '<div class="hd"><div style="font-size:26px">🧾</div><h1>Услуги визита<small>услуг в визите: ' + S.services.length + ' · v' + ENGINE_VERSION + '</small></h1>' +
-      '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + viewTabs() + v.body + '</div><div class="ft">' + v.foot + '</div>';
+      '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     P.querySelector('#refresh').onclick = () => { buildInitialState(); render(); toast('Данные страницы перечитаны'); };
     bindViews(P); SVCV().bind(P, SVC_API);
@@ -1156,7 +1158,7 @@
     const R = compose();
 
     let h = '<div class="hd"><div style="font-size:26px">🦷</div><h1>Медзапись<small>' +
-      (ctx ? (ctx.list.length > 1 ? 'Дневников в визите: ' + ctx.list.length : 'Дневник найден') + ' · услуг в визите: ' + S.services.length : 'Дневник не найден') + ' · v' + ENGINE_VERSION + '</small></h1><button class="x" id="refresh" title="Перечитать страницу (планы, формулу, услуги)">↻</button><button class="x" id="close">×</button></div><div class="body">' + viewTabs();
+      (ctx ? (ctx.list.length > 1 ? 'Дневников в визите: ' + ctx.list.length : 'Дневник найден') + ' · услуг в визите: ' + S.services.length : 'Дневник не найден') + ' · v' + ENGINE_VERSION + '</small></h1><button class="x" id="refresh" title="Перечитать страницу (планы, формулу, услуги)">↻</button><button class="x" id="close">×</button></div><div class="body">';
 
     // «Новая медзапись» / «История»: по умолчанию история — если в визите нет дневника
     const HL = histEntries(), hv = HVIEW || (ctx ? 'new' : 'hist');
@@ -1256,6 +1258,7 @@
     // Проблемы
     if (iss.length) h += '<div class="sec"><h2>Проверка</h2><div class="iss">' + iss.map((i) => '<div class="' + i.lvl + '">' + (i.lvl === 'bad' ? '⛔' : '⚠️') + ' ' + esc(i.text) + '</div>').join('') + '</div></div>';
 
+    if (undoSnap && undoSnap.j !== ctx.j) undoSnap = null;
     h += '</div><div class="ft">' + (undoSnap ? '<div class="ftnote">✓ Вставлено. Проверьте поля и нажмите «Сохранить» в визите.</div><button class="btn sec2" id="undo">↶ Отменить вставку</button>' : '') +
       (ctx ? '<button class="btn sec2" id="mkdiary2" title="Добавить ещё один дневник приёма в этот визит">＋ Ещё дневник</button>' : '') +
       '<button class="btn pri" id="insert"' + (hasBad ? ' disabled title="Исправьте пункты с ⛔"' : '') + '>' + (undoSnap ? 'Вставить заново' : 'Вставить в визит') + '</button></div>';
@@ -1330,6 +1333,76 @@
   }
 
   /* =====================================================================
+   *  7б. СМЕНА ПАЦИЕНТА / ВИЗИТА — проверка раз в 2 с (лёгкая: два элемента страницы, без формулы)
+   * ===================================================================== */
+  // пациент — из формы визита, иначе из вкладки «Планы лечения»; визит — id формы визита ('new' — ещё не сохранён).
+  // Нет формы визита на странице (открыта другая вкладка карточки) — визит не считается сменившимся.
+  const ownK = (o, k) => o && Object.prototype.hasOwnProperty.call(o, k);
+  // номер пациента берётся из двух мест (форма визита / вкладка планов) — сравниваются только номера из одного места
+  function pageKey() {
+    let clV = null, clT = null, vis = null, form = null;
+    try {
+      const vEl = document.querySelector('[ng-controller="VisitFormController"]');
+      for (let sc = vEl && scopeOf(vEl); sc; sc = sc.$parent) {
+        if (ownK(sc, 'form') && sc.form && Array.isArray(sc.form.visitItems)) {
+          form = sc.form; vis = form.id != null && form.id !== '' ? String(form.id) : 'new';
+          const c = form.clientInfo; const id = (c && c.id != null ? c.id : null) ?? form.clientInfoID ?? form.clientID ?? null;
+          if (id != null && id !== '') clV = String(id);
+          break;
+        }
+      }
+      const tEl = document.querySelector('[ng-controller="TreatmentPlanTab"]');
+      for (let sc = tEl && scopeOf(tEl); sc; sc = sc.$parent) {
+        if (ownK(sc, 'getClientInfo') && typeof sc.getClientInfo === 'function') { const c = sc.getClientInfo(); if (c && c.id != null) clT = String(c.id); break; }
+      }
+    } catch (e) { /* */ }
+    return { clV, clT, vis, form };
+  }
+  let PK = { clV: null, clT: null, vis: null, form: null };
+  // что сменилось: 'patient' / 'visit' / ''
+  function pageChange(n) {
+    if ((n.clV && PK.clV && n.clV !== PK.clV) || (n.clT && PK.clT && n.clT !== PK.clT)) return 'patient';
+    if (n.vis && PK.vis && n.vis !== PK.vis) {
+      // новый визит сохранили — та же форма получила номер: это тот же визит
+      if (PK.vis === 'new' && n.form && n.form === PK.form) return '';
+      return 'visit';
+    }
+    if (n.vis === 'new' && PK.vis === 'new' && n.form && PK.form && n.form !== PK.form) return 'visit';
+    return '';
+  }
+  function checkPage() {
+    const n = pageKey(), ch = pageChange(n);
+    if (ch === 'patient') { PK.clV = null; PK.clT = null; PK.vis = null; PK.form = null; }
+    if (n.clV) PK.clV = n.clV;
+    if (n.clT) PK.clT = n.clT;
+    if (n.vis) { PK.vis = n.vis; PK.form = n.form; }
+    if (ch) onPageChange(ch);
+    return ch;
+  }
+  // всё, что относилось к прошлому визиту / пациенту, — с нуля; открытая панель перечитывается
+  function onPageChange(kind) {
+    undoSnap = null; JPICK = null; HVIEW = null; HOPEN = null; HEDIT = null;
+    if (kind === 'patient') { HQ = ''; HK = ''; }
+    CONT_MEM = { visit: null, ids: null, manual: false };
+    [PRIMV(), SVCV(), globalThis.SQNSMZ_PLANEXEC].forEach((m) => { if (m && m.reset) { try { m.reset(kind); } catch (e) { console.warn('[Медзапись] сброс', e); } } });
+    S = null; PAGE = null;
+    if (isOpen) {
+      try { buildInitialState(); if ((VIEW === 'prim' || VIEW === 'fview') && PRIMV()) PRIMV().reload(SVC_API); render(); } catch (e) { console.warn('[Медзапись] перечитать панель', e); }
+      toast(kind === 'patient' ? 'Другой пациент — панель перечитана' : 'Другой визит — панель перечитана', 'warn');
+    }
+  }
+  // состав планов лечения — догружаем заранее (для медзаписи), без чтения формулы
+  function preloadPlans() {
+    try {
+      const tEl = document.querySelector('[ng-controller="TreatmentPlanTab"]'); if (!tEl) return;
+      let sc = scopeOf(tEl); while (sc && !(ownK(sc, 'treatmentPlans') && Array.isArray(sc.treatmentPlans))) sc = sc.$parent;
+      if (!sc) return;
+      const P = globalThis.SQNSMZ_PREP;
+      ensurePlanItems(sc.treatmentPlans.filter((p) => p && p.id && !(P && P.isSys && P.isSys(p))));
+    } catch (e) { /* */ }
+  }
+
+  /* =====================================================================
    *  8. ЗАПУСК
    * ===================================================================== */
   document.addEventListener('keydown', (e) => {
@@ -1350,7 +1423,8 @@
       if (!host) { mount(); console.log('[Медзапись] кнопка добавлена'); }
       if (!booted && DOCS()) { booted = true; DOCS().boot({ toast: (m, l) => toast(m, l), refresh: () => { renderDock(); renderPopIfOpen(); }, lock: lockTab }); }
       renderDock();
-      if (!S) { try { readPage(); } catch (e) { /* */ } }
+      checkPage();
+      preloadPlans();
     } catch (e) { console.error('[Медзапись] ошибка запуска', e); }
   };
   start();

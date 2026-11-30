@@ -59,9 +59,42 @@
   }
 
   // строка визита → сценарий, которым она добавлена (для подбора блоков дневника). Объекты SQNS не трогаем — только WeakMap.
-  const SCN = new WeakMap();
-  const tagScn = (it, scn) => { if (it && scn) { try { SCN.set(it, scn); } catch (e) { /* */ } } };
-  const scnOf = (it) => { try { return (it && SCN.get(it)) || null; } catch (e) { return null; } };
+  // После «Сохранить» визита SQNS пересоздаёт строки — подсказка дублируется в localStorage по пациенту, коду услуги
+  // и зубам (только номера и коды, без данных пациента), живёт 12 часов.
+  const SCN = new WeakMap(), SKEY = 'sqnsmz.scnMem', S_TTL = 12 * 3600e3;
+  const sSig = (it) => normCode(it && it.name) + '|' + ((it && it.teeth) || []).map(String).sort().join('.');
+  function clientNow() {
+    try {
+      const el = document.querySelector('[ng-controller="VisitFormController"]');
+      for (let sc = el && scopeOf(el); sc; sc = sc.$parent) if (own(sc, 'form') && sc.form && Array.isArray(sc.form.visitItems)) {
+        const f = sc.form, c = f.clientInfo, id = (c && c.id != null ? c.id : null) ?? f.clientInfoID ?? f.clientID ?? null; return id != null && id !== '' ? String(id) : null;
+      }
+    } catch (e) { /* */ }
+    return null;
+  }
+  const sMem = () => { try { return JSON.parse(localStorage.getItem(SKEY) || '{}') || {}; } catch (e) { return {}; } };
+  function tagScn(it, scn) {
+    if (!it || !scn) return;
+    try { SCN.set(it, scn); } catch (e) { /* */ }
+    const cl = clientNow(); if (!cl) return;
+    try {
+      const M = sMem(), now = Date.now();
+      Object.keys(M).forEach((k) => { M[k] = (M[k] || []).filter((r) => now - r[2] < S_TTL); if (!M[k].length) delete M[k]; });
+      const L = M[cl] = M[cl] || [], sig = sSig(it);
+      const i = L.findIndex((r) => r[0] === sig); if (i >= 0) L.splice(i, 1);
+      L.push([sig, scn, now]); if (L.length > 60) L.splice(0, L.length - 60);
+      localStorage.setItem(SKEY, JSON.stringify(M));
+    } catch (e) { /* */ }
+  }
+  function scnOf(it) {
+    try {
+      const w = it && SCN.get(it); if (w) return w;
+      if (!it || !it.name) return null;
+      const cl = clientNow(); if (!cl) return null;
+      const r = (sMem()[cl] || []).find((x) => x[0] === sSig(it) && Date.now() - x[2] < S_TTL);
+      return r ? r[1] : null;
+    } catch (e) { return null; }
+  }
 
   /* ---------------- визит на странице ---------------- */
   function visitForm() {
@@ -608,8 +641,9 @@
       SS = fresh(okScn(scnById(last)) ? last : first.id); OPEN_CAT = undefined;
     }
     if (!CTX.plan && SS && !SS.busy) {
-      const vid = visitIdNow();
+      const vid = visitIdNow(), vf = visitForm();
       if (vid && SS._vid && SS._vid !== vid) { SS = fresh(SS.scn); LINK = null; }   // другой визит — шаблон тот же, всё остальное с нуля
+      else if (SS.done && SS.vf && vf && SS.vf !== vf) { SS.done = null; SS.fch = null; SS.fText = null; SS.pmark = null; SS.tbl = null; }   // форма визита сменилась (сохранили / открыли другой) — отменять уже нечего
       if (vid) SS._vid = vid;
     }
     const CATS = CATS_ALL.filter((c) => catOk(c.id));
@@ -651,7 +685,7 @@
     if (SS.done && !PL) {
       h += '<div class="sec"><div class="card done"><b>Добавлено в визит: ' + SS.done.length + '</b>' +
         (SS.lk ? '<div class="hint" style="margin:4px 0 0">Привязано к плану «' + esc(SS.lk.plan || '') + '»: ' + SS.lk.n + (SS.lk.extra ? (SS.lk.prep ? ' · вне плана лечения: ' : ' · сверх плана: ') + SS.lk.extra : '') + '. Отметка «оказано» появится в плане после сохранения визита.</div>' : '') +
-        (SS.fText && SS.fText.length ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">Внесено в зубную формулу</div>' + fDiffH(SS.fText) + '</div>' : '') + prepDoneH() +
+        (SS.fText && SS.fText.length ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">Внесено в зубную формулу</div>' + fDiffH(SS.fText) + '</div>' : '') + tblNote(SS) + prepDoneH() +
         '<div class="hint" style="margin:6px 0 0">Проверьте строки услуг' + (SS.fText && SS.fText.length ? ' и формулу' : '') + ' и нажмите «Сохранить» в визите. Дневник теперь можно заполнить по этим услугам.</div>' +
         '</div></div>';
     }
@@ -698,7 +732,8 @@
     const foot = SS.done && !SS.busy
       ? '<button class="btn sec2" id="svcundo">↶ Отменить</button><button class="btn sec2" id="svcadd"' + (SS._bad ? ' disabled' : '') + '>＋ Добавить ещё</button>' +
         (globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨 Акт</button>' : '') + '<button class="btn pri" id="svcdiary">📝 Заполнить дневник →</button>'
-      : '<button class="btn pri" id="svcadd"' + (SS._bad || SS.busy ? ' disabled' : '') + '>' + (SS.busy ? 'Добавляю…' : 'Добавить в визит') + '</button>';
+      : (hasItems() && !SS.busy ? '<button class="btn sec2" id="svcdiary" title="Заполнить дневник по услугам визита">📝 Дневник →</button>' : '') +
+        '<button class="btn pri" id="svcadd"' + (SS._bad || SS.busy ? ' disabled' : '') + '>' + (SS.busy ? 'Добавляю…' : 'Добавить в визит') + '</button>';
     return { body: h, foot };
   }
 
@@ -825,6 +860,18 @@
     const dia = P.querySelector('#svcdiary'); if (dia) dia.onclick = () => API.gotoDiary();
   }
 
+  // формула SQNS изменилась — таблица формулы в «Анамнезе» (буквы, материал коронок) догоняет её (formula.js)
+  function tableSync(API, st, omaps) {
+    const FM = globalThis.SQNSMZ_FORMULA; if (!FM || !FM.afterServices) return;
+    const mat = (omaps || []).length > 0;
+    FM.afterServices(omaps).then((r) => {
+      if (!st) return;
+      st.tbl = r && r.ok ? (r.cells ? 'ok' : null) : r && r.pending && mat ? 'wait' : null;
+      if (st.tbl) API.rerender();
+    }).catch((e) => { console.warn('[Медзапись] таблица «Анамнеза»', e); });
+  }
+  const tblNote = (st) => (!st || !st.tbl ? '' : st.tbl === 'ok' ? '<div class="hint" style="margin:6px 0 0">Таблица формулы в «Анамнезе» обновлена.</div>'
+    : '<div style="margin:6px 0 0">' + badge('warn', 'Материал коронок ещё не в «Анамнезе»: карточка не открыта. Запишется кнопкой «Записать» во вкладке «Зубная формула» или при следующем добавлении услуг') + '</div>');
   async function doAdd(API) {
     if (SS.busy) return;
     SS.busy = true; SS.error = ''; API.rerender();
@@ -845,14 +892,15 @@
         created.push(NEW); tagScn(NEW, SS.scn);
         if (a.item) { PX().link(NEW, a.item, LK); nLink++; } else if (LK) nExtra++;
       }
-      SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null;
+      SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null; SS.tbl = null;
       // зубная формула — только если все услуги добавились
       let fMsg = '';
       SS.fch = null; SS.fText = null;
       if (SS.fon) {
         const F = formulaPlan();
         if (F.ok && F.ch.length) {
-          try { applyChanges(F.comp, F.ch); SS.fch = F.ch; SS.fComp = F.comp; SS.fText = changesText(F.j, F.ch, API); fMsg = ', зубная формула обновлена'; }
+          try { applyChanges(F.comp, F.ch); SS.fch = F.ch; SS.fComp = F.comp; SS.fText = changesText(F.j, F.ch, API); fMsg = ', зубная формула обновлена';
+            SS.omaps = SS.scn === 'ortho' && SS.params && SS.params.omap ? [SS.params.omap] : []; tableSync(API, SS, SS.omaps); }
           catch (e) { console.warn('[Медзапись] запись формулы', e); fMsg = '. Формулу обновить не удалось'; }
         } else if (!F.ok && F.why) fMsg = '. Формула на странице не найдена — не обновлена';
       }
@@ -876,7 +924,8 @@
     let fMsg = '';
     if (SS.fch && SS.fch.length) {
       const comp = (SS.fComp && !SS.fComp.$$destroyed) ? SS.fComp : fComp();
-      try { if (!comp) throw new Error('нет формулы'); applyChanges(comp, invert(SS.fch)); fMsg = ', изменения формулы отменены'; }
+      try { if (!comp) throw new Error('нет формулы'); applyChanges(comp, invert(SS.fch)); fMsg = ', изменения формулы отменены';
+        const FM = globalThis.SQNSMZ_FORMULA; if (FM && FM.forget) FM.forget(SS.omaps); tableSync(API, null, []); }
       catch (e) { fMsg = '. Формулу вернуть не удалось — проверьте её вручную'; }
     }
     if (SS.pmark && SS.pmark.marks && prepOk()) { const pm = SS.pmark; PREP().unmark(pm).then(() => API.toast('Отметки плана подготовки сняты', 'ok')).catch((e) => API.toast('План подготовки: снимите отметки вручную (' + ((e && e.message) || e) + ')', 'warn')); }
@@ -922,9 +971,16 @@
   // запись в зубную формулу SQNS — для вкладки «Первичный приём» (formula.js)
   const FX = { fComp, fJson, formulaChanges, applyChanges, invert, changesText, fDiffH, toothOf };
   // строки визита — для plan-exec.js (вставка из плана лечения)
+  const hasItems = () => { const vf = visitForm(); return !!vf && visitItems(vf).some((it) => it && it.name); };
   const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up, tagScn,
     // открыть блок плана в «Услугах» с привязкой к плану
     enterLinked: (st, info) => { SS = st; OPEN_CAT = (scnById(st.scn) || {}).cat || null; LINK = Object.assign({}, info, { st }); },
     unlink: () => { LINK = null; }, refresh: (st) => autoParams(st), lines: (st) => withState(st, () => lines()) };
-  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, plan: PLAN, fx: FX, visit: VISIT_API, scnOf, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
+  // смена визита / пациента (engine.js): всё, что относилось к прошлому визиту, — с нуля; выбранный шаблон остаётся
+  function reset() {
+    LINK = null;
+    if (CTX.plan) { if (VISIT && VISIT.SS && !VISIT.SS.busy) VISIT.SS = fresh(VISIT.SS.scn); return; }   // открыт «План»: сбросить отложенное состояние «Услуг»
+    if (SS && !SS.busy) SS = fresh(SS.scn);
+  }
+  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, reset, plan: PLAN, fx: FX, visit: VISIT_API, scnOf, tableSync, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
 })();

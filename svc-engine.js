@@ -864,7 +864,9 @@
       if (c && k === 'rest' && 'tempOff' in c) c.tempOff = true;   // реставрация после временной — временную снять
       lsSet(SS.scn); OPEN_CAT = 'ther'; LINK = null; API.rerender();
     });
-    on('[data-ufx]', 'click', (e) => memOps(API, [{ k: e.currentTarget.dataset.ufx, d: PREP().todayIso() }], 'Убрано из «Не закончено»'));
+    // «×» запоминает случай: дата + номер визита, с которого он идёт (новое лечение того же зуба покажется снова)
+    on('[data-ufx]', 'click', (e) => { const k = e.currentTarget.dataset.ufx, U = PREP().unfinished(API), u = U.open.concat(U.hidden).find((x) => x.id === k);
+      memOps(API, [{ k, d: PREP().todayIso() + '#' + (u && u.vid ? u.vid : '=') }], 'Убрано из «Не закончено»'); });
     on('[data-ufr]', 'click', (e) => memOps(API, [{ k: e.currentTarget.dataset.ufr, d: null }], 'Возвращено в «Не закончено»'));
     on('[data-ufshow]', 'click', () => { UF_SHOW = !UF_SHOW; API.rerender(); });
     on('[data-memflush]', 'click', () => { const P = PREP(); if (!P) return; P.memSet([], true).then((r) => { API.toast(r.ok ? 'Записано в служебный план' : 'Не записалось: ' + (r.error || 'попробуйте ещё раз'), r.ok ? 'ok' : 'bad'); API.rerender(); }); });
@@ -995,7 +997,7 @@
       SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null; SS.tbl = null;
       // «Без постоянной пломбы»: эти зубы не появятся в «Не закончено» (отметка — в служебном плане, для всех ПК)
       SS.np = noPermTeeth();
-      if (SS.np.length && PREP() && PREP().memSet) PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: PREP().todayIso() })), true).then(() => API.rerender());
+      if (SS.np.length && PREP() && PREP().memSet) { const vid = visitIdNow(); PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: PREP().todayIso() + '#' + (vid && /^\d+$/.test(vid) ? vid : '=') })), true).then(() => API.rerender()); }
       // зубная формула — только если все услуги добавились
       let fMsg = '';
       SS.fch = null; SS.fText = null;

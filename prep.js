@@ -770,8 +770,8 @@
     } catch (e) { return []; }
   }
   /* ---------------- память скрипта: строка [sqnsmz-mem:v1] в служебном плане пациента ---------------- */
-  // Общая для всех ПК клиники. dis — отметки «×» по незаконченному лечению: 'rest|36' → дата (ГГГГ-ММ-ДД), с которой
-  // пункт скрыт (новое такое же лечение позже этой даты покажется снова). Не удалось записать сразу (нет служебного
+  // Общая для всех ПК клиники. dis — отметки «×» по незаконченному лечению: 'rest|36' → 'ГГГГ-ММ-ДД#номер визита'
+  // (какой именно случай убран; новое такое же лечение покажется снова) — см. unfinished. Не удалось записать сразу (нет служебного
   // плана, форма плана не открылась) — отметка ждёт в браузере этого ПК и пишется при следующей возможности.
   const MPK = 'sqnsmz.memPending';
   const mpend = { get: (c) => { try { return (JSON.parse(localStorage.getItem(MPK) || '{}')[c]) || []; } catch (e) { return []; } },
@@ -858,24 +858,34 @@
       V.forEach((v) => Object.keys(v.F).forEach((t) => {
         const F = v.F[t];
         if (F.ext) { delete E[t]; delete R[t]; return; }
-        if (F.ob) { delete E[t]; if (F.perm || F.ortho) delete R[t]; else R[t] = { d: v.d }; return; }
-        if (F.st) { E[t] = { d: v.d, can: F.can || (E[t] && E[t].can) || null, ca: !!F.ca }; delete R[t]; return; }
+        if (F.ob) { delete E[t]; if (F.perm || F.ortho) delete R[t]; else R[t] = { d: v.d, vid: v.id }; return; }
+        if (F.st) { E[t] = { d: v.d, vid: v.id, can: F.can || (E[t] && E[t].can) || null, ca: !!F.ca }; delete R[t]; return; }
         if (F.perm || F.ortho) { delete R[t]; return; }
-        if (F.tmp && !E[t]) R[t] = { d: v.d };
+        if (F.tmp && !E[t]) R[t] = { d: v.d, vid: v.id };
       }));
       // в открытом визите по этому зубу уже работают — не показывать
       const C = flagsOf(pg.visitItems || []);
-      // зуб есть в подготовке (открытая позиция) или в ортопедии плана лечения — там и покажется
+      // реставрация не нужна (пункт не показывается) только одним путём: на зуб запланирована вкладка любого типа
+      // (A16.07.003, культевая A16.07.033) в том плане лечения, по которому идёт подготовка, и сам зуб есть в этой подготовке.
+      // Коронка в плане и «активный» план сами по себе ничего не прячут: план мог быть отмечен активным, а по нему не идут (1.21.3)
       const tab = tabQuick() || tabScope(), cp = tab && latest(tab);
-      const prepT = new Set(), prepE = new Set();
-      ((cp && cp.R.items) || []).forEach((it) => { if (!isOpen(it)) return; teethOf(it).forEach((t) => { prepT.add(t); if (it.k === 'endo' || it.k === 'reendo') prepE.add(t); }); });
-      const orthoT = new Set(); (pg.plans || []).forEach((p) => { if (isSys(p)) return; (p.treatmentPlanItems || []).forEach((it) => { if (svcKind(it) === 'ortho') (it.teeth || []).forEach((t) => orthoT.add(String(t))); }); });
+      const prepE = new Set(), inlayT = new Set();
+      ((cp && cp.R.items) || []).forEach((it) => { if (isOpen(it) && (it.k === 'endo' || it.k === 'reendo')) teethOf(it).forEach((t) => prepE.add(t)); });
+      if (cp && !isSys(cp.plan)) {
+        const inPrep = new Set(); cp.R.items.forEach((it) => { if (it.st !== 'skip') teethOf(it).forEach((t) => inPrep.add(t)); });
+        const pl = (pg.plans || []).find((p) => String(p.id) === String(cp.plan.id)) || cp.plan;
+        (pl.treatmentPlanItems || []).forEach((it) => { if (/^A16\.07\.0(03|33)/.test(codeOf(it.name))) (it.teeth || []).forEach((t) => { if (inPrep.has(String(t))) inlayT.add(String(t)); }); });
+      }
       const M = mem() || { dis: {} }, dis = M.dis || {};
+      // отметка «×»: «ГГГГ-ММ-ДД#номер визита» — убран именно этот случай (визит, с которого он идёт); новое лечение
+      // того же зуба, даже в тот же день, покажется снова. «#=» — номера визита не было (визит не сохранён): убран случай этого дня.
+      // Старые отметки — только дата: прячут случаи, начатые раньше этой даты
+      const gone = (v, x) => { if (!v) return false; const [dd, vv] = String(v).split('#'); return vv === '=' ? dd >= x.d : vv ? vv === String(x.vid) : dd > x.d; };
       const add = (k, t, x) => {
         // эндо в процессе показывается и когда зуб есть в подготовке (там оно «в процессе»): так виднее, и сразу оба варианта
-        if (x.d < from || C[t] || (k === 'rest' && (prepT.has(t) || orthoT.has(t)))) return;
-        const it = { id: k + '|' + t, k, t, d: dmyOf(x.d), iso: x.d, can: x.can || null, ca: !!x.ca, prep: prepE.has(t) };
-        (dis[it.id] && dis[it.id] >= x.d ? out.hidden : out.open).push(it);
+        if (x.d < from || C[t] || (k === 'rest' && inlayT.has(t))) return;
+        const it = { id: k + '|' + t, k, t, d: dmyOf(x.d), iso: x.d, vid: x.vid || '', can: x.can || null, ca: !!x.ca, prep: prepE.has(t) };
+        (gone(dis[it.id], x) ? out.hidden : out.open).push(it);
       };
       Object.keys(E).forEach((t) => add('endo', t, E[t]));
       Object.keys(R).forEach((t) => add('rest', t, R[t]));

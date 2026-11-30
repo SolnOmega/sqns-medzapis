@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.20.2';
+  const ENGINE_VERSION = '1.20.3';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -694,6 +694,7 @@
   .hdd{flex:none;width:9px;height:9px;border-radius:50%}
   .hcv{flex:none;color:#94a3b8;font-size:12px}
   .hbody{padding:4px 12px 12px;border-top:1px solid #eef2f7}
+  .vlist .he{border-left:4px solid #e2e8f0} .vlist .htt b{white-space:normal}
   .vbar{display:flex;align-items:center;gap:8px;background:#f0fdfa;border:1.5px solid #99f6e4;border-radius:12px;padding:7px 10px;margin:0 0 10px;font-size:12.5px;color:#134e4a}
   .vbar.old{background:#fff7ed;border-color:#fdba74;color:#7c2d12} .vbi{font-size:16px} .vbt{flex:1;min-width:0;line-height:1.35} .vbw{font-size:11.5px;font-weight:700;color:#c2410c}
   .vbb{border:0;border-radius:9px;padding:6px 10px;font-size:12px;font-weight:700;color:#fff;background:linear-gradient(135deg,#0ea5a3,#6366f1);cursor:pointer;white-space:nowrap} .vbb:disabled{opacity:.5}
@@ -1012,6 +1013,54 @@
     if (C.length) return 'ther';
     return '';
   }
+  // Короткое описание визита по услугам: «Лечение кариеса 1.6, 2.5 · Лечение пульпита 3.6». Анестезия, изоляция, швы и т. п.
+  // не пишутся; приём врача — только если больше ничего не делали («Консультация ортопеда»). Правило: [код/название, подпись, вид]
+  // вид: m — основное (с зубами), a — вспомогательное (показывается, только если основного нет), r — приём, x — не показывать
+  const VSUM = [
+    [/^B01\.003|^A02\.07\.001|^A16\.07\.025|^A16\.07\.097|^A11\.12\.009|^A16\.07\.082$|^B01\.064\.007|телемедицин/i, '', 'x'],
+    [/^B01\.065\.001/, 'Консультация терапевта', 'r'], [/^B01\.065/, 'Приём терапевта', 'r'],
+    [/^B01\.066\.001/, 'Консультация ортопеда', 'r'], [/^B01\.066/, 'Приём ортопеда', 'r'],
+    [/^B01\.067\.001/, 'Консультация хирурга', 'r'], [/^B01\.067/, 'Приём хирурга', 'r'], [/^B01/, 'Приём', 'r'],
+    [/снятие\s+швов/i, 'Снятие швов', 'm'],
+    [/^A16\.07\.0(09|10)\b/, 'Лечение пульпита', 'm'], [/^A16\.07\.082\.00/, 'Перелечивание каналов', 'm'],
+    [/^A16\.07\.008/, 'Пломбирование каналов', 'm'], [/^A16\.07\.030\.003/, 'Эндолечение (кальций)', 'm'], [/^A16\.07\.030|^A22\.07\.004/, 'Эндолечение', 'm'],
+    [/^A16\.07\.091/, 'Снятие временной пломбы', 'a'], [/^A16\.07\.002\.009|временн\S*\s+пломб/i, 'Временная пломба', 'a'], [/^A16\.07\.092/, 'Трепанация', 'a'],
+    [/^A16\.07\.002.*прокладк/i, '', 'x'], [/^A16\.07\.002.*icon/i, 'ICON', 'm'], [/^A16\.07\.002.*винир/i, 'Композитные виниры', 'm'],
+    [/^A16\.07\.031/, 'Реставрация', 'm'], [/^A16\.07\.002/, 'Лечение кариеса', 'm'],
+    [/^A16\.07\.051|^A22\.07\.002/, 'Профессиональная гигиена', 'm'], [/^A16\.07\.057/, 'Герметизация фиссур', 'm'], [/^A11\.07\.012/, 'Фторирование', 'm'],
+    [/^A16\.07\.0(01|24)/, 'Удаление', 'm'],
+    [/^A16\.07\.054.*формировател/i, 'Формирователи десны', 'm'], [/^A16\.07\.0(54|06).*а+б+атмент|мультиюнит/i, 'Абатменты', 'm'], [/^A16\.07\.0(54|06).*шаблон/i, 'Хирургический шаблон', 'a'],
+    [/^A16\.07\.054/, 'Имплантация', 'm'], [/^A16\.30\.026/, 'Удаление имплантата', 'm'],
+    [/^A16\.07\.055/, 'Синус-лифтинг', 'm'], [/^A16\.07\.041|^A16\.23\.042/, 'Костная пластика', 'm'],
+    [/^A16\.07\.089|^A16\.30\.058|^A16\.07\.026/, 'Пластика мягких тканей', 'm'],
+    [/^A16\.07\.004/, 'Коронки', 'm'], [/^A16\.07\.005/, 'Мостовидный протез', 'm'], [/^A16\.07\.003/, 'Вкладки / виниры', 'm'], [/^A16\.07\.033/, 'Культевые вкладки', 'm'],
+    [/^A16\.07\.006/, 'Протезирование на имплантатах', 'm'], [/^A16\.07\.0(23|35|36|37|38)/, 'Съёмный протез', 'm'],
+    [/^A16\.07\.053/, 'Снятие конструкций', 'm'], [/^A16\.07\.094/, 'Извлечение штифта / вкладки', 'm'], [/^A16\.07\.049/, 'Повторная фиксация', 'm'],
+    [/^A23\.07|^A02\.07\.010/, 'Ортопедический этап', 'a'], [/^A06/, 'Рентгенография', 'a'],
+  ];
+  const ENDO_L = ['Лечение пульпита', 'Перелечивание каналов', 'Пломбирование каналов', 'Эндолечение', 'Эндолечение (кальций)'];
+  function vSummary(v) {
+    const G = [], add = (l, k, tt) => { let g = G.find((x) => x.l === l); if (!g) G.push(g = { l, k, t: new Set() }); tt.forEach((t) => g.t.add(String(t))); };
+    vSvc(v).forEach((it) => {
+      const nm = String(it.name || ''), key = normCode(nm) + ' ' + nm.replace(/^\S+\s+/, '');
+      const r = VSUM.find(([re]) => re.test(key));
+      if (r && r[2] === 'x') return;
+      if (r) add(r[1], r[2], it.teeth || []);
+      else add(cut(nm.replace(/^\S+\s+/, ''), 40), 'm', it.teeth || []);
+    });
+    // эндо на зубе: «пульпит» / «перелечивание» поглощают «пломбирование» и «эндолечение»; пломба после эндо — не «кариес»
+    G.forEach((g) => { g.n0 = g.t.size; });
+    const has = (l) => G.find((g) => g.l === l);
+    const endoT = new Set(); G.filter((g) => ENDO_L.includes(g.l)).forEach((g) => g.t.forEach((t) => endoT.add(t)));
+    ['Лечение пульпита', 'Перелечивание каналов'].forEach((l) => { const g = has(l); if (!g) return; ['Пломбирование каналов', 'Эндолечение', 'Эндолечение (кальций)'].forEach((l2) => { const g2 = has(l2); if (g2) g.t.forEach((t) => g2.t.delete(t)); }); });
+    const g3 = has('Пломбирование каналов'); ['Эндолечение', 'Эндолечение (кальций)'].forEach((l2) => { const g4 = has(l2); if (g3 && g4) g3.t.forEach((t) => g4.t.delete(t)); });
+    const car = has('Лечение кариеса'); if (car) endoT.forEach((t) => car.t.delete(t));
+    const live = G.filter((g) => !(g.n0 > 0 && g.t.size === 0)), main = live.filter((g) => g.k === 'm');
+    const show = main.length ? main : live.filter((g) => g.k === 'a').length ? live.filter((g) => g.k === 'a') : live.filter((g) => g.k === 'r');
+    const ft = (S) => [...S].sort((a, b) => (SEQ_T.indexOf(a) - SEQ_T.indexOf(b))).map((t) => fmtTooth(t)).join(', ');
+    return show.map((g) => g.l + (g.t.size ? ' ' + ft(g.t) : '')).join(' · ');
+  }
+  const SEQ_T = ['18', '17', '16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26', '27', '28', '48', '47', '46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36', '37', '38'];
   // «Визит»: сегодняшний визит этого врача (или пустой / новый) — сразу услуги; визит другого дня или врача — список; визитов нет — новый
   function visitEntry() {
     const ch = chScope();
@@ -1071,13 +1120,13 @@
     if (!ch) return { body: '<div class="card empty">Откройте карточку пациента — вкладку «История болезни».</div>', foot: '' };
     const V = visitsAll(ch), today = new Date();
     let h = '<div class="sec"><button class="btn pri" data-vnew="1" style="width:100%"' + (VBUSY ? ' disabled' : '') + '>' + (VBUSY ? '⏳ Открываю… (если SQNS спрашивает про сохранение — ответьте)' : '＋ Новый визит') + '</button></div>';
-    h += '<div class="sec"><h2>Визиты пациента · ' + V.length + '</h2><div class="hlist">';
+    h += '<div class="sec"><h2>Визиты пациента · ' + V.length + '</h2><div class="hlist vlist">';
     V.forEach((v) => {
       const d = vDate(v), cur = ch.selectedVisit === v || (v.id && v.id === ch.selectedVisitID), sv = vSvc(v), k = vKind(v), doc = vDoc(v);
       const key = String(v.id != null ? v.id : 'u' + v.__id__);
-      const what = sv.length ? sv.map((it) => String(it.name).replace(/^\S+\s+/, '') + ((it.teeth || []).length ? ' ' + it.teeth.map((t) => fmtTooth(String(t))).join(', ') : '')).join('; ') : (v.id ? 'без услуг' : 'новый, не сохранён');
+      const what = (sv.length ? vSummary(v) : '') || (v.id ? 'Без услуг' : 'Новый визит, не сохранён');
       h += '<div class="he' + (k ? ' k-' + k : '') + (cur ? ' open' : '') + '"><button class="hr" data-vpick="' + esc(key) + '"' + (VBUSY ? ' disabled' : '') + '><span class="hdt">' + esc(dmyS(d)) + (v.startTime ? '<i>' + esc(v.startTime) + '</i>' : '') + (sameDay(d, today) ? '<i>сегодня</i>' : '') + '</span>' +
-        '<span class="htt"><b>' + esc(cut(what, 110)) + '</b></span>' + (cur ? '<span class="hcur">текущий</span>' : '') +
+        '<span class="htt"><b>' + esc(cut(what, 140)) + '</b></span>' + (cur ? '<span class="hcur">текущий</span>' : '') +
         (doc ? '<span class="hdoc" title="' + esc(doc.name) + '"><span class="hdd" style="background:' + esc(doc.color || '#94a3b8') + '"></span>' + esc(doc.name) + '</span>' : '') + '</button></div>';
     });
     h += '</div>';

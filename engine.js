@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.20.0';
+  const ENGINE_VERSION = '1.20.1';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -694,6 +694,9 @@
   .hdd{flex:none;width:9px;height:9px;border-radius:50%}
   .hcv{flex:none;color:#94a3b8;font-size:12px}
   .hbody{padding:4px 12px 12px;border-top:1px solid #eef2f7}
+  .vbar{display:flex;align-items:center;gap:8px;background:#f0fdfa;border:1.5px solid #99f6e4;border-radius:12px;padding:7px 10px;margin:0 0 10px;font-size:12.5px;color:#134e4a}
+  .vbar.old{background:#fff7ed;border-color:#fdba74;color:#7c2d12} .vbi{font-size:16px} .vbt{flex:1;min-width:0;line-height:1.35} .vbw{font-size:11.5px;font-weight:700;color:#c2410c}
+  .vbb{border:0;border-radius:9px;padding:6px 10px;font-size:12px;font-weight:700;color:#fff;background:linear-gradient(135deg,#0ea5a3,#6366f1);cursor:pointer;white-space:nowrap} .vbb:disabled{opacity:.5}
   .hsec{margin-top:9px} .hl{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#6366f1;font-weight:800;margin-bottom:3px}
   .hv{font-size:13px;line-height:1.5;color:#1e293b} .hv p{margin:0 0 4px} .hv table{border-collapse:collapse}
   .hbody textarea{min-height:44px}
@@ -750,7 +753,7 @@
     }
     const it = (k, ic, t, dot, extra, num) => '<button class="di' + (extra || '') + '" data-dk="' + k + '">' + (num ? '<span class="nb">' + num + '</span>' : dot ? '<span class="nd"></span>' : '') + '<span class="ic">' + ic + '</span><span>' + t + '</span>' +  '</button>';
     const prepN = PREPV() && ok('prep') ? PREPV().count() : 0;
-    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Услуги') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    const h = cur && cur.mode === 'login' ? doc : doc + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) { D.innerHTML = h; DOCK_HTML = h; }
     D.classList.toggle('pin', popOpen);
     const S2 = root.getElementById('strip');
@@ -769,7 +772,8 @@
   function dockAction(k) {
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
-    if (k === 'svc' || k === 'diary') { if (isOpen && VIEW === k) closePanel(); else openPanel(k); return; }
+    if (k === 'svc') { if (isOpen && VIEW === 'svc') closePanel(); else visitEntry(); return; }
+    if (k === 'diary') { if (isOpen && VIEW === k) closePanel(); else openPanel(k); return; }
     if (k === 'prim' || k === 'fview') { if (!PRIMV() || (DOCS() && !DOCS().allowed('prim'))) return; if (isOpen && VIEW === k) closePanel(); else openPanel(k); return; }
     if (k === 'plan' && DOCS() && !DOCS().allowed('plan')) return;
     if (k === 'plan' && PLANV()) {
@@ -972,14 +976,137 @@
   function bindViews(P) {
     P.querySelectorAll('[data-view]').forEach((el) => el.addEventListener('click', (e) => { VIEW = e.currentTarget.dataset.view; buildInitialState(); render(); }));
   }
+  /* =====================================================================
+   *  6а. ВИЗИТЫ — список визитов пациента, выбор, новый визит (кнопка «Визит»)
+   * ===================================================================== */
+  // SQNS (scope CaseHistory, проба 30.11.2026): caseHistory.visits (новые первыми), selectedVisit, clickSelectVisit(v),
+  // clickAddVisit() — новый визит сверху списка (не сохранён, id нет); оба через checkedClick (SQNS сам спросит про несохранённое)
+  let VLIST = false, VBUSY = false;
+  const VEMP = {}, VEMPL = {};
+  function chScope() {
+    const el = document.querySelector('[ng-controller="CaseHistory"]');
+    for (let sc = el && scopeOf(el); sc; sc = sc.$parent) if (typeof sc.clickAddVisit === 'function' && sc.caseHistory) return sc;
+    return null;
+  }
+  const vDate = (v) => { const d = v && v.date instanceof Date ? v.date : v && v.date ? new Date(String(v.date).replace(' ', 'T')) : null; return d && !isNaN(d) ? d : null; };
+  const sameDay = (a, b) => a && b && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const dmyS = (d) => (d ? String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + d.getFullYear() : '—');
+  const visitsAll = (ch) => ((ch && ch.caseHistory && ch.caseHistory.visits) || []).filter((v) => v && v.visible !== 0 && v.visible !== false);
+  const vSvc = (v) => (v.visitItems || []).filter((it) => it && it.name && (!it.type || it.type === 'service'));
+  const meEid = () => { try { return localStorage.getItem('currentEmployeeId'); } catch (e) { return null; } };
+  // врач визита: из списка врачей скрипта, иначе ФИО из SQNS (только инициалы, кэш)
+  function vDoc(v) {
+    const id = v && v.employeeID; if (id == null) return null;
+    const w = DOCS() && DOCS().who ? DOCS().who(id) : null; if (w) return w;
+    if (VEMP[id]) return VEMP[id];
+    if (!VEMPL[id]) VEMPL[id] = fetch('/admin/employee/getJson/id/' + id, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } })
+      .then((r) => (r.ok ? r.json() : null)).then((j) => { const m = j && (j.model || j); const n = m ? String(m.initialsName || '').trim() : ''; const c = m ? String(m.color || '').replace(/^#/, '') : '';
+        if (n) { VEMP[id] = { name: n, color: /^[0-9a-f]{6}$/i.test(c) ? '#' + c : null }; if (isOpen && VIEW === 'svc' && VLIST) render(); } }).catch(() => {});
+    return null;
+  }
+  // вид визита по услугам: хирургия → ортопедия → терапия
+  function vKind(v) {
+    const C = vSvc(v).map((it) => normCode(it.name));
+    if (C.some((c) => /^A16\.07\.(001|024|054|055|041|091|092|040|026|058|060|062)|^A16\.07\.06|^B01\.067/.test(c))) return 'surg';
+    if (C.some((c) => /^A16\.07\.(003|004|005|006|023|033|035|036|037|038)|^A23\.07|^B01\.066/.test(c))) return 'ortho';
+    if (C.length) return 'ther';
+    return '';
+  }
+  // «Визит»: сегодняшний визит этого врача (или пустой / новый) — сразу услуги; визит другого дня или врача — список; визитов нет — новый
+  function visitEntry() {
+    const ch = chScope();
+    if (!ch) { VLIST = false; openPanel('svc'); return; }
+    const V = visitsAll(ch), cur = ch.selectedVisit;
+    if (!V.length) { VLIST = false; openPanel('svc'); newVisit(); return; }
+    const today = cur && sameDay(vDate(cur), new Date()), mine = cur && (cur.employeeID == null || String(cur.employeeID) === String(meEid()));
+    VLIST = !!cur && !(!cur.id || (today && (mine || !vSvc(cur).length)));   // выбранного визита не видно — как раньше, услуги
+    openPanel('svc');
+  }
+  async function waitSel(ch, pred, ms) { for (let i = 0; i < (ms || 4000) / 100; i++) { if (pred(ch.selectedVisit)) return true; await sleep(100); } return false; }
+  async function newVisit() {
+    const ch = chScope(); if (!ch || VBUSY) return;
+    const cur = ch.selectedVisit;
+    if (cur && !cur.id && !vSvc(cur).length) { VLIST = false; render(); return; }   // новый пустой уже открыт
+    VBUSY = true; render();
+    try {
+      const a = document.querySelector('a[href="#caseHistory"]'); if (a && a.parentElement && !a.parentElement.classList.contains('ui-state-active')) { a.click(); await sleep(400); }
+      PAGE_QUIET = Date.now(); apply(ch, () => ch.clickAddVisit());
+      const ok = await waitSel(ch, (v) => v && v !== cur && !v.id, 6000);
+      if (ok) { await sleep(500); VLIST = false; PAGE_QUIET = Date.now(); toast('Новый визит создан — добавьте услуги и сохраните визит', 'ok'); }
+      else toast('SQNS не открыл новый визит (возможно, ждёт ответа про несохранённые изменения)', 'warn');
+    } catch (e) { toast('Новый визит: ' + ((e && e.message) || e), 'bad'); }
+    VBUSY = false; buildInitialState(); render();
+  }
+  async function pickVisit(key) {
+    const ch = chScope(); if (!ch || VBUSY) return;
+    const v = visitsAll(ch).find((x) => String(x.id != null ? x.id : 'u' + x.__id__) === key); if (!v) return;
+    if (ch.selectedVisit === v || (v.id && v.id === ch.selectedVisitID)) { VLIST = false; render(); return; }
+    VBUSY = true; render();
+    try {
+      const a = document.querySelector('a[href="#caseHistory"]'); if (a && a.parentElement && !a.parentElement.classList.contains('ui-state-active')) { a.click(); await sleep(400); }
+      PAGE_QUIET = Date.now(); apply(ch, () => ch.clickSelectVisit(v));
+      const ok = await waitSel(ch, (x) => x === v || (v.id && x && x.id === v.id), 6000);
+      if (ok) { await sleep(600); VLIST = false; PAGE_QUIET = Date.now(); }
+      else toast('Визит не открылся (возможно, SQNS ждёт ответа про несохранённые изменения)', 'warn');
+    } catch (e) { toast('Открыть визит: ' + ((e && e.message) || e), 'bad'); }
+    VBUSY = false; buildInitialState(); render();
+  }
+  // полоска над услугами: какой визит открыт
+  function visitBar() {
+    const ch = chScope(); if (!ch) return '';
+    const v = ch.selectedVisit; if (!v) return '';
+    const d = vDate(v), today = sameDay(d, new Date()), doc = vDoc(v);
+    const old = !today || (v.id && vSvc(v).length && String(v.employeeID) !== String(meEid()));
+    return '<div class="vbar' + (old ? ' old' : '') + '"><span class="vbi">🗓</span><span class="vbt">' + (!v.id ? '<b>Новый визит</b> · не сохранён' : '<b>Визит от ' + esc(dmyS(d)) + '</b>' + (today ? ' · сегодня' : '')) +
+      (doc ? ' · ' + esc(doc.name) : '') + (old ? '<br><span class="vbw">' + (!today ? 'Визит не сегодняшний — услуги добавятся в него' : 'Визит другого врача') + '</span>' : '') + '</span>' +
+      (old ? '<button class="vbb" data-vnew="1"' + (VBUSY ? ' disabled' : '') + '>＋ Новый визит</button>' : '') + '<button class="link" data-vlist="1">Визиты</button></div>';
+  }
+  function visitsBody() {
+    const ch = chScope();
+    if (!ch) return { body: '<div class="card empty">Откройте карточку пациента — вкладку «История болезни».</div>', foot: '' };
+    const V = visitsAll(ch), today = new Date();
+    let h = '<div class="sec"><button class="btn pri" data-vnew="1" style="width:100%"' + (VBUSY ? ' disabled' : '') + '>' + (VBUSY ? '⏳ Открываю…' : '＋ Новый визит') + '</button></div>';
+    h += '<div class="sec"><h2>Визиты пациента · ' + V.length + '</h2><div class="hlist">';
+    V.forEach((v) => {
+      const d = vDate(v), cur = ch.selectedVisit === v || (v.id && v.id === ch.selectedVisitID), sv = vSvc(v), k = vKind(v), doc = vDoc(v);
+      const key = String(v.id != null ? v.id : 'u' + v.__id__);
+      const what = sv.length ? sv.map((it) => String(it.name).replace(/^\S+\s+/, '') + ((it.teeth || []).length ? ' ' + it.teeth.map((t) => fmtTooth(String(t))).join(', ') : '')).join('; ') : (v.id ? 'без услуг' : 'новый, не сохранён');
+      h += '<div class="he' + (k ? ' k-' + k : '') + (cur ? ' open' : '') + '"><button class="hr" data-vpick="' + esc(key) + '"' + (VBUSY ? ' disabled' : '') + '><span class="hdt">' + esc(dmyS(d)) + (v.startTime ? '<i>' + esc(v.startTime) + '</i>' : '') + (sameDay(d, today) ? '<i>сегодня</i>' : '') + '</span>' +
+        '<span class="htt"><b>' + esc(cut(what, 110)) + '</b></span>' + (cur ? '<span class="hcur">текущий</span>' : '') +
+        (doc ? '<span class="hdoc" title="' + esc(doc.name) + '"><span class="hdd" style="background:' + esc(doc.color || '#94a3b8') + '"></span>' + esc(doc.name) + '</span>' : '') + '</button></div>';
+    });
+    h += '</div>';
+    if (ch.caseHistory && ch.pageEnd === false && typeof ch.clickLoadMore === 'function') h += '<button class="morebtn" data-vmore="1">▾ Загрузить ещё</button>';
+    h += '<div class="hint" style="margin-top:8px">Клик по визиту — открыть его в SQNS и добавлять услуги в него. Цвет: зелёный — терапия, красный — хирургия, синий — ортопедия.</div></div>';
+    const back = ch.selectedVisit ? '<button class="btn sec2" data-vback="1">← К услугам открытого визита</button>' : '';
+    return { body: h, foot: back };
+  }
+  function renderVisits(P) {
+    const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
+    const v = visitsBody();
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">🗓</div><h1>Визиты<small>выберите визит или создайте новый · v' + ENGINE_VERSION + '</small></h1>' +
+      '<button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
+    P.querySelector('#close').onclick = closePanel;
+    bindVisits(P);
+    const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
+  }
+  function bindVisits(P) {
+    const on = (sel, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener('click', fn));
+    on('[data-vnew]', () => newVisit());
+    on('[data-vpick]', (e) => pickVisit(e.currentTarget.dataset.vpick));
+    on('[data-vlist]', () => { VLIST = true; render(); });
+    on('[data-vback]', () => { VLIST = false; render(); });
+    on('[data-vmore]', async () => { const ch = chScope(); if (!ch) return; apply(ch, () => ch.clickLoadMore()); await sleep(1200); render(); });
+  }
   function renderSvc(P) {
+    if (VLIST) { renderVisits(P); return; }
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = SVCV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">🧾</div><h1>Услуги визита<small>услуг в визите: ' + S.services.length + ' · v' + ENGINE_VERSION + '</small></h1>' +
-      '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">🧾</div><h1>Визит · услуги<small>услуг в визите: ' + S.services.length + ' · v' + ENGINE_VERSION + '</small></h1>' +
+      '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar() + visitBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     P.querySelector('#refresh').onclick = () => { buildInitialState(); render(); toast('Данные страницы перечитаны'); };
-    bindViews(P); SVCV().bind(P, SVC_API);
+    bindViews(P); SVCV().bind(P, SVC_API); bindVisits(P);
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }
   /* =====================================================================
@@ -1393,6 +1520,7 @@
     return { clV, clT, vis, form };
   }
   let PK = { clV: null, clT: null, vis: null, form: null };
+  let PAGE_QUIET = 0;   // визит сменили из панели — без тоста
   // что сменилось: 'patient' / 'visit' / ''
   function pageChange(n) {
     if ((n.clV && PK.clV && n.clV !== PK.clV) || (n.clT && PK.clT && n.clT !== PK.clT)) return 'patient';
@@ -1416,13 +1544,13 @@
   // всё, что относилось к прошлому визиту / пациенту, — с нуля; открытая панель перечитывается
   function onPageChange(kind) {
     undoSnap = null; JPICK = null; HVIEW = null; HOPEN = null; HEDIT = null;
-    if (kind === 'patient') { HQ = ''; HK = ''; }
+    if (kind === 'patient') { HQ = ''; HK = ''; VLIST = false; }
     CONT_MEM = { visit: null, ids: null, manual: false };
     [PRIMV(), SVCV(), globalThis.SQNSMZ_PLANEXEC].forEach((m) => { if (m && m.reset) { try { m.reset(kind); } catch (e) { console.warn('[Медзапись] сброс', e); } } });
     S = null; PAGE = null;
     if (isOpen) {
       try { buildInitialState(); if ((VIEW === 'prim' || VIEW === 'fview') && PRIMV()) PRIMV().reload(SVC_API); render(); } catch (e) { console.warn('[Медзапись] перечитать панель', e); }
-      toast(kind === 'patient' ? 'Другой пациент — панель перечитана' : 'Другой визит — панель перечитана', 'warn');
+      if (kind === 'patient' || Date.now() - PAGE_QUIET > 8000) toast(kind === 'patient' ? 'Другой пациент — панель перечитана' : 'Другой визит — панель перечитана', 'warn');
     }
   }
   // состав планов лечения — догружаем заранее (для медзаписи), без чтения формулы

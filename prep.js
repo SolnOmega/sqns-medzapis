@@ -849,8 +849,9 @@
       const pg = (API && API.page && API.page()) || {}, H = pg.history && pg.history.visits; if (!Array.isArray(H)) return out;
       const cur = pg.visitId != null ? String(pg.visitId) : null, from = isoOf(new Date(Date.now() - 365 * 864e5));
       const V = H.filter((v) => v && Array.isArray(v.visitItems) && v.visitItems.length)
-        .map((v) => { const raw = String(v.date || v.startDate || ''), tm = raw.match(/(\d{2}):(\d{2})/);
-          return { id: String(v.id != null ? v.id : ((v.visitItems[0] || {}).visitID || '')), d: isoOf(v.dateFormatted || v.date || v.startDate), tm: tm ? tm[0] : '', F: flagsOf(v.visitItems) }; })
+        // время визита — из startTime («23:40»): дата у сохранённого визита бывает объектом Date с 00:00 (1.21.4)
+        .map((v) => { const raw = String((/^\d{1,2}:\d{2}/.test(String(v.startTime || '')) ? v.startTime : '') || v.timeFormatted || (v.date instanceof Date ? '' : v.date) || v.startDate || ''), tm0 = raw.match(/(\d{1,2}):(\d{2})/), tm = tm0 ? tm0[1].padStart(2, '0') + ':' + tm0[2] : null;
+          return { id: String(v.id != null ? v.id : ((v.visitItems[0] || {}).visitID || '')), d: isoOf(v.dateFormatted || v.date || v.startDate), tm: tm || '', F: flagsOf(v.visitItems) }; })
         .filter((v) => v.d && !(cur && v.id === cur))
         // несколько визитов в один день — по времени, затем по номеру визита (номера растут)
         .sort((a, b) => a.d.localeCompare(b.d) || a.tm.localeCompare(b.tm) || (+a.id || 0) - (+b.id || 0));

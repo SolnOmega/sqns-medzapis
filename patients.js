@@ -157,13 +157,27 @@
     if (dirty() && !window.confirm('В открытой карточке есть несохранённые изменения — они пропадут.\n' + what)) return false;
     return closeCard();
   }
+  // Карточка открыта поверх другой страницы SQNS (услуги, склад…): адрес страницы меняется на список пациентов без перехода —
+  // после F5 SQNS откроет список пациентов, как при обычном открытии карточки. Адрес меняется и у роутера AngularJS
+  // ($location, $browser), иначе он возвращает прежний при первом же действии на странице (проверено на живой SQNS, 01.12.2026; 1.21.5)
+  const LIST_PATH = '/admin/clientInfo';
+  function toList() {
+    try {
+      if (location.pathname === LIST_PATH || !/^\/admin\//.test(location.pathname)) return;
+      const h = location.origin + LIST_PATH;
+      const i = ng().element(document.querySelector('[ng-app]') || document.documentElement).injector();
+      const L = i.get('$location'), B = i.get('$browser'), R = i.get('$rootScope');
+      L.$$absUrl = h; B.url(h, true);
+      if (!R.$$phase) R.$apply();
+    } catch (e) { console.warn('[Медзапись] адрес списка пациентов', e); }
+  }
   async function openCard(id, API) {
     const cur = current();
     if (cur && cur.src === 'card' && cur.id === String(id)) return true;
     if (!(await leaveCard('Открыть другого пациента?'))) return false;
     const s = topScope('editModel'); if (!s) { API.toast('Не удалось открыть карточку: SQNS не готов (обновите страницу)', 'bad'); return false; }
     run(s, () => s.editModel('ClientInfo', +id));
-    for (let i = 0; i < 120; i++) { await sleep(100); const c = current(); if (c && c.src === 'card' && c.id === String(id)) return true; }
+    for (let i = 0; i < 120; i++) { await sleep(100); const c = current(); if (c && c.src === 'card' && c.id === String(id)) { toList(); return true; } }
     API.toast('Карточка не открылась за 12 с', 'warn'); return false;
   }
   const cap = (w) => w.split('-').map((x) => (x ? x[0].toUpperCase() + x.slice(1).toLowerCase() : x)).join('-');
@@ -177,6 +191,7 @@
       await sleep(100);
       const el = [...document.querySelectorAll('[ng-model="form.lastname"]')].find((e) => { const x = scopeOf(e); return x && x.form && (x.form.id == null || x.form.id === ''); });
       if (!el) continue;
+      toList();
       const fs = scopeOf(el), f = fs.form;
       if (!q) return;
       const set = () => {

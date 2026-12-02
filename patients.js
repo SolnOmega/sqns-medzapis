@@ -101,6 +101,27 @@
     } catch (e) { /* */ }
     return null;
   }
+  // опознавательные данные текущего пациента (для подписи папки фото на диске клиники): ФИО полностью, дата рождения, № медкарты
+  function ident() {
+    try {
+      const dmy = (v) => { const s = String(v || ''), m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '.' + m[2] + '.' + m[1] : (/^\d{2}\.\d{2}\.\d{4}/.test(s) ? s.slice(0, 10) : ''); };
+      const pick = (c) => {
+        if (!c) return null;
+        const by = c.birthDay && c.birthMonth && c.birthYear ? String(c.birthDay).padStart(2, '0') + '.' + String(c.birthMonth).padStart(2, '0') + '.' + c.birthYear : '';
+        const n = nameOf(c);
+        return { id: c.id != null ? String(c.id) : null, full: n ? n.full : '', birth: dmy(c.birthDate) || by, card: c.medicalRecord != null ? String(c.medicalRecord).trim() : '' };
+      };
+      const s = cardScope(), f = s && s.getClientInfo();
+      if (f && f.id != null && f.id !== '') return pick(f);
+      const v = document.querySelector('[ng-controller="VisitFormController"]');
+      for (let x = v && scopeOf(v); x; x = x.$parent) if (own(x, 'form') && x.form && Array.isArray(x.form.visitItems)) {
+        const c = x.form.clientInfo; if (!c) break;
+        const r = pick(c); if (r && r.id == null && x.form.clientInfoID != null) r.id = String(x.form.clientInfoID);
+        return r;
+      }
+    } catch (e) { /* */ }
+    return null;
+  }
   // есть ли на странице пациент, с которым могут работать остальные кнопки
   const hasContext = () => !!(current() || document.querySelector('[ng-controller="VisitFormController"], [ng-controller="CaseHistory"], [ng-controller="TreatmentPlanTab"]'));
 
@@ -369,5 +390,5 @@
   .pnow .av{width:24px;height:24px;border-radius:50%;background:#0f766e;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}
   .pnt{flex:1;min-width:0}
   `;
-  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, hasContext, dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
+  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
 })();

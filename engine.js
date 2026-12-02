@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.22.3';
+  const ENGINE_VERSION = '1.22.4';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -1161,7 +1161,8 @@
         const visits = visitsAll(ch).map((v) => ({ id: v.id != null ? String(v.id) : null, isNew: v.id == null, date: vDate(v) || new Date(), sum: vSvc(v).length ? vSummary(v) : '',
           teeth: [...new Set(vSvc(v).flatMap((it) => (it.teeth || []).map(String)))], kind: vKind(v),
           svc: vSvc(v).map((it) => ({ code: normCode(it.name), name: String(it.name || ''), teeth: (it.teeth || []).map(String) })) }));
-        return { pid, patient: pc ? { name: pc.name } : null, visits, selId: cur && cur.id != null ? String(cur.id) : null, selNew: !!(cur && cur.id == null), doc: dc && dc.mode === 'doc' ? dc.name : '' };
+        const idn = PATV() && PATV().ident ? PATV().ident() : null, pi = idn && String(idn.id) === String(pid) ? idn : null;
+        return { pid, patient: pc ? { name: pc.name, full: (pi && pi.full) || pc.full || '', birth: (pi && pi.birth) || '', card: (pi && pi.card) || '' } : null, visits, selId: cur && cur.id != null ? String(cur.id) : null, selNew: !!(cur && cur.id == null), doc: dc && dc.mode === 'doc' ? dc.name : '' };
       },
       mapSvg: (o) => { const FM = PRIMV(); if (!FM || !FM.mapSvg || !FM.modelOfPage) return null; const M = FM.modelOfPage(PAGE || (PAGE = readPage())); return M ? FM.mapSvg(M, o) : null; },
       saveVisit: async () => {

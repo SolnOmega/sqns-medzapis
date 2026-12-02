@@ -177,6 +177,8 @@
       [...((a && a[k]) || []), ...((b && b[k]) || [])].forEach((x) => { const o = M.get(x.id); if (!o || (x.upd || 0) >= (o.upd || 0)) M.set(x.id, x); });
       out[k] = [...M.values()];
     });
+    const pa = [a && a.patient, b && b.patient].filter(Boolean).sort((x, y) => (x.upd || 0) - (y.upd || 0)).pop();
+    if (pa) out.patient = pa;
     return out;
   }
   function loadIdx(pid, force) {
@@ -185,13 +187,55 @@
     if (e && e.d && !force && Date.now() - e.t < 60000) return Promise.resolve(e.d);
     if (!e) IDX.set(pid, e = { d: null, t: 0 });
     e.p = (async () => {
-      try { const j = await getJSON(pdir(pid) + 'index.json'); e.d = mergeIdx(j, e.d); e.t = Date.now(); e.err = null; cput('idx:' + pid, JSON.stringify(e.d)); return e.d; }
+      try { const j = await getJSON(pdir(pid) + 'index.json'); e.d = mergeIdx(j, e.d); e.t = Date.now(); e.err = null; cput('idx:' + pid, JSON.stringify(e.d));
+        if (j && live(e.d.photos).length) { const pi = identFor(pid); if (pi && !sameIdent(e.d.patient, pi)) setTimeout(() => saveIdx(pid).catch(() => {}), 0); }   // папки без подписи — подписать
+        return e.d; }
       catch (err) { e.err = String(err.message || err); throw err; }
       finally { e.p = null; }
     })();
     return e.p;
   }
   const idxNow = (pid) => { const e = IDX.get(pid); return e && e.d; };
+  // опознавательные данные пациента (ФИО, дата рождения, № карты) — пишутся в index.json и patient.txt папки
+  const TXT = new Map();
+  function identFor(pid) {
+    const c = ctxNow(), pt = c && String(c.pid) === String(pid) && c.patient;
+    if (!pt || !(pt.full || pt.birth || pt.card)) return null;
+    return { sqnsId: String(pid), full: String(pt.full || ''), birth: String(pt.birth || ''), card: String(pt.card || '') };
+  }
+  const sameIdent = (a, b) => !!a && ['sqnsId', 'full', 'birth', 'card'].every((k) => String(a[k] || '') === String(b[k] || ''));
+  function readme(pid, m) {
+    const pt = m.patient || {}, L = [];
+    L.push('ПАЦИЕНТ: ' + (pt.full || '—'));
+    L.push('Дата рождения: ' + (pt.birth || '—'));
+    L.push('Медкарта №: ' + (pt.card || '—'));
+    L.push('ID пациента в SQNS: ' + pid);
+    L.push('Опись обновлена: {{T}}');
+    L.push('');
+    L.push('Папки: orig — оригиналы (как сняты), view — копии для просмотра, thumb — миниатюры. Полные данные — index.json.');
+    const ph = live(m.photos), cs = live(m.cases);
+    const byCase = new Map(); ph.forEach((p) => { const k = p.caseId || ''; if (!byCase.has(k)) byCase.set(k, []); byCase.get(k).push(p); });
+    const block = (title, list) => {
+      L.push(''); L.push('=== ' + title);
+      const byDate = new Map(); list.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach((p) => { const k = p.date + '|' + (p.visitId || ''); if (!byDate.has(k)) byDate.set(k, []); byDate.get(k).push(p); });
+      byDate.forEach((ps) => {
+        const p0 = ps[0];
+        L.push('  ' + dmy(p0.date) + (p0.visitId ? ' · визит ' + p0.visitId : ' · вне визита') + (p0.vs ? ' · ' + p0.vs : '') + (p0.doc ? ' · ' + p0.doc : ''));
+        SECT.forEach(([s, l]) => {
+          const S = ps.filter((p) => p.section === s); if (!S.length) return;
+          L.push('    ' + l + ':');
+          S.forEach((p) => L.push('      orig/' + p.id + '.' + p.ext + ' — ' + (p.type === 'xray' ? 'снимок' : 'фото') + (p.name ? ', ' + p.name : '') + (p.teeth && p.teeth.length ? ', зубы ' + fmtTT(p.teeth) : '') + (p.comment ? ' — ' + String(p.comment).replace(/\s+/g, ' ') : '')));
+        });
+      });
+    };
+    cs.slice().sort((a, b) => (a.created || 0) - (b.created || 0)).forEach((c) => {
+      const list = byCase.get(c.id) || []; if (!list.length) return;
+      block('СЛУЧАЙ: ' + (c.title || 'без названия') + (c.teeth && c.teeth.length ? ' (зубы ' + fmtTT(c.teeth) + ')' : '') + (c.closed ? ' — завершён' : ''), list);
+      byCase.delete(c.id);
+    });
+    byCase.forEach((list) => block('Без случая', list));
+    return L.join('\r\n') + '\r\n';
+  }
   // запись: перечитать с диска → слить по id (новее по upd) → записать; записи одного пациента — по очереди
   function saveIdx(pid) {
     const prev = SAVEQ.get(pid) || Promise.resolve();
@@ -200,8 +244,17 @@
       await mkdirs(pdir(pid));
       const fresh = await getJSON(pdir(pid) + 'index.json');
       const m = mergeIdx(fresh, e.d);
+      const pi = identFor(pid);
+      if (pi && !sameIdent(m.patient, pi)) m.patient = Object.assign(pi, { upd: Date.now() });
       await putJSON(pdir(pid) + 'index.json', m);
       e.d = m; e.t = Date.now(); cput('idx:' + pid, JSON.stringify(m));
+      // читаемая опись папки — на случай, если папку придётся разбирать без скрипта и без SQNS
+      const txt = readme(pid, m);
+      if (TXT.get(pid) !== txt) {
+        const n = new Date(), p2 = (x) => String(x).padStart(2, '0');
+        const out = '\ufeff' + txt.replace('{{T}}', p2(n.getDate()) + '.' + p2(n.getMonth() + 1) + '.' + n.getFullYear() + ' ' + p2(n.getHours()) + ':' + p2(n.getMinutes()));
+        try { await must(call('put', { path: pdir(pid) + 'patient.txt', data: out, type: 'text/plain; charset=utf-8' }, 60000)); TXT.set(pid, txt); } catch (er) { /* опись — вспомогательная: не мешает сохранению индекса, перепишется при следующей записи */ }
+      }
     });
     SAVEQ.set(pid, p);
     return p;
@@ -1048,6 +1101,6 @@
     openVisit, openAlbum, count, prefetch,
     status: () => ({ seen: BR.seen, configured: BR.configured, v: BR.v }),
     isOpen: () => UI.open,
-    _test: { zipBlob, kindsOf, titleOf, clearMem: () => { TH.clear(); VW.clear(); IDX.clear(); }, sniff, exifOf, jpegsIn, prepare, mergeIdx, IDX, Q, UI, enqueue, caseList },
+    _test: { readme, identFor, zipBlob, kindsOf, titleOf, clearMem: () => { TH.clear(); VW.clear(); IDX.clear(); }, sniff, exifOf, jpegsIn, prepare, mergeIdx, IDX, Q, UI, enqueue, caseList },
   };
 })();

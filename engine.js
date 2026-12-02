@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.22.0';
+  const ENGINE_VERSION = '1.22.1';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -698,7 +698,7 @@
   .vbar{display:flex;align-items:center;gap:8px;background:#f0fdfa;border:1.5px solid #99f6e4;border-radius:12px;padding:7px 10px;margin:0 0 10px;font-size:12.5px;color:#134e4a}
   .vbar.old{background:#fff7ed;border-color:#fdba74;color:#7c2d12} .vbi{font-size:16px} .vbt{flex:1;min-width:0;line-height:1.35} .vbw{font-size:11.5px;font-weight:700;color:#c2410c}
   .vbb{border:0;border-radius:9px;padding:6px 10px;font-size:12px;font-weight:700;color:#fff;background:linear-gradient(135deg,#0ea5a3,#6366f1);cursor:pointer;white-space:nowrap} .vbb:disabled{opacity:.5}
-  .vbb.vbph{background:#fff;color:#0f766e;border:1.5px solid #5eead4;padding:5px 9px}
+  .btn.phf{flex:none;background:#1e293b;color:#fff;box-shadow:0 4px 12px rgba(15,23,42,.25)} .btn.phf:hover{background:#0f172a}
   .vlist .he{position:relative} .vph{position:absolute;right:8px;bottom:6px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:8px;font-size:11px;font-weight:700;padding:1px 6px;cursor:pointer} .vph:hover{background:#e0e7ff}
   .hsec{margin-top:9px} .hl{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#6366f1;font-weight:800;margin-bottom:3px}
   .hv{font-size:13px;line-height:1.5;color:#1e293b} .hv p{margin:0 0 4px} .hv table{border-collapse:collapse}
@@ -1143,6 +1143,14 @@
     if (onlyIfAny && !n) return '';
     return '<button class="' + (onlyIfAny ? 'vph' : 'vbb vbph') + '" data-vph="' + esc(key) + '" title="Фото визита">📷' + (n ? ' ' + n : '') + '</button>';
   }
+  // кнопка «📷 Фото визита» в подвале «Визита» — всегда, при любых кнопках услуг
+  function phFoot() {
+    if (!PHV()) return '';
+    const ch = chScope(), v = ch && ch.selectedVisit; if (!v) return '';
+    const pid = patId(); if (pid) PHV().prefetch(pid);
+    const n = pid && v.id ? PHV().count(pid, v.id) : null;
+    return '<button class="btn phf" data-vph="cur" title="Фото визита: до / процесс / после">📷 Фото визита' + (n ? ' · ' + n : '') + '</button>';
+  }
   let PH_KEY = '';
   function phInit() {
     if (!PHV() || phInit.done) return; phInit.done = true;
@@ -1176,7 +1184,7 @@
     const old = !today || (v.id && vSvc(v).length && String(v.employeeID) !== String(meEid()));
     return '<div class="vbar' + (old ? ' old' : '') + '"><span class="vbi">🗓</span><span class="vbt">' + (!v.id ? '<b>Новый визит</b> · не сохранён — сохраните в SQNS' : '<b>Визит от ' + esc(dmyS(d)) + '</b>' + (today ? ' · сегодня' : '')) +
       (doc ? ' · ' + esc(doc.name) : '') + (old ? '<br><span class="vbw">' + (!today ? 'Визит не сегодняшний — услуги добавятся в него' : 'Визит другого врача') + '</span>' : '') + '</span>' +
-      (old ? '<button class="vbb" data-vnew="1"' + (VBUSY ? ' disabled' : '') + '>＋ Новый визит</button>' : '') + phBtn(v, 'cur') + '<button class="link" data-vlist="1">Визиты</button></div>';
+      (old ? '<button class="vbb" data-vnew="1"' + (VBUSY ? ' disabled' : '') + '>＋ Новый визит</button>' : '') + '<button class="link" data-vlist="1">Визиты</button></div>';
   }
   function visitsBody() {
     const ch = chScope();
@@ -1221,7 +1229,7 @@
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = SVCV().render(SVC_API);
     P.innerHTML = '<div class="hd"><div style="font-size:26px">🧾</div><h1>Визит · услуги<small>услуг в визите: ' + S.services.length + ' · v' + ENGINE_VERSION + '</small></h1>' +
-      '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar() + visitBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
+      '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar() + visitBar() + v.body + '</div><div class="ft">' + phFoot() + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     P.querySelector('#refresh').onclick = () => { buildInitialState(); render(); toast('Данные страницы перечитаны'); };
     bindViews(P); SVCV().bind(P, SVC_API); bindVisits(P);

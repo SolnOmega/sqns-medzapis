@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — хранилище фото
 // @namespace    sqns-medzapis
-// @version      1.0.0
+// @version      1.0.1
 // @description  Мост между скриптом «Медзапись» и диском роутера клиники (WebDAV): загрузка и чтение фото пациентов. Логин и пароль хранятся только в Tampermonkey.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -17,7 +17,7 @@
 
 (function () {
   'use strict';
-  const V = '1.0.0';
+  const V = '1.0.1';
   // Страница (photos.js) шлёт window.postMessage({sqnsph:'q', id, op, ...}); мост отвечает {sqnsph:'a', id, ok, status, data, error}.
   // Мост работает только внутри папки фото (по умолчанию sqns-photo) и не умеет удалять: удаление в скрипте — перенос в _trash.
   const cfg = () => ({ host: GM_getValue('host', ''), user: GM_getValue('user', ''), pass: GM_getValue('pass', ''), folder: GM_getValue('folder', 'sqns-photo'), vol: GM_getValue('vol', '') });
@@ -115,7 +115,8 @@
 
   window.addEventListener('message', async (e) => {
     const m = e.data;
-    if (e.source !== window || !m || m.sqnsph !== 'q' || m.id == null) return;
+    // в песочнице Tampermonkey window — обёртка, e.source с ним не совпадает; проверяем адрес страницы
+    if (e.origin !== location.origin || !m || typeof m !== 'object' || m.sqnsph !== 'q' || m.id == null) return;
     let r;
     try { r = await handle(m); } catch (err) { r = { ok: false, status: 0, error: String((err && err.message) || err) }; }
     window.postMessage(Object.assign({ sqnsph: 'a', id: m.id }, r), location.origin);

@@ -10,6 +10,9 @@
   const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-photo-bridge.user.js';
   const SECT = [['before', 'До лечения'], ['process', 'Процесс лечения'], ['after', 'После лечения']];
   const SECT_L = Object.fromEntries(SECT);
+  const isRg = (p) => p && p.type === 'xray';
+  const ofKind = (p, k) => (k === 'xray' ? isRg(p) : !isRg(p));
+  const KIND_L = { photo: 'Фото', xray: 'Рентген' };
   const VIEW_PX = 2560, THUMB_PX = 360, VIEW_Q = 0.88, THUMB_Q = 0.8;
   const ACCEPT = 'image/*,.cr3,.cr2,.nef,.arw,.dng,.orf,.rw2,.raf,.heic,.heif';
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -330,7 +333,7 @@
     return { blob: b, w: c.width, h: c.height };
   }
   // файл → { orig, ext, kind, shot, view, thumb, w, h }
-  async function prepare(file) {
+  async function prepare(file, xray) {
     const buf = await file.arrayBuffer(), u = new Uint8Array(buf), kind = sniff(u);
     const ex = (/\.([A-Za-z0-9]{1,5})$/.exec(file.name || '') || [])[1];
     const ext = (ex || { jpeg: 'jpg', png: 'png', webp: 'webp', cr3: 'cr3', heic: 'heic', tiff: 'tif' }[kind] || 'bin').toLowerCase();
@@ -347,7 +350,7 @@
     } else bmp = await decode(file);   // HEIC и прочее — если браузер умеет
     let view = null, thumb = null, w = 0, h = 0;
     if (bmp) {
-      const v = await shrink(bmp, ori, VIEW_PX, VIEW_Q); view = v.blob; w = v.w; h = v.h;
+      const v = await shrink(bmp, ori, VIEW_PX, xray ? 0.95 : VIEW_Q); view = v.blob; w = v.w; h = v.h;
       thumb = (await shrink(bmp, ori, THUMB_PX, THUMB_Q)).blob;
       try { bmp.close(); } catch (e) { /* */ }
     }
@@ -382,7 +385,7 @@
     it.st = 'proc'; it.msg = 'обработка'; repaint();
     const d = await loadIdx(pid);
     if (live(d.photos).some((p) => p.name === it.name && p.size === it.file.size)) { it.st = 'skip'; it.msg = 'уже есть у пациента'; return; }
-    const P = await prepare(it.file);
+    const P = await prepare(it.file, m.type === 'xray');
     // визит ещё не сохранён — сохранить, чтобы был id
     if (m.visitNew && !m.visitId) {
       it.msg = 'сохраняю визит'; repaint();
@@ -413,7 +416,7 @@
       cputFile(base + 'thumb/' + id + '.jpg', P.thumb); cputFile(base + 'view/' + id + '.jpg', P.view);
     }
     const ph = { id, caseId: cs.id, visitId: m.visitId || null, vs: m.vs || '', date: m.date, shot: P.shot, section: m.section, teeth: sortT(m.teeth || cs.teeth || []),
-      comment: '', doc: m.doc || '', name: it.name, ext: P.ext, size: it.file.size, w: P.w, h: P.h, view: !!P.view, added: Date.now() };
+      comment: '', doc: m.doc || '', name: it.name, type: m.type === 'xray' ? 'xray' : undefined, ext: P.ext, size: it.file.size, w: P.w, h: P.h, view: !!P.view, added: Date.now() };
     touch(ph, {});
     d.photos.push(ph);
     if (!cs.teeth.length && ph.teeth.length) touch(cs, { teeth: ph.teeth });
@@ -480,6 +483,11 @@
   .chip:hover{border-color:#a5b4fc} .chip.on{border-color:#6366f1;background:#eef2ff;color:#3730a3} .chip .m{font-size:11px;color:#64748b;font-weight:600}
   .cbar{display:flex;flex-direction:column;gap:9px}
   .ttl{font-size:14px;font-weight:700;width:min(460px,100%)}
+  .ktabs{display:inline-flex;gap:4px;background:#e2e8f0;border-radius:12px;padding:3px;margin:0 0 10px}
+  .ktabs button{border:0;background:transparent;border-radius:9px;padding:7px 16px;font-size:13px;font-weight:700;color:#475569;cursor:pointer} .ktabs button.on{background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.15)}
+  .ktabs button span{font-size:11px;font-weight:800;color:#fff;background:#64748b;border-radius:10px;padding:1px 6px;margin-left:3px} .ktabs button.on span{background:#6366f1}
+  .rgc .col{background:#f8fafc} .tl.rg .im{background:#0f172a} .tl.rg img{object-fit:contain}
+  .tl .rgb{position:absolute;right:5px;bottom:31px;background:#0f172a;color:#fff;font-size:10.5px;font-weight:800;border-radius:6px;padding:1px 6px;border:1px solid #475569}
   .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
   .col{background:#fff;border:1.5px dashed #cbd5e1;border-radius:14px;padding:10px;min-height:300px;display:flex;flex-direction:column;gap:8px;transition:background .12s,border-color .12s}
   .col.dz{border-color:#6366f1;background:#eef2ff}
@@ -567,7 +575,7 @@
     mountUI();
     const c = ctxNow();
     if (!c || !c.pid) { toast('Откройте карточку пациента', 'warn'); return; }
-    Object.assign(UI, { open: true, userCase: false, mode, pid: String(c.pid), ctx: c, visitId: visitId == null ? null : String(visitId), caseId: null, caseDraft: null, pick: false, filter: [], add: null, lb: null, cmp: null, editT: false, menu: null });
+    Object.assign(UI, { open: true, userCase: false, kind: 'photo', mode, pid: String(c.pid), ctx: c, visitId: visitId == null ? null : String(visitId), caseId: null, caseDraft: null, pick: false, filter: [], add: null, lb: null, cmp: null, editT: false, menu: null });
     render();
     if (!BR.seen) { await hello(); render(); }
     if (!ready()) return;
@@ -629,13 +637,14 @@
     return fit.length ? fit[0].c : null;
   }
   // случаи с датами и превью, свежие сверху
-  function caseList(d) {
+  function caseList(d, kind) {
     const P = live(d.photos);
     return live(d.cases).map((c) => {
       const ph = P.filter((p) => p.caseId === c.id).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.added || 0) - (b.added || 0));
-      const bef = ph.filter((p) => p.section === 'before'), aft = ph.filter((p) => p.section === 'after');
+      const pk = kind ? ph.filter((p) => ofKind(p, kind)) : ph;
+      const bef = pk.filter((p) => p.section === 'before'), aft = pk.filter((p) => p.section === 'after');
       const last = ph.length ? ph[ph.length - 1].date : ymd(new Date(c.created || Date.now()));
-      return Object.assign({}, c, { ph, bef: bef[0] || null, aft: aft[aft.length - 1] || null, first: ph.length ? ph[0].date : null, last, n: ph.length });
+      return Object.assign({}, c, { ph, bef: bef[0] || null, aft: aft[aft.length - 1] || null, first: ph.length ? ph[0].date : null, last, n: kind ? pk.length : ph.length });
     }).sort((a, b) => (b.last || '').localeCompare(a.last || '') || (b.created || 0) - (a.created || 0));
   }
   const thumbPath = (p) => pdir(UI.pid) + 'thumb/' + p.id + '.jpg';
@@ -691,8 +700,8 @@
       '<button data-a="dl" data-id="' + p.id + '">⬇ Скачать оригинал</button><button data-a="del" data-id="' + p.id + '">🗑 Удалить</button></div>' : '';
     const cm = UI.cedit === p.id ? '<input class="cmi" data-cmi="' + p.id + '" value="' + esc(p.comment || '') + '" placeholder="комментарий">'
       : '<button class="cm' + (p.comment ? '' : ' ph') + '" data-a="cedit" data-id="' + p.id + '" title="' + esc(p.comment || 'Добавить комментарий') + '">' + esc(p.comment || '＋ комментарий') + '</button>';
-    return '<div class="tl' + (p.view ? '' : ' noview') + '"><div class="im" data-a="lb" data-id="' + p.id + '" data-ext="' + esc(String(p.ext || '').toUpperCase()) + '">' + (p.view ? '<img data-src="' + esc(thumbPath(p)) + '" alt="">' : '') + '</div>' +
-      (opts.tooth && p.teeth && p.teeth.length ? '<span class="tb">' + esc(fmtTT(p.teeth)) + '</span>' : '') + warn +
+    return '<div class="tl' + (p.view ? '' : ' noview') + (isRg(p) ? ' rg' : '') + '"><div class="im" data-a="lb" data-id="' + p.id + '" data-ext="' + esc(String(p.ext || '').toUpperCase()) + '">' + (p.view ? '<img data-src="' + esc(thumbPath(p)) + '" alt="">' : '') + '</div>' +
+      (opts.tooth && p.teeth && p.teeth.length ? '<span class="tb">' + esc(fmtTT(p.teeth)) + '</span>' : '') + (isRg(p) ? '<span class="rgb">Rg</span>' : '') + warn +
       '<div class="ac"><button data-a="dl" data-id="' + p.id + '" title="Скачать оригинал">⬇</button><button data-a="menu" data-id="' + p.id + '" title="Ещё">⋯</button></div>' + menu + cm + '</div>';
   }
   // компактная формула номерами, как в шаблонах медзаписи: верх 18–11 | 21–28, низ 48–41 | 31–38
@@ -733,29 +742,35 @@
       (vn ? '<button class="btn" data-a="zipvisit">⬇ Скачать оригиналы визита (' + vn + ')</button>' : '') + '</div>';
     return h;
   }
-  // три раздела с перетаскиванием (визит и «вне визита»)
-  function cols(ph) {
-    return '<div class="cols">' + SECT.map(([k, l]) => {
+  // вкладки «Фото | Рентген» с числами
+  function kindTabs(list) {
+    const n = (k) => list.filter((p) => ofKind(p, k)).length;
+    return '<div class="ktabs">' + ['photo', 'xray'].map((k) => '<button data-a="kind" data-k="' + k + '" class="' + (UI.kind === k ? 'on' : '') + '">' + (k === 'xray' ? '🩻 ' : '📷 ') + KIND_L[k] + (n(k) ? ' <span>' + n(k) + '</span>' : '') + '</button>').join('') + '</div>';
+  }
+  // три раздела с перетаскиванием (визит и «вне визита»); файлы — текущего типа (фото / рентген)
+  function cols(all) {
+    const ph = all.filter((p) => ofKind(p, UI.kind)), rg = UI.kind === 'xray';
+    return kindTabs(all) + '<div class="cols' + (rg ? ' rgc' : '') + '">' + SECT.map(([k, l]) => {
       const L = ph.filter((p) => p.section === k).sort((a, b) => (a.added || 0) - (b.added || 0));
       return '<div class="col" data-drop="' + k + '"><h3>' + l + ' <span class="n">' + (L.length || '') + '</span><span class="sp"></span><button class="btn sm pri" data-a="pick" data-s="' + k + '">＋ Добавить</button></h3>' +
-        (L.length ? '<div class="grid">' + L.map((p) => tile(p)).join('') + '</div>' : '<div class="empty">Перетащите фото сюда<br>или «＋ Добавить»<br>CR3, JPEG, фото с телефона</div>') + '</div>';
+        (L.length ? '<div class="grid">' + L.map((p) => tile(p)).join('') + '</div>' : '<div class="empty">' + (rg ? 'Перетащите снимки сюда<br>или «＋ Добавить»<br>JPEG-экспорт из EasyDent' : 'Перетащите фото сюда<br>или «＋ Добавить»<br>CR3, JPEG, фото с телефона') + '</div>') + '</div>';
     }).join('') + '</div>';
   }
   // --- альбом: фильтр по зубам + карточки случаев
   function albumBody(d) {
-    const all = caseList(d), F = UI.filter;
+    const K = UI.kind, all = caseList(d, K).filter((c) => c.n || (K === 'photo' && !c.ph.length)), F = UI.filter, every = live(d.photos);
     const withT = new Set(); all.forEach((c) => c.teeth.forEach((t) => withT.add(t)));
     const L = F.length ? all.filter((c) => c.teeth.some((t) => F.includes(t))) : all;
-    let h = '<div class="row" style="margin-bottom:12px"><button class="btn pri" data-a="addout">＋ Фото вне визита</button><span class="sp"></span>' +
+    let h = kindTabs(every) + '<div class="row" style="margin-bottom:12px"><button class="btn pri" data-a="addout">＋ ' + (K === 'xray' ? 'Снимки' : 'Фото') + ' вне визита</button><span class="sp"></span>' +
       (F.length ? '<span class="hint">Фильтр: ' + esc(fmtTT(F)) + '</span><button class="link" data-a="nofilter">сбросить</button>' : '') + '<button class="link" data-a="showfilter">' + (UI.showF ? 'скрыть схему' : '🦷 по зубам') + '</button></div>';
     if (UI.showF) h += '<div class="card">' + teethPicker(F, [...withT], 'data-ft') + '<div class="hint" style="margin-top:6px">Зелёные — есть фото. Клик — показать случаи этого зуба.</div></div>';
-    if (!all.length) return h + '<div class="msg"><div class="ic">🖼️</div><h2>Фото пока нет</h2><p>Добавляйте фото в визите (кнопка 📷 на полоске визита) или здесь — «＋ Фото вне визита».</p></div>';
+    if (!all.length) return h + '<div class="msg"><div class="ic">' + (K === 'xray' ? '🩻' : '🖼️') + '</div><h2>' + (K === 'xray' ? 'Рентгеновских снимков пока нет' : 'Фото пока нет') + '</h2><p>Добавляйте в визите («📷 Фото / Rg» в подвале «Визита», вкладка «' + KIND_L[K] + '») или здесь — «＋ ' + (K === 'xray' ? 'Снимки' : 'Фото') + ' вне визита».</p></div>';
     if (!L.length) return h + '<div class="msg"><p>По выбранным зубам случаев нет.</p></div>';
     h += '<div class="cases">' + L.map((c) => {
       const im = (p, lb) => '<div class="im">' + (p && p.view ? '<img data-src="' + esc(thumbPath(p)) + '" alt="">' : '<div class="no">' + (p ? esc(String(p.ext).toUpperCase()) : 'нет «' + lb.toLowerCase() + '»') + '</div>') + '<span class="lb">' + lb + '</span></div>';
       const dates = c.first && c.first !== c.last ? dmy(c.first) + ' — ' + dmy(c.last) : dmy(c.last);
       return '<button class="cs" data-a="opencase" data-id="' + c.id + '"><div class="pr">' + im(c.bef, 'До') + im(c.aft, 'После') + '</div><div class="tx"><b>' + esc(c.title) + '</b>' +
-        '<span>' + (c.teeth.length ? esc(fmtTT(c.teeth)) + ' · ' : '') + esc(dates) + ' · фото: ' + c.n + (c.closed ? ' · <span class="cl">завершён</span>' : '') + '</span></div></button>';
+        '<span>' + (c.teeth.length ? esc(fmtTT(c.teeth)) + ' · ' : '') + esc(dates) + ' · ' + (K === 'xray' ? 'снимков' : 'фото') + ': ' + c.n + (c.ph.length > c.n ? ' (всего ' + c.ph.length + ')' : '') + (c.closed ? ' · <span class="cl">завершён</span>' : '') + '</span></div></button>';
     }).join('') + '</div>';
     h += '<div class="hint" style="margin-top:14px">Открытые фото запоминаются на этом компьютере — второй раз альбом открывается сразу. <button class="link" data-a="clrcache">Удалить копии фото с этого ПК</button></div>';
     return h;
@@ -784,7 +799,7 @@
   // --- добавить вне визита: случай, зубы, дата, раздел → файлы
   function addBody(d) {
     const A = UI.add, cases = caseList(d);
-    let h = '<div class="card cbar"><div class="row"><button class="link" data-a="talbum">← Альбом</button><b style="font-size:14px">Фото вне визита</b></div>';
+    let h = '<div class="card cbar"><div class="row"><button class="link" data-a="talbum">← Альбом</button><b style="font-size:14px">Фото и снимки вне визита</b></div>';
     h += '<div class="row"><span class="lbl">Случай:</span><button class="chip' + (!A.caseId ? ' on' : '') + '" data-a="acase" data-id="">＋ Новый</button>' +
       cases.slice(0, 10).map((c) => '<button class="chip' + (A.caseId === c.id ? ' on' : '') + '" data-a="acase" data-id="' + c.id + '">' + esc(c.title) + tTag(c) + '</button>').join('') + '</div>';
     if (!A.caseId) h += '<div class="row"><input type="text" class="ttl" data-in="atitle" value="' + esc(A.title) + '" placeholder="Название случая, например «Ортопедия 1.4–1.6»"></div>';
@@ -869,7 +884,7 @@
     const v = UI.visitId ? visitOf(UI.visitId) : (UI.ctx.visits || []).find((x) => x.isNew);
     const d = idxNow(UI.pid), cs = UI.caseId && live(d.cases).find((c) => c.id === UI.caseId);
     return { visitId: UI.visitId, visitNew: !UI.visitId, vs: (v && v.sum) || '', date: v && v.date ? ymd(v.date) : ymd(new Date()), section, teeth: cs ? cs.teeth : (UI.caseDraft ? UI.caseDraft.teeth : []),
-      caseId: UI.caseId, caseDraft: UI.caseId ? null : UI.caseDraft, doc: UI.ctx.doc || '', kinds: kindsOf(v && v.svc) };
+      caseId: UI.caseId, caseDraft: UI.caseId ? null : UI.caseDraft, doc: UI.ctx.doc || '', kinds: kindsOf(v && v.svc), type: UI.kind };
   }
   function addToVisit(section, files) {
     if (!UI.caseId && !UI.caseDraft) { mini('Выберите случай'); return; }
@@ -882,7 +897,7 @@
     const v = (UI.ctx.visits || []).filter((x) => x.id != null && x.date && ymd(x.date) === A.date);
     let draft = null;
     if (!A.caseId) { draft = A.draft || (A.draft = { title: A.title.trim(), teeth: sortT(A.teeth) }); draft.title = A.title.trim(); draft.teeth = sortT(A.teeth); }
-    enqueue(UI.pid, files, { visitId: v.length === 1 ? String(v[0].id) : null, vs: v.length === 1 ? v[0].sum || '' : '', date: A.date, section: section || 'before', teeth: sortT(A.teeth), caseId: A.caseId || null, caseDraft: draft, doc: UI.ctx.doc || '' });
+    enqueue(UI.pid, files, { visitId: v.length === 1 ? String(v[0].id) : null, vs: v.length === 1 ? v[0].sum || '' : '', date: A.date, section: section || 'before', teeth: sortT(A.teeth), caseId: A.caseId || null, caseDraft: draft, doc: UI.ctx.doc || '', type: UI.kind });
   }
   async function saveSoft(msg) {
     try { await saveIdx(UI.pid); if (msg) mini(msg); } catch (e) { mini('Не сохранилось: ' + ((e && e.message) || e)); }
@@ -938,7 +953,7 @@
       for (let i = 0; i < L.length; i++) {
         const p = L[i]; mini('Скачиваю оригиналы: ' + (i + 1) + ' из ' + L.length + '…');
         const b = await getBin(origPath(p)); if (!b) continue;
-        let n = dmy(p.date) + ' ' + so[p.section] + ' ' + SECT_L[p.section] + ' ' + safeName(p.name || p.id + '.' + p.ext), k = 2;
+        let n = dmy(p.date) + ' ' + so[p.section] + ' ' + SECT_L[p.section] + (isRg(p) ? ' Rg' : '') + ' ' + safeName(p.name || p.id + '.' + p.ext), k = 2;
         while (used.has(n)) n = n.replace(/(\.[^.]+)?$/, ' (' + k++ + ')$1');
         used.add(n); files.push({ name: n, data: new Uint8Array(b) });
       }
@@ -998,6 +1013,7 @@
         case 'delcase': { const c = curCase(); if (c && confirm('Удалить пустой случай «' + c.title + '»?')) { touch(c, { del: true }); UI.mode = 'album'; render(); saveSoft('Случай удалён'); } return; }
         case 'showfilter': UI.showF = !UI.showF; render(); return;
         case 'nofilter': UI.filter = []; render(); return;
+        case 'kind': UI.kind = el.dataset.k === 'xray' ? 'xray' : 'photo'; UI.menu = null; render(); return;
         case 'clrcache': if (confirm('Удалить с этого компьютера скачанные копии фото?\nНа диске клиники ничего не удалится; при следующем открытии фото скачаются заново.')) { await clearCache(); mini('Копии фото на этом ПК удалены'); render(); } return;
         case 'qclear': Q.list = Q.list.filter((x) => x.st === 'wait' || x.st === 'proc' || x.st === 'up'); render(); return;
         case 'qretry': Q.list.forEach((x) => { if (x.st === 'err' && x.fileKeep) { x.file = x.fileKeep; x.st = 'wait'; } }); runQ(); render(); return;

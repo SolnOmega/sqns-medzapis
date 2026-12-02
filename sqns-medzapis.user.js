@@ -1,27 +1,27 @@
 // ==UserScript==
 // @name         SQNS · Помощник медзаписи
 // @namespace    sqns-medzapis
-// @version      1.22.2
+// @version      1.22.3
 // @description  Шаблоны дневника приёма и протокола ЕГИСЗ (СЭМД 227) для SQNS с предзаполнением по услугам и зубам визита
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
 // @noframes
 // @run-at       document-idle
 // @grant        none
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/templates.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/teeth-draw.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/services.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/ortho.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/svc-engine.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/formula.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/plan.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/prep.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/plan-exec.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/doctors.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/print.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/patients.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/photos.js?v=1.22.2
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/engine.js?v=1.22.2
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/templates.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/teeth-draw.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/services.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/ortho.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/svc-engine.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/formula.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/plan.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/prep.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/plan-exec.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/doctors.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/print.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/patients.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/photos.js?v=1.22.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/engine.js?v=1.22.3
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-medzapis.user.js
 // @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-medzapis.user.js
 // @homepageURL  https://github.com/SolnOmega/sqns-medzapis

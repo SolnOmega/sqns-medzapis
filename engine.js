@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.22.2';
+  const ENGINE_VERSION = '1.22.3';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -1149,7 +1149,7 @@
     const ch = chScope(), v = ch && ch.selectedVisit; if (!v) return '';
     const pid = patId(); if (pid) PHV().prefetch(pid);
     const n = pid && v.id ? PHV().count(pid, v.id) : null;
-    return '<button class="btn phf" data-vph="cur" title="Фото визита: до / процесс / после">📷 Фото визита' + (n ? ' · ' + n : '') + '</button>';
+    return '<button class="btn phf" data-vph="cur" title="Фото и рентгеновские снимки визита: до / процесс / после">📷 Фото / Rg' + (n ? ' · ' + n : '') + '</button>';
   }
   let PH_KEY = '';
   function phInit() {

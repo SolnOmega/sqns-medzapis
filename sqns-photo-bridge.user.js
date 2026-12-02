@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — хранилище фото
 // @namespace    sqns-medzapis
-// @version      1.0.1
+// @version      1.0.2
 // @description  Мост между скриптом «Медзапись» и диском роутера клиники (WebDAV): загрузка и чтение фото пациентов. Логин и пароль хранятся только в Tampermonkey.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -10,6 +10,12 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
+// @connect      netcraze.link
+// @connect      netcraze.pro
+// @connect      netcraze.name
+// @connect      keenetic.link
+// @connect      keenetic.pro
+// @connect      keenetic.name
 // @connect      *
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-photo-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-photo-bridge.user.js
@@ -17,7 +23,7 @@
 
 (function () {
   'use strict';
-  const V = '1.0.1';
+  const V = '1.0.2';
   // Страница (photos.js) шлёт window.postMessage({sqnsph:'q', id, op, ...}); мост отвечает {sqnsph:'a', id, ok, status, data, error}.
   // Мост работает только внутри папки фото (по умолчанию sqns-photo) и не умеет удалять: удаление в скрипте — перенос в _trash.
   const cfg = () => ({ host: GM_getValue('host', ''), user: GM_getValue('user', ''), pass: GM_getValue('pass', ''), folder: GM_getValue('folder', 'sqns-photo'), vol: GM_getValue('vol', '') });

@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.22.1';
+  const ENGINE_VERSION = '1.22.4';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -1044,7 +1044,7 @@
   // не пишутся; приём врача — только если больше ничего не делали («Консультация ортопеда»). Правило: [код/название, подпись, вид]
   // вид: m — основное (с зубами), a — вспомогательное (показывается, только если основного нет), r — приём, x — не показывать
   const VSUM = [
-    [/^B01\.003|^A02\.07\.001|^A16\.07\.025|^A16\.07\.097|^A11\.12\.009|^A16\.07\.082$|^B01\.064\.007|телемедицин/i, '', 'x'],
+    [/^B01\.003|^A02\.07\.001|^A16\.07\.025|^A16\.07\.097|^A11\.12\.009|^A16\.07\.082$|^B01\.064\.007|телемедицин|сошлифов|полиров/i, '', 'x'],
     [/^B01\.065\.001/, 'Консультация терапевта', 'r'], [/^B01\.065/, 'Приём терапевта', 'r'],
     [/^B01\.066\.001/, 'Консультация ортопеда', 'r'], [/^B01\.066/, 'Приём ортопеда', 'r'],
     [/^B01\.067\.001/, 'Консультация хирурга', 'r'], [/^B01\.067/, 'Приём хирурга', 'r'], [/^B01/, 'Приём', 'r'],
@@ -1073,7 +1073,7 @@
       const r = VSUM.find(([re]) => re.test(key));
       if (r && r[2] === 'x') return;
       if (r) add(r[1], r[2], it.teeth || []);
-      else add(cut(nm.replace(/^\S+\s+/, ''), 40), 'm', it.teeth || []);
+      else add(cut(nm.replace(/^\S+\s+/, ''), 40), 'a', it.teeth || []);   // неизвестная услуга — только если основного нет
     });
     // эндо на зубе: «пульпит» / «перелечивание» поглощают «пломбирование» и «эндолечение»; пломба после эндо — не «кариес»
     G.forEach((g) => { g.n0 = g.t.size; });
@@ -1149,7 +1149,7 @@
     const ch = chScope(), v = ch && ch.selectedVisit; if (!v) return '';
     const pid = patId(); if (pid) PHV().prefetch(pid);
     const n = pid && v.id ? PHV().count(pid, v.id) : null;
-    return '<button class="btn phf" data-vph="cur" title="Фото визита: до / процесс / после">📷 Фото визита' + (n ? ' · ' + n : '') + '</button>';
+    return '<button class="btn phf" data-vph="cur" title="Фото и рентгеновские снимки визита: до / процесс / после">📷 Фото / Rg' + (n ? ' · ' + n : '') + '</button>';
   }
   let PH_KEY = '';
   function phInit() {
@@ -1159,8 +1159,10 @@
         const pid = patId(); if (!pid) return null;
         const ch = chScope(), cur = ch && ch.selectedVisit, pc = PATV() ? PATV().current() : null, dc = DOCS() ? DOCS().current() : null;
         const visits = visitsAll(ch).map((v) => ({ id: v.id != null ? String(v.id) : null, isNew: v.id == null, date: vDate(v) || new Date(), sum: vSvc(v).length ? vSummary(v) : '',
-          teeth: [...new Set(vSvc(v).flatMap((it) => (it.teeth || []).map(String)))], kind: vKind(v) }));
-        return { pid, patient: pc ? { name: pc.name } : null, visits, selId: cur && cur.id != null ? String(cur.id) : null, selNew: !!(cur && cur.id == null), doc: dc && dc.mode === 'doc' ? dc.name : '' };
+          teeth: [...new Set(vSvc(v).flatMap((it) => (it.teeth || []).map(String)))], kind: vKind(v),
+          svc: vSvc(v).map((it) => ({ code: normCode(it.name), name: String(it.name || ''), teeth: (it.teeth || []).map(String) })) }));
+        const idn = PATV() && PATV().ident ? PATV().ident() : null, pi = idn && String(idn.id) === String(pid) ? idn : null;
+        return { pid, patient: pc ? { name: pc.name, full: (pi && pi.full) || pc.full || '', birth: (pi && pi.birth) || '', card: (pi && pi.card) || '' } : null, visits, selId: cur && cur.id != null ? String(cur.id) : null, selNew: !!(cur && cur.id == null), doc: dc && dc.mode === 'doc' ? dc.name : '' };
       },
       mapSvg: (o) => { const FM = PRIMV(); if (!FM || !FM.mapSvg || !FM.modelOfPage) return null; const M = FM.modelOfPage(PAGE || (PAGE = readPage())); return M ? FM.mapSvg(M, o) : null; },
       saveVisit: async () => {

@@ -17,7 +17,7 @@
  */
 (function () {
   'use strict';
-  const V = '1.3.0';
+  const V = '1.3.1';
   const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js';
   const LSK = 'sqnsmz.sched.';
   const ls = {
@@ -1117,7 +1117,9 @@
     const cr = e.target.closest('[data-cal]');
     if (cr) { const id = cr.dataset.cal, r = resById(id) || {};
       if (!r.write) { if (UI.checked.has(id)) UI.checked.delete(id); else UI.checked.add(id); }
-      else { UI.target = id; UI.checked.add(id); if (UI.sel) setSelCal(id); }
+      else { const prev = defaultCal();   // был виден только выбранный врач — смотрим только нового (остальных включают галочками)
+        if (prev && prev !== id && UI.checked.size === 1 && UI.checked.has(prev)) UI.checked.delete(prev);
+        UI.target = id; UI.checked.add(id); if (UI.sel) setSelCal(id); }
       ls.set('checked', [...UI.checked]); loadWeek(false).then(paint); paint(); return; }
     const du = e.target.closest('[data-dur]');
     if (du && UI.sel) { UI.sel.e = Math.min(1440, UI.sel.s + +du.dataset.dur); paint(); return; }

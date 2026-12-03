@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.3.0
+// @version      1.4.0
 // @description  Мост между скриптом «Медзапись» и Google Календарём клиники (веб-приложение Apps Script): календари врачей, записи, новая запись. Адрес и ключ хранятся только в Tampermonkey.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,7 +18,7 @@
 
 (function () {
   'use strict';
-  const V = '1.3.0';
+  const V = '1.4.0';
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.
   // Операции страницы: hello, settings, calendars, list, create, update, remove, config, setConfig, boot. Ключ странице не виден.
   const OPS = { calendars: 1, list: 1, create: 1, update: 1, remove: 1, config: 1, setConfig: 1, boot: 1 };
@@ -44,7 +44,7 @@
     conflict: 'Настройки только что изменили на другом компьютере',
     too_big: 'Настройки слишком большие',
     bad_config: 'Неверные настройки',
-    not_ours: 'Эту запись сделали не через скрипт — меняйте её в Google Календаре',
+    not_ours: 'Эту запись сделали не через скрипт — измените её через ✏️ в окне записи',
     not_found: 'Запись не найдена — возможно, её уже удалили',
     bad_id: 'Не указана запись',
   };
@@ -89,7 +89,7 @@
     if (op === 'list') { body.cals = m.cals; body.from = m.from; body.to = m.to; }
     if (op === 'setConfig') { body.config = m.config; body.rev = m.rev; }
     // id в сообщении — номер самого сообщения, поэтому запись страница передаёт как eid
-    if (op === 'update') { ['cal', 'start', 'end', 'colorId'].forEach((k) => { if (m[k] !== undefined) body[k] = m[k]; }); body.id = m.eid; }
+    if (op === 'update') { ['cal', 'start', 'end', 'colorId', 'title'].forEach((k) => { if (m[k] !== undefined) body[k] = m[k]; }); if (m.force === true) body.force = true; body.id = m.eid; }
     if (op === 'remove') { body.cal = m.cal; body.id = m.eid; if (m.force === true) body.force = true; }
     if (op === 'create') ['cal', 'start', 'end', 'title', 'description', 'patientId', 'by', 'reqId', 'allowOverlap', 'colorId'].forEach((k) => { if (m[k] !== undefined) body[k] = m[k]; });
     return call(cfg(), body, op === 'create' ? 45000 : 30000);

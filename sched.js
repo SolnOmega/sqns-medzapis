@@ -11,13 +11,13 @@
  *   5. ОКНО: неделя, выделение времени, карточка записи, конструктор «что делать», перенос своих записей, настройки.
  * Связь со SQNS — только через API, который даёт engine.js: init({ ctx, toast, employees }).
  *   ctx() → { patient: {id, full, short, tel} | null, doctor: {eid, name} | null, plans: [{title, stages: [{name, text}]}] }
- *   employees() → [{eid, name}] — врачи SQNS, к которым можно привязать календарь
+ *   employees() → [{eid, name, fio?}] — врачи SQNS, к которым можно привязать календарь (их ФИО показывается вместо названия календаря)
  *   findPatients(q, signal) → [{id, ln, fn, pn, full, birth, tel}] — поиск пациентов SQNS (по ФИО, цифрами — по телефону)
  * Наружу: SQNSMZ_SCHED = { init, open, close, isOpen, status, lastAppointment, PROVIDERS, _test }.
  */
 (function () {
   'use strict';
-  const V = '1.2.0';
+  const V = '1.3.0';
   const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js';
   const LSK = 'sqnsmz.sched.';
   const ls = {
@@ -98,9 +98,16 @@
       return { ok: true, event: normEvent(a.cal, r.data) };
     },
     // перенести / растянуть запись, созданную скриптом
+    // правка записи: title / colorId — по желанию; сделанную не через скрипт — только с force (скрипт Google 1.4.0)
     async update(a) {
-      const r = await bcall('update', { cal: a.cal, eid: a.id, start: isoLocal(a.s), end: isoLocal(a.e) }, 60000);
-      if (!r.ok) return { ok: false, code: r.code, error: r.code === 'bad_op' ? 'Обновите скрипт в Google до версии 1.2.0 — перенос записей появился в ней' : r.error };
+      const o = { cal: a.cal, eid: a.id, start: isoLocal(a.s), end: isoLocal(a.e) };
+      if (a.title != null) o.title = a.title;
+      if (a.colorId != null) o.colorId = a.colorId;
+      if (a.force) o.force = true;
+      const r = await bcall('update', o, 60000);
+      if (!r.ok) return { ok: false, code: r.code, error: r.code === 'bad_op' ? 'Обновите скрипт в Google до версии 1.2.0 — перенос записей появился в ней'
+        : r.code === 'not_ours' && a.force ? 'Обновите скрипт в Google до версии 1.4.0 — правка записей, сделанных не через SQNS, появилась в ней' : r.error };
+      if (a.title != null && String(r.data.title || '') !== String(a.title)) return { ok: false, error: 'Обновите скрипт в Google до версии 1.4.0 — правка названия записи появилась в ней' };
       return { ok: true, event: normEvent(a.cal, r.data) };
     },
     // удалить запись; сделанную не через скрипт — только с force (врач подтвердил)
@@ -208,9 +215,18 @@
   const telDigits = (t) => { let d = String(t || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1); if (d.length === 10) d = '7' + d; return d; };
 
   // доступные календари: без скрытых в настройках; сначала привязанные к врачам SQNS. Цвет — свой из настроек или из Google
+  // имя врача SQNS для календаря: «Фамилия И. О.» (иначе — название календаря в Google)
+  function empName(eid) {
+    if (!eid) return '';
+    let L = []; try { L = (API.employees && API.employees()) || []; } catch (e) { L = []; }
+    const d = L.find((x) => String(x.eid) === String(eid)); if (!d) return '';
+    const n = String(d.fio || d.name || '').replace(/\s+/g, ' ').trim(); if (!n || /^текущий вход/.test(n)) return '';
+    if (/\./.test(n)) return n;
+    const w = n.split(' '); return w[0] + (w.length > 1 ? ' ' + w.slice(1, 3).map((y) => y[0].toUpperCase() + '.').join(' ') : '');
+  }
   function resources() {
-    return UI.cals.filter((c) => !calCfg(c.id).hide).map((c) => { const k = calCfg(c.id);
-      return Object.assign({}, c, { gcolor: c.color, color: gHex(k.color) || c.color, emp: k.emp || '', specs: specsOf(k), scol: k.scol || {} }); })
+    return UI.cals.filter((c) => !calCfg(c.id).hide).map((c) => { const k = calCfg(c.id), en = empName(k.emp);
+      return Object.assign({}, c, { gname: c.name, name: en || c.name, gcolor: c.color, color: gHex(k.color) || c.color, emp: k.emp || '', specs: specsOf(k), scol: k.scol || {} }); })
       .sort((a, b) => (!a.emp - !b.emp) || a.name.localeCompare(b.name, 'ru'));
   }
   const resById = (id) => resources().find((r) => r.id === id) || UI.cals.find((c) => c.id === id) || null;
@@ -224,7 +240,7 @@
     cals: [], cfg: normCfg(null), rev: 0, cfgLocal: false, events: {},
     checked: new Set(), sel: null, card: null, info: null, ctx: null, draft: null, lastTeeth: [], scrolled: false,
     dark: !!ls.get('dark', false), scan: {}, last: null, flash: null,
-    pat: undefined, ps: { q: '', list: null, busy: false, err: '' },   // pat: undefined — пациент из SQNS, null — без пациента, объект — выбран здесь
+    pat: undefined, ps: { q: '', list: null, busy: false, err: '' }, target: null,   // target — врач, к которому записываем (выбран кликом слева)   // pat: undefined — пациент из SQNS, null — без пациента, объект — выбран здесь
   };
   const CACHE = {};   // calId → weekTime → { t, ev }
   const FRESH = 60000;
@@ -339,6 +355,13 @@
   .cr.on .cb{background:var(--c)} .cr .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
   .cr .co{border:0;background:none;color:var(--tx4);font-size:11px;cursor:pointer;padding:2px 4px;border-radius:6px;display:none} .cr:hover .co{display:block} .cr .co:hover{background:var(--bg3);color:var(--tx)}
   .cr .ro{font-size:10.5px;color:var(--tx4)}
+  .cr .cb{cursor:pointer} .cr .cb:hover{box-shadow:0 0 0 3px var(--hov)}
+  .cr.tgt{background:var(--accbg);box-shadow:inset 3px 0 0 var(--c)} .cr.tgt .cn{font-weight:700;color:var(--acctx)} .cr .tm2{font-size:10px;font-weight:700;color:var(--acc);text-transform:uppercase;letter-spacing:.04em}
+  .cr.tgt:hover .tm2{display:none}
+  .allv{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--tx2);padding:4px 6px 6px;cursor:pointer} .allv input{width:15px;height:15px;accent-color:var(--acc)}
+  .cdh .cxs{border:0;background:transparent;color:var(--tx3);width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:14px} .cdh .cxs:hover,.cdh .cxs.on{background:var(--bg3);color:var(--tx)}
+  .cpm.cpr{left:auto;right:10px;top:44px;width:240px;max-height:300px;overflow:auto} .cpm .cph{font-size:11px;color:var(--tx3);padding:4px 7px;font-weight:700}
+  .sh.dk input,.sh.dk select{color-scheme:dark} .ifo.ed{width:400px} .ifo .fr{grid-template-columns:84px 1fr} .tr3{display:flex;gap:6px;align-items:center} .tr3 input{min-width:0}
   .sep{height:1px;background:var(--bd);margin:8px 4px}
   .sbf{margin-top:14px} .sbf button{width:100%;text-align:left;border:0;background:none;color:var(--tx2);font-size:12.5px;font-weight:600;padding:6px;border-radius:8px;cursor:pointer} .sbf button:hover{background:var(--hov)}
   .sbf label{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:var(--tx2);padding:6px;cursor:pointer} .sbf input{width:15px;height:15px;accent-color:var(--acc)}
@@ -374,7 +397,7 @@
   .cx{border:0;background:var(--bg3);color:var(--tx2);width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:16px}
   .fr{display:grid;grid-template-columns:92px 1fr;gap:8px;align-items:center;margin:7px 0}
   .fr>label{font-size:12px;color:var(--tx3);font-weight:600}
-  input[type=text],input[type=tel],input[type=time],select,textarea{width:100%;border:1px solid var(--inb);border-radius:9px;padding:7px 9px;font-size:13px;background:var(--in);color:var(--tx);outline:none}
+  input[type=text],input[type=tel],input[type=time],input[type=date],select,textarea{width:100%;border:1px solid var(--inb);border-radius:9px;padding:7px 9px;font-size:13px;background:var(--in);color:var(--tx);outline:none}
   input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(99,102,241,.18)}
   .du{display:flex;gap:4px;flex-wrap:wrap} .du button,.spc button{border:1px solid var(--inb);background:var(--in);border-radius:8px;padding:4px 9px;font-size:12px;font-weight:600;cursor:pointer;color:var(--tx2)}
   .du button.on{background:var(--accbg);border-color:var(--acc);color:var(--acctx)}
@@ -458,7 +481,8 @@
     if (!UI.open || e.key !== 'Escape') return;
     e.stopImmediatePropagation(); e.preventDefault();
     if (UI.ps.q) { UI.ps = { q: '', list: null, busy: false, err: '' }; paint(); }
-    else if (SET && SET.cp) { SET.cp = null; paint(); }
+    else if (CP) { CP = null; paint(); }
+    else if (UI.info && (UI.info.edit || UI.info.cp)) { UI.info.edit = null; UI.info.cp = false; paint(); }
     else if (UI.info && UI.info.del) { UI.info.del = false; paint(); }
     else if (UI.info) { UI.info = null; paint(); } else if (UI.card) { UI.card = null; UI.sel = null; paint(); } else if (UI.view !== 'week') { UI.view = 'week'; paint(); } else close();
   }, true);
@@ -485,8 +509,13 @@
     h += '<div class="pt">' + (p ? '<button class="px" data-a="patx" title="Сбросить пациента (записать другого)">×</button><b>👤 ' + esc(p.short || p.full) + '</b><span>' + (p.tel ? esc(p.tel) : 'телефон не указан') + '</span>'
       : '<b>Пациент не выбран</b><span>Найдите пациента выше или впишите ФИО и телефон в карточке записи</span>') + '</div>';
     const L = resources(), mapped = L.filter((r) => r.emp), other = L.filter((r) => !r.emp);
-    const row = (r) => { const on = UI.checked.has(r.id); return '<div class="cr' + (on ? ' on' : '') + '" style="--c:' + esc(r.color) + '" data-cal="' + esc(r.id) + '" title="' + esc(r.name) + '"><span class="cb">' + (on ? '✓' : '') + '</span><span class="cn">' + esc(r.name) + '</span>' + (r.write ? '' : '<span class="ro">👁</span>') + '<button class="co" data-only="' + esc(r.id) + '" title="Показать только этот календарь">только</button></div>'; };
-    h += '<div class="sbh"><span class="sp">Врачи</span>' + (L.length > 1 ? '<button data-a="all">все</button>' : '') + '</div>' + mapped.map(row).join('');
+    const tg = defaultCal();
+    const row = (r) => { const on = UI.checked.has(r.id), t = r.id === tg;
+      return '<div class="cr' + (on ? ' on' : '') + (t ? ' tgt' : '') + '" style="--c:' + esc(r.color) + '" data-cal="' + esc(r.id) + '" title="' + esc(r.name + (r.gname && r.gname !== r.name ? ' (календарь «' + r.gname + '»)' : '') + (r.write ? (t ? ' — записываем к этому врачу' : ' — нажмите, чтобы записывать к этому врачу') : ' — только просмотр')) + '">' +
+        '<span class="cb" data-vis="' + esc(r.id) + '" title="' + (on ? 'Скрыть календарь' : 'Показать календарь') + '">' + (on ? '✓' : '') + '</span><span class="cn">' + esc(r.name) + '</span>' +
+        (t ? '<span class="tm2">запись</span>' : '') + (r.write ? '' : '<span class="ro">👁</span>') + '<button class="co" data-only="' + esc(r.id) + '" title="Показать только этот календарь">только</button></div>'; };
+    const others = L.filter((r) => r.id !== tg), allOn = others.length > 0 && others.every((r) => UI.checked.has(r.id));
+    h += '<div class="sbh"><span class="sp">Врачи</span></div>' + (L.length > 1 ? '<label class="allv" title="Показать или скрыть всех, кроме врача для записи"><input type="checkbox" data-allv="1"' + (allOn ? ' checked' : '') + '> Все врачи</label>' : '') + mapped.map(row).join('');
     if (other.length) h += (mapped.length ? '<div class="sep"></div><div class="sbh">Другие календари</div>' : '') + other.map(row).join('');
     if (!L.length && UI.cals.length) h += '<div class="ld" style="padding:6px">Все календари скрыты в настройках.</div>';
     h += '<div class="sbf"><label><input type="checkbox" data-dark="1"' + (UI.dark ? ' checked' : '') + '> Тёмная тема</label><button data-a="settings">⚙ Врачи, смены, фразы</button><button data-a="bridge">🔑 Подключение к Google</button></div>';
@@ -588,8 +617,10 @@
     card.spec = (resById(cal) || {}).specs ? ((resById(cal) || {}).specs[0] || null) : null;
     return card;
   }
+  // врач для записи: выбранный слева (если виден и в его календарь можно писать), иначе — врач из SQNS, иначе первый
   function defaultCal() {
     const W = writable(), emp = UI.ctx && UI.ctx.doctor && UI.ctx.doctor.eid;
+    if (UI.target && W.some((r) => r.id === UI.target)) return UI.target;
     const mine = emp ? W.find((r) => String(r.emp) === String(emp)) : null;
     return (mine || W[0] || {}).id || null;
   }
@@ -672,8 +703,14 @@
 
   // ---- окно-сведения о записи ----
   function infoBox() {
-    const x = UI.info.ev, r = resById(x.cal) || {};
-    return '<div class="cdh"><span class="dt" style="background:' + esc(evColor(x)) + '"></span><b style="font-size:13px;color:var(--tx3)">' + (UI.info.created ? '✓ Записано · ' : '') + esc(r.name || '') + '</b><button class="cx" data-a="iclose">×</button></div>' +
+    const x = UI.info.ev, r = resById(x.cal) || {}, W = writable0().filter((y) => y.id !== x.cal);
+    const hd = '<div class="cdh"><span class="dt" style="background:' + esc(evColor(x)) + '"></span><b style="font-size:13px;color:var(--tx3)">' + (UI.info.edit ? 'Правка записи · ' : UI.info.created ? '✓ Записано · ' : '') + esc(r.name || '') + '</b>' +
+      (r.write && !x.allDay && !UI.info.edit ? '<button class="cxs" data-a="edit" title="Изменить запись">✏️</button>' : '') +
+      (W.length && !x.allDay && !UI.info.edit ? '<button class="cxs' + (UI.info.cp ? ' on' : '') + '" data-a="copyto" title="Копировать в календарь другого врача">⧉</button>' : '') +
+      '<button class="cx" data-a="iclose">×</button></div>' +
+      (UI.info.cp ? '<div class="cpm cpr"><div class="cph">Копировать в то же время к врачу:</div>' + W.map((y) => '<button data-cpto="' + esc(y.id) + '"><i style="background:' + esc(y.color) + '"></i>' + esc(y.name) + (UI.checked.has(y.id) ? '' : ' <span style="color:var(--tx4);font-size:11px">· скрыт</span>') + '</button>').join('') + '</div>' : '');
+    if (UI.info.edit) return hd + editForm(x);
+    return hd +
       '<b>' + esc(x.title || '(без названия)') + '</b><div class="m">' + esc(x.allDay ? 'весь день' : dateLine(x.s, minOf(x.s), minOf(x.e))) + '</div>' +
       (x.ours ? '<div class="m">' + (UI.info.created ? 'Запись можно перетащить на другое время или день и растянуть за нижний край.' : 'Записано через SQNS — можно перетащить и растянуть.') + '</div>' : '') +
       (hasWeek(x.cal) && !x.allDay && !touchesShift(x.cal, x.s, minOf(x.s), minOf(x.e)) ? '<div class="m">Вне смены в клинике</div>' : '') +
@@ -682,6 +719,64 @@
         (patOf(x) ? '<button class="b bs" data-a="again" title="Выбрать этого пациента и записать на другое время">➕ Записать ещё</button>' : '') +
         ((resById(x.cal) || {}).write ? '<button class="b bdel" data-a="delask" title="Удалить запись">🗑 Удалить</button>' : '') +
         (UI.info.created ? '<span class="sp"></span><button class="b bp" data-a="iclose" style="flex:none">Готово</button>' : '') + '</div>');
+  }
+  // все календари врачей, куда можно писать (и скрытые слева)
+  const writable0 = () => resources().filter((r) => r.write);
+  // правка записи: ФИО / телефон / что делать (или название целиком), дата, время, цвет; врач и пациент окна записи не меняются
+  function editStart(x) {
+    const p = patOf(x), parts = String(x.title || '').split(/\s*·\s*/).map((t) => t.trim()).filter(Boolean);
+    const d = x.s, iso = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    const em = minOf(x.e) || (sameDay(x.s, x.e) ? 0 : 1440);
+    const ed = { date: iso, from: fmtM(minOf(x.s)), to: em >= 1440 ? '23:59' : fmtM(em), color: String(x.colorId || ''), color0: String(x.colorId || ''), busy: false, err: '' };
+    if (p && p.tel) { ed.form = 'pat'; ed.name = p.full; ed.tel = p.tel; ed.what = parts.filter((t) => t !== p.full && t !== p.tel).join(' · '); }
+    else { ed.form = 'title'; ed.title = x.title || ''; }
+    return ed;
+  }
+  function editForm(x) {
+    const E = UI.info.edit, r = resById(x.cal) || {};
+    let h = '';
+    if (!x.ours) h += '<div class="wn warn">Запись сделана не через SQNS — изменения уйдут в Google Календарь.</div>';
+    if (E.form === 'pat') h += '<div class="fr"><label>Пациент</label><input type="text" data-ed="name" value="' + esc(E.name) + '"></div>' +
+      '<div class="fr"><label>Телефон</label><input type="tel" data-ed="tel" value="' + esc(E.tel) + '"></div>' +
+      '<div class="fr"><label>Что делать</label><input type="text" data-ed="what" value="' + esc(E.what) + '"></div>';
+    else h += '<div class="fr"><label>Название</label><input type="text" data-ed="title" value="' + esc(E.title) + '"></div>';
+    h += '<div class="fr"><label>Дата</label><input type="date" data-ed="date" value="' + esc(E.date) + '"></div>' +
+      '<div class="fr"><label>Время</label><div class="tr3"><input type="time" data-ed="from" value="' + esc(E.from) + '" step="300"> – <input type="time" data-ed="to" value="' + esc(E.to) + '" step="300"></div></div>' +
+      '<div class="fr"><label>Цвет</label><div>' + colorSel('ev', E.color, 'как у врача', r.color) + '</div></div>';
+    if (E.err) h += '<div class="wn bad">' + esc(E.err) + '</div>';
+    return h + '<div class="bt"><button class="b bs" data-a="edno">Отмена</button><span class="sp"></span><button class="b bp" data-a="edyes" style="flex:none"' + (E.busy ? ' disabled' : '') + '>' + (E.busy ? 'Сохраняю…' : 'Сохранить') + '</button></div>';
+  }
+  async function editSave() {
+    const I = UI.info, x = I.ev, E = I.edit;
+    const title = E.form === 'pat' ? [E.name.trim(), telDigits(E.tel), E.what.trim()].filter(Boolean).join(' · ') : E.title.replace(/\s+/g, ' ').trim();
+    const dm = String(E.date).match(/^(\d{4})-(\d{2})-(\d{2})$/), a = /^\d{2}:\d{2}$/.test(E.from) ? toMin(E.from) : NaN, b = /^\d{2}:\d{2}$/.test(E.to) ? toMin(E.to) : NaN;
+    if (!title) { E.err = 'Пустое название записи'; paint(); return; }
+    if (!dm || isNaN(a) || isNaN(b) || b <= a) { E.err = 'Проверьте дату и время: конец должен быть позже начала'; paint(); return; }
+    const day = new Date(+dm[1], dm[2] - 1, +dm[3]);
+    E.busy = true; E.err = ''; paint();
+    const res = await PRV().update({ cal: x.cal, id: x.id, s: at(day, a), e: at(day, b), title, colorId: E.color !== E.color0 ? E.color : null, force: !x.ours });
+    if (UI.info !== I) return;
+    if (!res.ok) { E.busy = false; E.err = res.error || 'Не удалось сохранить'; paint(); return; }
+    putEvent(res.event, x.id);
+    if (UI.last && UI.last.id === x.id) Object.assign(UI.last, { s: res.event.s, e: res.event.e, title: res.event.title });
+    const cl = clashes(x.cal, day, a, b, x.id);
+    UI.flash = x.id; UI.info = { key: x.cal + '|' + x.id, ev: res.event, msg: cl.length ? ['warn', 'Сохранено. Накладывается: ' + cl.map((y) => y.title).join('; ')] : ['ok', 'Сохранено'] };
+    if (monday(day).getTime() !== UI.week.getTime()) { UI.week = monday(day); loadWeek(false).then(paint); }
+    paint();
+  }
+  // копировать запись в календарь другого врача — в то же время, с тем же названием, цветом и пациентом
+  async function copyTo(x, cal) {
+    const r = resById(cal) || {}, d = UI.ctx && UI.ctx.doctor;
+    UI.info.cp = false; UI.info.msg = ['inf', 'Копирую к врачу ' + (r.name || '') + '…']; paint();
+    const res = await PRV().create({ cal, s: x.s, e: x.e, title: x.title, patientId: x.patient || '', by: d ? d.name : '', colorId: x.colorId || '',
+      reqId: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), description: 'Скопировано через SQNS' + (d && d.name ? ' · ' + d.name : '') });
+    if (!res.ok) { if (UI.info) { UI.info.msg = ['bad', res.error || 'Не удалось скопировать']; paint(); } return; }
+    if (!UI.checked.has(cal)) { UI.checked.add(cal); ls.set('checked', [...UI.checked]); }
+    putEvent(res.event);
+    if (!(CACHE[cal] && CACHE[cal][UI.week.getTime()])) await loadWeek(false);
+    UI.flash = res.event.id;
+    UI.info = { key: cal + '|' + res.event.id, ev: res.event, msg: ['ok', 'Скопировано к врачу ' + (r.name || '')] };
+    say('Скопировано: ' + (r.name || ''), 'ok'); paint();
   }
   function delAsk(x) {
     return (x.ours ? '<div class="wn warn">Удалить запись «' + esc(x.title || '') + '»? Вернуть её будет нельзя.</div>'
@@ -700,16 +795,17 @@
 
   // ---- настройки ----
   let SET = null;   // черновик настроек
+  let CP = null;    // открытый список цветов (ключ кнопки)
   // выбор цвета с квадратиками, как в Google: key — 'color|calId' или 'sc|calId|раздел'; base — цвет «по умолчанию» (Google / основной)
   function colorSel(key, cur, none, base) {
     cur = String(cur || ''); const hex = gHex(cur) || base || '', name = (GCOL.find((c) => c[0] === cur) || [0, none])[1];
     let h = '<span class="cpk"><button class="cpb" data-cpk="' + esc(key) + '" data-v="' + esc(cur) + '"><i style="background:' + esc(hex) + '"></i>' + esc(name) + '<span class="cv">▾</span></button>';
-    if (SET.cp === key) h += '<div class="cpm"><button data-cpv="' + esc(key) + '|" class="' + (!cur ? 'on' : '') + '"><i style="background:' + esc(base || 'transparent') + '"></i>' + esc(none) + '</button>' +
+    if (CP === key) h += '<div class="cpm"><button data-cpv="' + esc(key) + '|" class="' + (!cur ? 'on' : '') + '"><i style="background:' + esc(base || 'transparent') + '"></i>' + esc(none) + '</button>' +
       GCOL.map(([id, n, c]) => '<button data-cpv="' + esc(key) + '|' + id + '" class="' + (cur === id ? 'on' : '') + '"><i style="background:' + c + '"></i>' + n + '</button>').join('') + '</div>';
     return h + '</span>';
   }
   function settingsView() {
-    if (!SET) SET = { cfg: JSON.parse(JSON.stringify(UI.cfg)), busy: false, msg: '', bad: false, cp: null };
+    if (!SET) SET = { cfg: JSON.parse(JSON.stringify(UI.cfg)), busy: false, msg: '', bad: false };
     const C = SET.cfg, E = (API.employees && API.employees()) || [];
     const dayList = DAYS.filter(([d]) => d !== 0 || C.sun);
     let h = '<div class="st">';
@@ -796,11 +892,11 @@
   function paint() {
     if (!R || !UI.open || DRAG) return;
     const root = R.getElementById('root'), gb0 = R.querySelector('.gb'), sc = gb0 ? gb0.scrollTop : null;
-    const ae = R.activeElement, af = ae && ae.dataset ? (ae.dataset.f ? '[data-f="' + ae.dataset.f + '"]' : ae.dataset.pq ? '[data-pq="1"]' : null) : null, ass = af ? [ae.selectionStart, ae.selectionEnd] : null;
+    const ae = R.activeElement, af = ae && ae.dataset ? (ae.dataset.f ? '[data-f="' + ae.dataset.f + '"]' : ae.dataset.pq ? '[data-pq="1"]' : ae.dataset.ed ? '[data-ed="' + ae.dataset.ed + '"]' : null) : null, ass = af ? [ae.selectionStart, ae.selectionEnd] : null;
     let body;
     if (UI.view === 'settings') body = settingsView();
     else if (!UI.stat || !UI.stat.bridge || !UI.stat.configured) body = '<div class="mn">' + noBridge() + '</div>';
-    else body = side() + '<div class="mn" id="mn">' + grid() + (UI.card && UI.sel ? '<div class="cd" id="cd">' + card() + '</div>' : '') + (UI.info ? '<div class="ifo" id="ifo">' + infoBox() + '</div>' : '') + '</div>';
+    else body = side() + '<div class="mn" id="mn">' + grid() + (UI.card && UI.sel ? '<div class="cd" id="cd">' + card() + '</div>' : '') + (UI.info ? '<div class="ifo' + (UI.info.edit ? ' ed' : '') + '" id="ifo">' + infoBox() + '</div>' : '') + '</div>';
     root.innerHTML = '<div class="ov" id="ov"><div class="sh' + (UI.dark ? ' dk' : '') + '">' + head() + '<div class="bd">' + body + '</div></div></div>';
     const gb = R.querySelector('.gb');
     if (gb) {
@@ -984,6 +1080,12 @@
     }
     if (k === 'patx') { UI.pat = null; UI.ps = { q: '', list: null, busy: false, err: '' }; if (UI.card) { UI.card.name = ''; UI.card.tel = ''; UI.card.pid = ''; UI.card.pname = ''; } paint(); return; }
     if (k === 'again' && UI.info) { const p = patOf(UI.info.ev); if (p) { setPat(p); UI.info = null; say('Пациент выбран: ' + p.short + '. Нажмите на свободное время', 'ok'); paint(); } return; }
+    if (k === 'edit' && UI.info) { UI.info.edit = editStart(UI.info.ev); UI.info.cp = false; UI.info.del = false; UI.info.msg = null; paint(); return; }
+    if (k === 'edno' && UI.info) { UI.info.edit = null; paint(); return; }
+    if (k === 'edyes' && UI.info && UI.info.edit && !UI.info.edit.busy) { editSave(); return; }
+    if (k === 'copyto' && UI.info) { UI.info.cp = !UI.info.cp; paint(); return; }
+    const cpto = e.target.closest('[data-cpto]');
+    if (cpto && UI.info) { copyTo(UI.info.ev, cpto.dataset.cpto); return; }
     if (k === 'delask' && UI.info) { UI.info.del = true; paint(); return; }
     if (k === 'delno' && UI.info) { UI.info.del = false; paint(); return; }
     if (k === 'delyes' && UI.info) { delEvent(UI.info.ev); return; }
@@ -996,18 +1098,27 @@
       const w = full.split(/\s+/); setPat({ id: String(x.id), full, short: w[0] + (w.length > 1 ? ' ' + w.slice(1, 3).map((y) => y[0] + '.').join(' ') : ''), tel: x.tel || '' }); paint(); } return; }
     // настройки: выбор цвета
     const cpb = e.target.closest('[data-cpk]');
-    if (cpb && SET) { readSettings(); SET.cp = SET.cp === cpb.dataset.cpk ? null : cpb.dataset.cpk; paint(); return; }
+    if (cpb) { if (UI.view === 'settings' && SET) readSettings(); CP = CP === cpb.dataset.cpk ? null : cpb.dataset.cpk; paint(); return; }
     const cpv = e.target.closest('[data-cpv]');
-    if (cpv && SET) { const v = cpv.dataset.cpv, i = v.lastIndexOf('|'), key = v.slice(0, i), b = R.querySelector('[data-cpk="' + CSS_ESC(key) + '"]'); if (b) b.dataset.v = v.slice(i + 1); readSettings(); SET.cp = null; paint(); return; }
-    if (SET && SET.cp && UI.view === 'settings') { readSettings(); SET.cp = null; paint(); }
+    if (cpv) { const v = cpv.dataset.cpv, i = v.lastIndexOf('|'), key = v.slice(0, i), val = v.slice(i + 1); CP = null;
+      if (key === 'ev') { if (UI.info && UI.info.edit) UI.info.edit.color = val; paint(); return; }
+      const b = R.querySelector('[data-cpk="' + CSS_ESC(key) + '"]'); if (b) b.dataset.v = val; if (SET) readSettings(); paint(); return; }
+    if (CP) { if (UI.view === 'settings' && SET) readSettings(); CP = null; paint(); }
     // настройки: разделы врача — несколько кнопок; при изменении — перерисовать (появятся цвета разделов)
     const spb = e.target.closest('[data-sp]');
     if (spb && UI.view === 'settings') { spb.classList.toggle('on'); readSettings(); paint(); return; }
     const only = e.target.closest('[data-only]');
     if (only) { e.stopPropagation(); UI.checked = new Set([only.dataset.only]); ls.set('checked', [...UI.checked]); if (UI.sel) UI.sel.cal = defaultCal(); loadWeek(false).then(paint); paint(); return; }
+    // галочка — показать / скрыть календарь
+    const vis = e.target.closest('[data-vis]');
+    if (vis) { const id = vis.dataset.vis; if (UI.checked.has(id)) UI.checked.delete(id); else UI.checked.add(id); ls.set('checked', [...UI.checked]);
+      if (UI.sel && !UI.checked.has(UI.sel.cal)) setSelCal(defaultCal()); loadWeek(false).then(paint); paint(); return; }
+    // имя врача — записывать к нему (скрытого — заодно показать); календарь только для просмотра — просто показать / скрыть
     const cr = e.target.closest('[data-cal]');
-    if (cr) { const id = cr.dataset.cal; if (UI.checked.has(id)) UI.checked.delete(id); else UI.checked.add(id); ls.set('checked', [...UI.checked]);
-      if (UI.sel && !UI.checked.has(UI.sel.cal)) UI.sel.cal = defaultCal(); loadWeek(false).then(paint); paint(); return; }
+    if (cr) { const id = cr.dataset.cal, r = resById(id) || {};
+      if (!r.write) { if (UI.checked.has(id)) UI.checked.delete(id); else UI.checked.add(id); }
+      else { UI.target = id; UI.checked.add(id); if (UI.sel) setSelCal(id); }
+      ls.set('checked', [...UI.checked]); loadWeek(false).then(paint); paint(); return; }
     const du = e.target.closest('[data-dur]');
     if (du && UI.sel) { UI.sel.e = Math.min(1440, UI.sel.s + +du.dataset.dur); paint(); return; }
     const spc = e.target.closest('[data-spec]');
@@ -1040,6 +1151,7 @@
   }
   let PQT = null, PQA = null;
   function onInput(e) {
+    if (e.target.dataset.ed && UI.info && UI.info.edit) { UI.info.edit[e.target.dataset.ed] = e.target.value; return; }
     if (e.target.dataset.pq) {   // поиск пациента в SQNS — как в «Пациенте»
       UI.ps.q = e.target.value; UI.ps.list = null; UI.ps.err = ''; clearTimeout(PQT);
       const q = UI.ps.q.trim(); if (!q) { paint(); return; }
@@ -1057,6 +1169,11 @@
     else if (f === 'what') { c.what = e.target.value; c.manual = true; c.parts = []; }
   }
   // выбрать пациента для записи (из поиска или «Записать ещё»); открытая карточка тоже переходит на него
+  // врач открытой карточки записи (раздел и фразы — по новому врачу)
+  function setSelCal(id) {
+    if (!UI.sel || !id) return; UI.sel.cal = id;
+    if (UI.card) { const r = resById(id) || {}; UI.card.tab = null; UI.card.spec = (r.specs || [])[0] || null; UI.card.plan = false; UI.card.pick = null; }
+  }
   function setPat(p) {
     UI.pat = p; UI.ps = { q: '', list: null, busy: false, err: '' };
     if (UI.card) { UI.card.name = p.full; UI.card.tel = p.tel || ''; UI.card.pid = p.id || ''; UI.card.pname = p.full; }
@@ -1072,10 +1189,16 @@
   }
   function refreshSave() { const b = R.querySelector('[data-a="save"]'), c = UI.card; if (b && c) b.disabled = !(writable().length && UI.sel.cal && c.name.trim() && !selState().bad && !c.busy); }
   function onChange(e) {
+    if (e.target.dataset.allv) {   // все врачи, кроме выбранного для записи
+      const tg = defaultCal(), L = resources().filter((r) => r.id !== tg);
+      if (e.target.checked) L.forEach((r) => UI.checked.add(r.id)); else L.forEach((r) => UI.checked.delete(r.id));
+      if (tg) UI.checked.add(tg);
+      ls.set('checked', [...UI.checked]); if (UI.sel && !UI.checked.has(UI.sel.cal)) setSelCal(defaultCal()); loadWeek(false).then(paint); paint(); return;
+    }
     if (e.target.dataset.dark) { UI.dark = e.target.checked; ls.set('dark', UI.dark); paint(); return; }
     if (UI.view === 'settings' && e.target.dataset.s === 'show') { readSettings(); paint(); return; }
     const f = e.target.dataset.f, c = UI.card; if (!c) return;
-    if (f === 'cal') { UI.sel.cal = e.target.value; c.tab = null; c.spec = (resById(UI.sel.cal) || {}).specs ? (resById(UI.sel.cal).specs[0] || null) : null; paint(); }
+    if (f === 'cal') { UI.target = e.target.value; setSelCal(e.target.value); paint(); }
     if (f === 'scan') { setScan(e.target.checked); paint(); }
     if (f === 'what') { if (wantsScan(c)) loadScan(UI.sel.day); paint(); }
     if (f === 'name') paint();

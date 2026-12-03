@@ -4,19 +4,19 @@
  *   1. ПРОВАЙДЕР расписания — откуда берутся календари врачей и записи и куда пишется новая запись.
  *      Сейчас один: Google Календарь клиники через мост sqns-gcal-bridge.user.js (Apps Script).
  *      Потом можно добавить свой сервер или расписание SQNS — тем же набором методов (см. PROVIDERS).
- *   2. НАСТРОЙКИ клиники (врачи ↔ календари, смены, фразы) — хранит провайдер (одни на все ПК);
+ *   2. НАСТРОЙКИ клиники (врачи ↔ календари, разделы, цвета, смены, фразы) — хранит провайдер (одни на все ПК);
  *      если провайдер не умеет — localStorage этого ПК.
  *   3. МОДЕЛЬ: ресурс (врач / календарь) и запись — нейтральные объекты, см. normEvent / resources().
- *   4. ПРАВИЛА: смены врача, пересечения.
- *   5. ОКНО: неделя, выделение времени, карточка записи, конструктор «что делать», настройки.
+ *   4. ПРАВИЛА: смены врача, пересечения, занятость сканера.
+ *   5. ОКНО: неделя, выделение времени, карточка записи, конструктор «что делать», перенос своих записей, настройки.
  * Связь со SQNS — только через API, который даёт engine.js: init({ ctx, toast, employees }).
  *   ctx() → { patient: {id, full, short, tel} | null, doctor: {eid, name} | null, plans: [{title, stages: [{name, text}]}] }
  *   employees() → [{eid, name}] — врачи SQNS, к которым можно привязать календарь
- * Наружу: SQNSMZ_SCHED = { init, open, close, isOpen, status, _test }.
+ * Наружу: SQNSMZ_SCHED = { init, open, close, isOpen, status, lastAppointment, PROVIDERS, _test }.
  */
 (function () {
   'use strict';
-  const V = '1.0.0';
+  const V = '1.1.0';
   const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js';
   const LSK = 'sqnsmz.sched.';
   const ls = {
@@ -25,6 +25,11 @@
   };
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let API = { ctx: () => null, toast: () => {}, employees: () => [] };
+
+  // цвета записей Google Календаря (colorId 1–11) — как их показывает сам Google
+  const GCOL = [['1', 'Лаванда', '#7986cb'], ['2', 'Шалфей', '#33b679'], ['3', 'Виноград', '#8e24aa'], ['4', 'Фламинго', '#e67c73'], ['5', 'Банан', '#f6bf26'], ['6', 'Мандарин', '#f4511e'],
+    ['7', 'Павлин', '#039be5'], ['8', 'Графит', '#616161'], ['9', 'Черника', '#3f51b5'], ['10', 'Базилик', '#0b8043'], ['11', 'Томат', '#d50000']];
+  const gHex = (id) => { const c = GCOL.find((x) => x[0] === String(id)); return c ? c[2] : ''; };
 
   /* =====================================================================
    *  1. ПРОВАЙДЕР: Google Календарь через мост
@@ -53,8 +58,9 @@
   const dayOf = (s) => { const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Date(+m[1], m[2] - 1, +m[3]) : new Date(s); };
   function normEvent(cal, x) {
     return { id: String(x.id), cal, title: String(x.title || ''), s: x.allDay ? dayOf(x.start) : new Date(x.start), e: x.allDay ? dayOf(x.end) : new Date(x.end),
-      allDay: !!x.allDay, color: x.color || '', free: !!x.free, ours: !!x.ours, patient: x.patient || '' };
+      allDay: !!x.allDay, color: gHex(x.colorId) || x.color || '', colorId: x.colorId || '', free: !!x.free, ours: !!x.ours, patient: x.patient || '' };
   }
+  const normCal = (c) => ({ id: c.id, name: c.name, color: c.color || '#94a3b8', write: !!c.write, primary: !!c.primary });
   const GOOGLE = {
     id: 'google', title: 'Google Календарь',
     async status() {
@@ -62,10 +68,18 @@
       return { bridge: BR.seen, configured: BR.configured, v: BR.v };
     },
     settings: () => bcall('settings', {}, 5000),
+    // календари + настройки клиники одним запросом (скрипт Google 1.2.0); старый скрипт — двумя
+    async boot() {
+      const r = await bcall('boot');
+      if (r.ok) return { cals: (r.data || []).map(normCal), cfg: { ok: true, data: r.config, rev: r.rev } };
+      if (r.code !== 'bad_op') throw new Error(r.error);
+      const [cals, cfg] = await Promise.all([GOOGLE.calendars(), GOOGLE.config()]);
+      return { cals, cfg };
+    },
     async calendars() {
       const r = await bcall('calendars');
       if (!r.ok) throw new Error(r.error);
-      return (r.data || []).map((c) => ({ id: c.id, name: c.name, color: c.color || '#94a3b8', write: !!c.write, primary: !!c.primary }));
+      return (r.data || []).map(normCal);
     },
     async list(ids, from, to) {
       const out = {};
@@ -77,8 +91,15 @@
       return out;
     },
     async create(a) {
-      const r = await bcall('create', { cal: a.cal, start: isoLocal(a.s), end: isoLocal(a.e), title: a.title, description: a.description || '', patientId: a.patientId || '', by: a.by || '', reqId: a.reqId }, 60000);
-      if (!r.ok) return { ok: false, code: r.code, error: r.error, clash: Array.isArray(r.data) ? r.data : null };
+      const r = await bcall('create', { cal: a.cal, start: isoLocal(a.s), end: isoLocal(a.e), title: a.title, description: a.description || '', patientId: a.patientId || '', by: a.by || '',
+        reqId: a.reqId, allowOverlap: true, colorId: a.colorId || undefined }, 60000);
+      if (!r.ok) return { ok: false, code: r.code, error: r.error };
+      return { ok: true, event: normEvent(a.cal, r.data) };
+    },
+    // перенести / растянуть запись, созданную скриптом
+    async update(a) {
+      const r = await bcall('update', { cal: a.cal, eid: a.id, start: isoLocal(a.s), end: isoLocal(a.e) }, 60000);
+      if (!r.ok) return { ok: false, code: r.code, error: r.code === 'bad_op' ? 'Обновите скрипт в Google до версии 1.2.0 — перенос записей появился в ней' : r.error };
       return { ok: true, event: normEvent(a.cal, r.data) };
     },
     async config() {
@@ -98,6 +119,7 @@
    *  2. НАСТРОЙКИ КЛИНИКИ
    * ===================================================================== */
   const SPECS = [['ther', 'Терапия'], ['ortho', 'Ортопедия'], ['surg', 'Хирургия'], ['hyg', 'Гигиена'], ['other', 'Прочее']];
+  const specName = (k) => (SPECS.find((x) => x[0] === k) || [k, k])[1];
   // * в конце — фраза с выбором зубов, ^ — с выбором челюсти
   const PHRASES0 = {
     ther: ['осмотр', 'консультация', 'пломба*', 'лечение каналов*', 'перелечивание каналов*'],
@@ -122,12 +144,14 @@
   }
   const phrases = () => { const P = (UI.cfg && UI.cfg.phrases) || {}; const o = {}; SPECS.forEach(([k]) => { o[k] = Array.isArray(P[k]) ? P[k] : PHRASES0[k]; }); return o; };
   const calCfg = (id) => (UI.cfg && UI.cfg.cals[id]) || {};
+  // разделы врача: specs (с 1.1.0, несколько) или прежний spec (один)
+  const specsOf = (k) => (Array.isArray(k.specs) ? k.specs.filter((x) => SPECS.some((s) => s[0] === x)) : k.spec ? [k.spec] : []);
 
   /* =====================================================================
    *  3. МОДЕЛЬ И ПРАВИЛА
    * ===================================================================== */
   const toMin = (hm) => { const [h, m] = String(hm).split(':').map(Number); return h * 60 + m; };
-  const fmtM = (m) => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+  const fmtM = (m) => pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60);
   const minOf = (d) => d.getHours() * 60 + d.getMinutes();
   const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
@@ -136,6 +160,7 @@
   const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
   const WD = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
   const WDL = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+  const SCAN_RE = /сканир/i;
 
   // смены врача в этот день: [[от, до] в минутах]; null — график не задан (без ограничений)
   function shiftsOf(calId, day) {
@@ -154,10 +179,10 @@
     const sh = shiftsOf(calId, day); if (!sh) return '';
     return sh.length ? sh.map(([a, b]) => fmtM(a) + '–' + fmtM(b)).join(', ') : 'выходной';
   }
-  // записи календаря, пересекающие [s, e) этого дня (без «весь день» и «свободно»)
-  function clashes(calId, day, s, e) {
+  // записи календаря, пересекающие [s, e) этого дня (без «весь день» и «свободно»); skip — id переносимой записи
+  function clashes(calId, day, s, e, skip) {
     const A = at(day, s), B = at(day, e);
-    return (UI.events[calId] || []).filter((x) => !x.allDay && !x.free && x.s < B && x.e > A);
+    return (UI.events[calId] || []).filter((x) => !x.allDay && !x.free && x.id !== skip && x.s < B && x.e > A);
   }
   // раскладка пересекающихся записей по полосам, как в Google: col — номер полосы, n — полос в группе
   function layout(evs) {
@@ -175,22 +200,27 @@
   }
   const telDigits = (t) => { let d = String(t || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1); if (d.length === 10) d = '7' + d; return d; };
 
-  // доступные календари: без скрытых в настройках; сначала привязанные к врачам SQNS
+  // доступные календари: без скрытых в настройках; сначала привязанные к врачам SQNS. Цвет — свой из настроек или из Google
   function resources() {
-    return UI.cals.filter((c) => !calCfg(c.id).hide).map((c) => Object.assign({}, c, { emp: calCfg(c.id).emp || '', spec: calCfg(c.id).spec || '' }))
+    return UI.cals.filter((c) => !calCfg(c.id).hide).map((c) => { const k = calCfg(c.id);
+      return Object.assign({}, c, { gcolor: c.color, color: gHex(k.color) || c.color, emp: k.emp || '', specs: specsOf(k), scol: k.scol || {} }); })
       .sort((a, b) => (!a.emp - !b.emp) || a.name.localeCompare(b.name, 'ru'));
   }
   const resById = (id) => resources().find((r) => r.id === id) || UI.cals.find((c) => c.id === id) || null;
+  const evColor = (x) => x.color || (resById(x.cal) || {}).color || '#64748b';
 
   /* =====================================================================
-   *  4. СОСТОЯНИЕ И ЗАГРУЗКА
+   *  4. СОСТОЯНИЕ И ЗАГРУЗКА (с кэшем недель: переключение врачей и недель — без ожидания)
    * ===================================================================== */
   const UI = {
     open: false, view: 'week', week: monday(new Date()), stat: null, err: '', loading: false,
-    cals: [], cfg: normCfg(null), rev: 0, cfgLocal: false, events: {}, loadedKey: '',
+    cals: [], cfg: normCfg(null), rev: 0, cfgLocal: false, events: {},
     checked: new Set(), sel: null, card: null, info: null, ctx: null, draft: null, lastTeeth: [], scrolled: false,
+    dark: !!ls.get('dark', false), scan: {}, last: null, flash: null,
   };
-  let host = null, R = null, timer = null;
+  const CACHE = {};   // calId → weekTime → { t, ev }
+  const FRESH = 60000;
+  let host = null, R = null, timer = null, BUSY = 0;
 
   function defaultChecked(ctx) {
     const R0 = resources(), emp = ctx && ctx.doctor && ctx.doctor.eid;
@@ -201,12 +231,6 @@
     const mapped = R0.filter((r) => r.emp);
     return (mapped.length ? mapped : R0).map((r) => r.id);
   }
-  async function loadConfig() {
-    const r = await PRV().config();
-    if (r.ok) { UI.cfg = normCfg(r.data); UI.rev = r.rev || 0; UI.cfgLocal = false; return; }
-    // провайдер не хранит настройки (старый скрипт в Google) — настройки этого ПК
-    UI.cfg = normCfg(ls.get('cfg', null)); UI.rev = 0; UI.cfgLocal = true;
-  }
   async function reload(full) {
     if (!UI.open) return;
     UI.loading = true; UI.err = ''; paint();
@@ -214,25 +238,64 @@
       UI.stat = await PRV().status();
       if (!UI.stat.bridge || !UI.stat.configured) { UI.loading = false; paint(); return; }
       if (full || !UI.cals.length) {
-        const [cals] = await Promise.all([PRV().calendars(), loadConfig()]);
-        UI.cals = cals;
+        const b = await PRV().boot();
+        UI.cals = b.cals;
+        if (b.cfg.ok) { UI.cfg = normCfg(b.cfg.data); UI.rev = b.cfg.rev || 0; UI.cfgLocal = false; }
+        else { UI.cfg = normCfg(ls.get('cfg', null)); UI.rev = 0; UI.cfgLocal = true; }   // старый скрипт Google — настройки этого ПК
         if (!UI.checked.size) defaultChecked(UI.ctx).forEach((id) => UI.checked.add(id));
       }
+      if (full) Object.keys(CACHE).forEach((k) => delete CACHE[k]);
       await loadWeek(true);
     } catch (e) { UI.err = String((e && e.message) || e); }
     UI.loading = false; paint();
   }
+  const ids = () => [...UI.checked].filter((id) => UI.cals.some((c) => c.id === id));
+  function fromCache() {
+    const w = UI.week.getTime(), out = {};
+    ids().forEach((id) => { const c = CACHE[id] && CACHE[id][w]; if (c) out[id] = c.ev; });
+    UI.events = out;
+  }
+  async function fetchWeek(L, week) {
+    if (!L.length) return;
+    const r = await PRV().list(L, week, addDays(week, 7)), t = Date.now(), w = week.getTime();
+    L.forEach((id) => { (CACHE[id] = CACHE[id] || {})[w] = { t, ev: r[id] || [] }; });
+  }
+  // force — перечитать всё; иначе: чего нет — грузим и ждём, устаревшее — показываем сразу и обновляем в фоне
   async function loadWeek(force) {
-    const ids = [...UI.checked].filter((id) => UI.cals.some((c) => c.id === id));
-    const key = UI.week.getTime() + '|' + ids.slice().sort().join(',');
-    if (!force && key === UI.loadedKey) return;
-    if (!ids.length) { UI.events = {}; UI.loadedKey = key; return; }
-    UI.loading = true; paint();
+    const w = UI.week.getTime(), L = ids(), now = Date.now();
+    const miss = L.filter((id) => !(CACHE[id] && CACHE[id][w])), stale = L.filter((id) => CACHE[id] && CACHE[id][w] && (force || now - CACHE[id][w].t > FRESH));
+    fromCache();
+    if (miss.length || force) {
+      UI.loading = true; BUSY++; paint();
+      try { await fetchWeek(force ? L : miss, UI.week); UI.err = ''; } catch (e) { UI.err = String((e && e.message) || e); }
+      BUSY--; UI.loading = BUSY > 0;
+    } else if (stale.length) {
+      fetchWeek(stale, UI.week).then(() => { if (UI.week.getTime() === w) { fromCache(); paint(); } }).catch(() => {});
+    }
+    if (UI.week.getTime() === w) fromCache();
+    prefetch();
+  }
+  // соседние недели — заранее, в фоне
+  function prefetch() {
+    const L = ids();
+    [-7, 7].forEach((n) => { const wk = addDays(UI.week, n), w = wk.getTime(), need = L.filter((id) => !(CACHE[id] && CACHE[id][w]));
+      if (need.length) setTimeout(() => fetchWeek(need, wk).catch(() => {}), 400); });
+  }
+  function putEvent(ev, replaceId) {   // своя новая / перенесённая запись — сразу в кэш и на экран
+    Object.keys(CACHE[ev.cal] || {}).forEach((w) => { const c = CACHE[ev.cal][w]; c.ev = c.ev.filter((x) => x.id !== (replaceId || ev.id)); });
+    const w = monday(ev.s).getTime(); const c = (CACHE[ev.cal] = CACHE[ev.cal] || {})[w]; if (c) c.ev.push(ev);
+    fromCache();
+  }
+  // занятость сканера: записи «сканирование» во всех календарях клиники за день
+  async function loadScan(day) {
+    const k = at(day, 0).getTime(), c = UI.scan[k];
+    if (c && (c.busy || Date.now() - c.t < FRESH)) return;
+    UI.scan[k] = { busy: true, t: 0, ev: c ? c.ev : [] };
     try {
-      UI.events = await PRV().list(ids, UI.week, addDays(UI.week, 7));
-      UI.loadedKey = key; UI.err = '';
-    } catch (e) { UI.err = String((e && e.message) || e); }
-    UI.loading = false;
+      const L = resources().map((r) => r.id), r = await PRV().list(L, at(day, 0), addDays(at(day, 0), 1));
+      UI.scan[k] = { t: Date.now(), ev: [].concat(...Object.values(r)).filter((x) => !x.allDay && SCAN_RE.test(x.title)) };
+    } catch (e) { UI.scan[k] = { t: 0, ev: [] }; }
+    paint();
   }
 
   /* =====================================================================
@@ -240,94 +303,112 @@
    * ===================================================================== */
   const CSS = `
   :host{all:initial} *{box-sizing:border-box;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
-  .sh{position:fixed;inset:0;z-index:2147483004;background:#fff;color:#0f172a;display:flex;flex-direction:column;font-size:13px}
-  .hd{height:54px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid #e2e8f0;background:#fff}
-  .hd .lg{font-size:22px} .hd h1{margin:0 8px 0 0;font-size:17px;font-weight:700;white-space:nowrap} .hd h1 small{font-weight:500;color:#94a3b8;font-size:11px;margin-left:6px}
-  .hb{border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:9px;height:34px;padding:0 13px;font-size:13px;font-weight:600;cursor:pointer}
-  .hb:hover{background:#f1f5f9} .hi{width:34px;padding:0;font-size:17px;border-color:transparent} .hi:hover{background:#f1f5f9}
-  .wk{font-size:17px;font-weight:600;color:#1e293b;white-space:nowrap} .sp{flex:1}
-  .ld{font-size:12px;color:#64748b} .ld.err{color:#b91c1c;font-weight:600}
+  .ov{position:fixed;inset:0;z-index:2147483004;background:rgba(15,23,42,.5);display:flex;align-items:stretch;justify-content:center;padding:28px 40px}
+  .sh{--bg:#fff;--bg2:#f8fafc;--bg3:#f1f5f9;--ln:#e5e7eb;--ln2:#f3f4f6;--bd:#e2e8f0;--tx:#0f172a;--tx2:#475569;--tx3:#64748b;--tx4:#94a3b8;--in:#fff;--inb:#cbd5e1;
+    --off1:#f8fafc;--off2:#eef1f5;--evb:rgba(255,255,255,.9);--acc:#4f46e5;--accbg:#eef2ff;--acctx:#3730a3;--hov:#f1f5f9;
+    --wbad:#fee2e2;--wbadt:#991b1b;--wwarn:#fef3c7;--wwarnt:#92400e;--wok:#dcfce7;--wokt:#166534;--winf:#eef2ff;--winft:#3730a3;
+    width:min(1380px,100%);background:var(--bg);color:var(--tx);border-radius:18px;overflow:hidden;display:flex;flex-direction:column;font-size:13px;box-shadow:0 24px 64px rgba(15,23,42,.35)}
+  .sh.dk{--bg:#202328;--bg2:#272b31;--bg3:#30353c;--ln:#3a4048;--ln2:#2b3036;--bd:#3a4048;--tx:#e6e8eb;--tx2:#c2c7ce;--tx3:#9aa1ab;--tx4:#7d848e;--in:#2a2e34;--inb:#4a515a;
+    --off1:#25292e;--off2:#1d2024;--evb:rgba(32,35,40,.85);--acc:#8b93f8;--accbg:#34375a;--acctx:#c7d2fe;--hov:#2c3137;
+    --wbad:#4a1f22;--wbadt:#fecaca;--wwarn:#463a14;--wwarnt:#fde68a;--wok:#173622;--wokt:#bbf7d0;--winf:#2d3158;--winft:#c7d2fe}
+  .hd{height:54px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--bd);background:var(--bg)}
+  .hd .lg{font-size:22px} .hd h1{margin:0 8px 0 0;font-size:17px;font-weight:700;white-space:nowrap;color:var(--tx)} .hd h1 small{font-weight:500;color:var(--tx4);font-size:11px;margin-left:6px}
+  .hb{border:1px solid var(--inb);background:var(--bg);color:var(--tx2);border-radius:9px;height:34px;padding:0 13px;font-size:13px;font-weight:600;cursor:pointer}
+  .hb:hover{background:var(--hov)} .hi{width:34px;padding:0;font-size:17px;border-color:transparent}
+  .wk{font-size:17px;font-weight:600;color:var(--tx);white-space:nowrap} .sp{flex:1}
+  .ld{font-size:12px;color:var(--tx3)} .ld.err{color:#ef4444;font-weight:600}
   .bd{flex:1;display:flex;min-height:0}
-  .sb{width:236px;flex:none;border-right:1px solid #e2e8f0;padding:12px 10px;overflow:auto;background:#fff}
-  .pt{border:1px solid #e2e8f0;border-radius:12px;padding:9px 10px;margin-bottom:14px;background:#f8fafc}
-  .pt b{display:block;font-size:13.5px} .pt span{font-size:11.5px;color:#64748b}
-  .sbh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748b;font-weight:700;margin:6px 6px 6px;display:flex;align-items:center}
-  .sbh .sp{flex:1} .sbh button{border:0;background:none;color:#4f46e5;font-size:11px;font-weight:700;cursor:pointer;text-transform:none;letter-spacing:0}
+  .sb{width:236px;flex:none;border-right:1px solid var(--bd);padding:12px 10px;overflow:auto;background:var(--bg)}
+  .pt{border:1px solid var(--bd);border-radius:12px;padding:9px 10px;margin-bottom:14px;background:var(--bg2)}
+  .pt b{display:block;font-size:13.5px} .pt span{font-size:11.5px;color:var(--tx3)}
+  .sbh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3);font-weight:700;margin:6px 6px 6px;display:flex;align-items:center}
+  .sbh .sp{flex:1} .sbh button{border:0;background:none;color:var(--acc);font-size:11px;font-weight:700;cursor:pointer;text-transform:none;letter-spacing:0}
   .cr{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;cursor:pointer;user-select:none}
-  .cr:hover{background:#f1f5f9} .cr .cb{width:17px;height:17px;border-radius:4px;border:2px solid var(--c);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:900}
+  .cr:hover{background:var(--hov)} .cr .cb{width:17px;height:17px;border-radius:4px;border:2px solid var(--c);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:900}
   .cr.on .cb{background:var(--c)} .cr .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-  .cr .co{border:0;background:none;color:#94a3b8;font-size:11px;cursor:pointer;padding:2px 4px;border-radius:6px;display:none} .cr:hover .co{display:block} .cr .co:hover{background:#e2e8f0;color:#334155}
-  .cr .ro{font-size:10.5px;color:#94a3b8}
-  .sep{height:1px;background:#e2e8f0;margin:8px 4px}
-  .sbf{margin-top:14px} .sbf button{width:100%;text-align:left;border:0;background:none;color:#475569;font-size:12.5px;font-weight:600;padding:6px;border-radius:8px;cursor:pointer} .sbf button:hover{background:#f1f5f9}
-  .mn{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
-  .gh{flex:none;display:flex;border-bottom:1px solid #e2e8f0}
+  .cr .co{border:0;background:none;color:var(--tx4);font-size:11px;cursor:pointer;padding:2px 4px;border-radius:6px;display:none} .cr:hover .co{display:block} .cr .co:hover{background:var(--bg3);color:var(--tx)}
+  .cr .ro{font-size:10.5px;color:var(--tx4)}
+  .sep{height:1px;background:var(--bd);margin:8px 4px}
+  .sbf{margin-top:14px} .sbf button{width:100%;text-align:left;border:0;background:none;color:var(--tx2);font-size:12.5px;font-weight:600;padding:6px;border-radius:8px;cursor:pointer} .sbf button:hover{background:var(--hov)}
+  .sbf label{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:var(--tx2);padding:6px;cursor:pointer} .sbf input{width:15px;height:15px;accent-color:var(--acc)}
+  .mn{flex:1;min-width:0;display:flex;flex-direction:column;position:relative;background:var(--bg)}
+  .gh{flex:none;display:flex;border-bottom:1px solid var(--bd)}
   .gut{width:56px;flex:none}
-  .dh{flex:1;min-width:0;text-align:center;padding:6px 2px 4px;border-left:1px solid #f1f5f9}
-  .dh .w{font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase} .dh .n{font-size:22px;font-weight:500;color:#1e293b;line-height:1.2}
-  .dh.today .w{color:#4f46e5} .dh.today .n{display:inline-block;background:#4f46e5;color:#fff;border-radius:50%;width:38px;height:38px;line-height:38px}
-  .dh .sx{font-size:10.5px;color:#94a3b8;margin-top:1px;min-height:13px}
+  .dh{flex:1;min-width:0;text-align:center;padding:6px 2px 4px;border-left:1px solid var(--ln2)}
+  .dh .w{font-size:11px;font-weight:700;color:var(--tx3);text-transform:uppercase} .dh .n{font-size:22px;font-weight:500;color:var(--tx);line-height:1.2}
+  .dh.today .w{color:var(--acc)} .dh.today .n{display:inline-block;background:var(--acc);color:#fff;border-radius:50%;width:38px;height:38px;line-height:38px}
+  .dh .sx{font-size:10.5px;color:var(--tx4);margin-top:1px;min-height:13px}
   .ad{display:flex;flex-direction:column;gap:2px;margin-top:3px}
   .ad div{font-size:11px;border-radius:5px;padding:1px 5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
   .gb{flex:1;overflow:auto;position:relative}
   .gt{position:relative;display:flex}
   .tl{width:56px;flex:none;position:relative}
-  .tl span{position:absolute;right:8px;transform:translateY(-50%);font-size:11px;color:#64748b}
+  .tl span{position:absolute;right:8px;transform:translateY(-50%);font-size:11px;color:var(--tx3)}
   .cols{flex:1;display:flex;position:relative}
-  .hl{position:absolute;left:0;right:0;border-top:1px solid #e5e7eb;pointer-events:none} .hl.h{border-top:1px dashed #f1f5f9}
-  .dc{flex:1;min-width:0;position:relative;border-left:1px solid #e5e7eb;cursor:cell}
-  .off{position:absolute;left:0;right:0;background:repeating-linear-gradient(135deg,#f8fafc 0 6px,#f1f5f9 6px 12px);pointer-events:none}
-  .ev{position:absolute;border-radius:6px;padding:2px 5px;font-size:11.5px;line-height:1.25;color:#fff;overflow:hidden;cursor:pointer;border:1px solid rgba(255,255,255,.9);box-sizing:border-box}
+  .hl{position:absolute;left:0;right:0;border-top:1px solid var(--ln);pointer-events:none} .hl.h{border-top:1px dashed var(--ln2)}
+  .dc{flex:1;min-width:0;position:relative;border-left:1px solid var(--ln);cursor:cell}
+  .off{position:absolute;left:0;right:0;background:repeating-linear-gradient(135deg,var(--off1) 0 6px,var(--off2) 6px 12px);pointer-events:none}
+  .ev{position:absolute;border-radius:6px;padding:2px 5px;font-size:11.5px;line-height:1.25;color:#fff;overflow:hidden;cursor:pointer;border:1px solid var(--evb);box-sizing:border-box;user-select:none}
   .ev b{font-weight:600} .ev .t{opacity:.9;font-size:10.5px}
-  .ev.dim{opacity:.38} .ev.ours{box-shadow:inset 3px 0 0 rgba(255,255,255,.75)}
-  .ev:hover{z-index:5;box-shadow:0 4px 12px rgba(15,23,42,.25)} .ev.flash{outline:3px solid #0f172a;z-index:6}
-  .sel{position:absolute;left:2px;right:2px;border-radius:7px;color:#fff;padding:3px 6px;font-size:12px;font-weight:600;z-index:8;box-shadow:0 6px 18px rgba(15,23,42,.3);cursor:move;opacity:.95}
-  .sel.bad{background:repeating-linear-gradient(135deg,#dc2626 0 8px,#ef4444 8px 16px)!important}
+  .ev.dim{opacity:.38} .ev.ours{box-shadow:inset 3px 0 0 rgba(255,255,255,.75);cursor:grab}
+  .ev.ours::after{content:"";position:absolute;left:0;right:0;bottom:0;height:6px;cursor:ns-resize}
+  .ev:hover{z-index:5;box-shadow:0 4px 12px rgba(15,23,42,.35)} .ev.flash{outline:3px solid var(--tx);z-index:6} .ev.drag{z-index:9;opacity:.9;box-shadow:0 8px 22px rgba(15,23,42,.45);cursor:grabbing}
+  .sel{position:absolute;border-radius:7px;color:#fff;padding:3px 6px;font-size:12px;font-weight:600;z-index:8;box-shadow:0 6px 18px rgba(15,23,42,.35);cursor:move;opacity:.96;overflow:hidden}
+  .sel.warn{outline:3px solid #f59e0b;outline-offset:-1px} .sel.bad{background:repeating-linear-gradient(135deg,#dc2626 0 8px,#ef4444 8px 16px)!important}
   .sel .rz{position:absolute;left:0;right:0;bottom:0;height:8px;cursor:ns-resize}
   .now{position:absolute;left:0;right:0;border-top:2px solid #ef4444;z-index:7;pointer-events:none} .now::before{content:"";position:absolute;left:-6px;top:-6px;width:10px;height:10px;border-radius:50%;background:#ef4444}
-  .cd{position:absolute;z-index:20;width:440px;max-height:calc(100% - 16px);overflow:auto;background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(15,23,42,.32);border:1px solid #e2e8f0;padding:12px 14px}
+  .cd,.ifo{position:absolute;z-index:20;background:var(--bg);color:var(--tx);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.4);border:1px solid var(--bd);padding:12px 14px}
+  .cd{width:450px;max-height:calc(100% - 16px);overflow:auto} .ifo{width:340px}
   .cdh{display:flex;align-items:center;gap:8px;margin-bottom:8px} .cdh .dt{width:12px;height:12px;border-radius:3px;flex:none} .cdh b{flex:1;font-size:15px}
-  .cx{border:0;background:#f1f5f9;color:#475569;width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:16px}
+  .cx{border:0;background:var(--bg3);color:var(--tx2);width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:16px}
   .fr{display:grid;grid-template-columns:92px 1fr;gap:8px;align-items:center;margin:7px 0}
-  .fr>label{font-size:12px;color:#64748b;font-weight:600}
-  input[type=text],input[type=tel],input[type=time],select,textarea{width:100%;border:1px solid #cbd5e1;border-radius:9px;padding:7px 9px;font-size:13px;background:#fff;color:#0f172a;outline:none}
-  input:focus,select:focus,textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.15)}
-  .du{display:flex;gap:4px;flex-wrap:wrap} .du button{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 9px;font-size:12px;font-weight:600;cursor:pointer;color:#334155} .du button.on{background:#eef2ff;border-color:#818cf8;color:#3730a3}
+  .fr>label{font-size:12px;color:var(--tx3);font-weight:600}
+  input[type=text],input[type=tel],input[type=time],select,textarea{width:100%;border:1px solid var(--inb);border-radius:9px;padding:7px 9px;font-size:13px;background:var(--in);color:var(--tx);outline:none}
+  input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(99,102,241,.18)}
+  .du{display:flex;gap:4px;flex-wrap:wrap} .du button,.spc button{border:1px solid var(--inb);background:var(--in);border-radius:8px;padding:4px 9px;font-size:12px;font-weight:600;cursor:pointer;color:var(--tx2)}
+  .du button.on{background:var(--accbg);border-color:var(--acc);color:var(--acctx)}
+  .spc{display:flex;gap:4px;flex-wrap:wrap} .spc button{display:inline-flex;align-items:center;gap:6px} .spc i{width:10px;height:10px;border-radius:50%;display:inline-block}
+  .spc button.on{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c);color:var(--tx)}
   .tm{font-size:13.5px;font-weight:600}
-  .ck{display:flex;align-items:center;gap:7px;font-size:12.5px;color:#334155;cursor:pointer;margin:6px 0} .ck input{width:16px;height:16px;accent-color:#4f46e5}
-  .wn{border-radius:9px;padding:7px 9px;font-size:12.5px;margin:6px 0;line-height:1.4} .wn.bad{background:#fee2e2;color:#991b1b} .wn.warn{background:#fef3c7;color:#92400e} .wn.ok{background:#dcfce7;color:#166534} .wn.inf{background:#eef2ff;color:#3730a3}
+  .ck{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--tx2);cursor:pointer;margin:6px 0} .ck input{width:16px;height:16px;accent-color:var(--acc)}
+  .cks{display:flex;gap:14px;flex-wrap:wrap}
+  .wn{border-radius:9px;padding:7px 9px;font-size:12.5px;margin:6px 0;line-height:1.4} .wn.bad{background:var(--wbad);color:var(--wbadt)} .wn.warn{background:var(--wwarn);color:var(--wwarnt)} .wn.ok{background:var(--wok);color:var(--wokt)} .wn.inf{background:var(--winf);color:var(--winft)}
   .bt{display:flex;gap:8px;margin-top:12px;align-items:center}
   .b{border:0;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:700;cursor:pointer}
-  .bp{flex:1;background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff} .bp:disabled{background:#cbd5e1;cursor:not-allowed}
-  .bs{background:#f1f5f9;color:#334155} .bs:hover{background:#e2e8f0}
-  .lk{border:0;background:none;color:#4f46e5;font-weight:600;font-size:12.5px;cursor:pointer;padding:2px 0}
-  .cp{border:1px solid #e2e8f0;border-radius:12px;padding:8px;margin-top:6px;background:#f8fafc}
-  .ctb{display:flex;gap:3px;flex-wrap:wrap;margin-bottom:7px} .ctb button{border:0;background:transparent;border-radius:8px;padding:5px 9px;font-size:12px;font-weight:700;color:#475569;cursor:pointer} .ctb button.on{background:#fff;color:#3730a3;box-shadow:0 1px 3px rgba(15,23,42,.15)}
+  .bp{flex:1;background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff} .bp:disabled{background:var(--bg3);color:var(--tx4);cursor:not-allowed}
+  .bs{background:var(--bg3);color:var(--tx2)} .bs:hover{filter:brightness(.97)}
+  .lk{border:0;background:none;color:var(--acc);font-weight:600;font-size:12.5px;cursor:pointer;padding:2px 0}
+  .cp{border:1px solid var(--bd);border-radius:12px;padding:8px;margin-top:6px;background:var(--bg2)}
+  .ctb{display:flex;gap:3px;flex-wrap:wrap;margin-bottom:7px} .ctb button{border:0;background:transparent;border-radius:8px;padding:5px 9px;font-size:12px;font-weight:700;color:var(--tx2);cursor:pointer} .ctb button.on{background:var(--bg);color:var(--acctx);box-shadow:0 1px 3px rgba(15,23,42,.2)}
   .phs{display:flex;flex-wrap:wrap;gap:5px}
-  .ph{border:1px solid #cbd5e1;background:#fff;border-radius:16px;padding:4px 10px;font-size:12.5px;cursor:pointer;color:#1e293b} .ph:hover{border-color:#818cf8;background:#eef2ff}
-  .ph.t::after{content:" 🦷";font-size:10px} .ph.j::after{content:" ⇅";font-size:10px;color:#64748b} .ph.on{background:#eef2ff;border-color:#6366f1}
-  .pk{margin-top:8px;padding:8px;background:#fff;border:1px solid #c7d2fe;border-radius:10px}
+  .ph{border:1px solid var(--inb);background:var(--in);border-radius:16px;padding:4px 10px;font-size:12.5px;cursor:pointer;color:var(--tx)} .ph:hover{border-color:var(--acc);background:var(--accbg)}
+  .ph.t::after{content:" 🦷";font-size:10px} .ph.j::after{content:" ⇅";font-size:10px;color:var(--tx3)} .ph.on{background:var(--accbg);border-color:var(--acc)}
+  .pk{margin-top:8px;padding:8px;background:var(--bg);border:1px solid var(--acc);border-radius:10px}
   .pk .pkh{font-size:12.5px;font-weight:700;margin-bottom:6px;display:flex;gap:6px;align-items:center} .pk .pkh span{flex:1;min-width:0}
-  .jw{display:flex} .hf{flex:1;display:grid;grid-template-columns:repeat(8,1fr);gap:2px} .md2{width:2px;background:#cbd5e1;margin:0 4px} .oc{height:2px;background:#cbd5e1;margin:3px 0}
-  .tb{height:26px;min-width:0;border:1px solid #e2e8f0;border-radius:6px;background:#fff;font-size:11.5px;font-weight:700;color:#64748b;cursor:pointer;padding:0}
-  .tb:hover{border-color:#818cf8} .tb.on{background:#4f46e5;border-color:#4f46e5;color:#fff}
+  .jw{display:flex} .hf{flex:1;display:grid;grid-template-columns:repeat(8,1fr);gap:2px} .md2{width:2px;background:var(--inb);margin:0 4px} .oc{height:2px;background:var(--inb);margin:3px 0}
+  .tb{height:26px;min-width:0;border:1px solid var(--bd);border-radius:6px;background:var(--in);font-size:11.5px;font-weight:700;color:var(--tx3);cursor:pointer;padding:0}
+  .tb:hover{border-color:var(--acc)} .tb.on{background:var(--acc);border-color:var(--acc);color:#fff}
   .jb{display:flex;gap:6px} .jb button{flex:1}
-  .parts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px} .parts span{background:#eef2ff;color:#3730a3;border-radius:12px;padding:2px 4px 2px 9px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:3px}
-  .parts button{border:0;background:none;color:#6366f1;cursor:pointer;font-size:13px;padding:0 3px}
-  .pl{display:flex;flex-direction:column;gap:4px} .pl button{text-align:left;border:1px solid #e2e8f0;background:#fff;border-radius:9px;padding:6px 9px;font-size:12px;cursor:pointer;color:#1e293b} .pl button:hover{border-color:#818cf8} .pl i{font-style:normal;color:#64748b;font-size:11px;display:block}
-  .em{padding:40px;text-align:center;color:#475569;font-size:14px;line-height:1.6} .em b{display:block;font-size:16px;color:#0f172a;margin-bottom:6px}
-  .st{flex:1;overflow:auto;padding:18px 22px;background:#f8fafc}
-  .sc{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-bottom:14px} .sc h2{margin:0 0 10px;font-size:14px}
-  .stb{width:100%;border-collapse:collapse;font-size:12.5px} .stb th{text-align:left;font-size:11px;color:#64748b;font-weight:700;padding:4px 6px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
-  .stb td{padding:5px 6px;border-bottom:1px solid #f1f5f9;vertical-align:middle} .stb tr.hid td{opacity:.45} .stb tr.hid td:first-child,.stb tr.hid td:nth-child(2){opacity:1}
-  .stb select{padding:4px 5px;font-size:12px;border-radius:7px} .stb .dsel{width:54px;padding:4px 2px}
+  .parts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px} .parts span{background:var(--accbg);color:var(--acctx);border-radius:12px;padding:2px 4px 2px 9px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:3px}
+  .parts button{border:0;background:none;color:var(--acc);cursor:pointer;font-size:13px;padding:0 3px}
+  .pl{display:flex;flex-direction:column;gap:4px} .pl button{text-align:left;border:1px solid var(--bd);background:var(--in);border-radius:9px;padding:6px 9px;font-size:12px;cursor:pointer;color:var(--tx)} .pl button:hover{border-color:var(--acc)} .pl i{font-style:normal;color:var(--tx3);font-size:11px;display:block}
+  .em{padding:40px;text-align:center;color:var(--tx2);font-size:14px;line-height:1.6} .em b{display:block;font-size:16px;color:var(--tx);margin-bottom:6px} .em a{color:var(--acc)}
+  .st{flex:1;overflow:auto;padding:18px 22px;background:var(--bg2)}
+  .sc{background:var(--bg);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:14px} .sc h2{margin:0 0 10px;font-size:14px}
+  .stb{width:100%;border-collapse:collapse;font-size:12.5px} .stb th{text-align:left;font-size:11px;color:var(--tx3);font-weight:700;padding:4px 6px;border-bottom:1px solid var(--bd);white-space:nowrap}
+  .stb td{padding:5px 6px;border-bottom:1px solid var(--ln2);vertical-align:middle} .stb tr.hid td{opacity:.45} .stb tr.hid td:first-child,.stb tr.hid td:nth-child(2),.stb tr.hid td:nth-child(3){opacity:1}
+  .stb tr.sub td{border-bottom:1px solid var(--ln2);padding-top:0}
+  .stb select{padding:4px 5px;font-size:12px;border-radius:7px} .stb .dsel{width:54px;padding:4px 2px} .stb .csel{width:128px}
   .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle;margin-right:6px}
-  .sg{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
-  .sg label{font-size:12px;font-weight:700;color:#475569;display:block;margin-bottom:4px}
+  .sx2{display:flex;gap:3px} .sx2 button{border:1px solid var(--inb);background:var(--in);color:var(--tx3);border-radius:7px;padding:3px 6px;font-size:11.5px;font-weight:700;cursor:pointer} .sx2 button.on{background:var(--accbg);border-color:var(--acc);color:var(--acctx)}
+  .scl{display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--tx2);padding-left:24px} .scl label{display:inline-flex;align-items:center;gap:6px}
+  .sg{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+  .sg label{font-size:12px;font-weight:700;color:var(--tx2);display:block;margin-bottom:4px}
   .sg textarea{min-height:120px;font-size:12.5px;line-height:1.45}
   .row2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0} .row2 input[type=time]{width:110px}
-  .ifo{position:absolute;z-index:20;width:330px;background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(15,23,42,.32);border:1px solid #e2e8f0;padding:12px 14px}
-  .ifo b{display:block;font-size:14px;margin:2px 0 4px;word-break:break-word} .ifo .m{font-size:12.5px;color:#475569;margin:2px 0}
+  .ifo b{display:block;font-size:14px;margin:2px 0 4px;word-break:break-word} .ifo .m{font-size:12.5px;color:var(--tx2);margin:2px 0}
+  .tst{position:fixed;left:50%;bottom:34px;transform:translateX(-50%) translateY(16px);opacity:0;z-index:2147483006;padding:10px 16px;border-radius:12px;font-size:13.5px;font-weight:600;box-shadow:0 10px 30px rgba(15,23,42,.3);transition:all .2s;pointer-events:none;background:#dcfce7;color:#166534}
+  .tst.show{opacity:1;transform:translateX(-50%)} .tst.warn{background:#fef3c7;color:#92400e} .tst.bad{background:#fee2e2;color:#991b1b}
   `;
 
   function mount() {
@@ -335,11 +416,13 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis-sched';
     document.body.appendChild(host);
     R = host.attachShadow({ mode: 'open' });
-    R.innerHTML = '<style>' + CSS + '</style><div id="root"></div>';
+    R.innerHTML = '<style>' + CSS + '</style><div id="root"></div><div class="tst" id="tst"></div>';
     R.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }, true);
+    bound = false;
   }
   function open(opts) {
-    mount(); UI.open = true; UI.view = 'week'; UI.sel = null; UI.card = null; UI.info = null; UI.scrolled = false;
+    mount(); if (!bound) { bound = true; bindRoot(); }
+    UI.open = true; UI.view = 'week'; UI.sel = null; UI.card = null; UI.info = null; UI.scrolled = false;
     try { UI.ctx = API.ctx() || null; } catch (e) { UI.ctx = null; }
     UI.draft = opts && opts.what ? { what: opts.what } : null;
     if (UI.ctx && UI.ctx.doctor && UI.cals.length) {   // открыли от другого врача — показать его календарь
@@ -347,7 +430,7 @@
     }
     R.getElementById('root').style.display = '';
     paint(); reload(!UI.cals.length);
-    clearInterval(timer); timer = setInterval(() => { if (UI.open && !UI.sel && !DRAG && UI.view === 'week') loadWeek(true).then(paint); }, 90000);
+    clearInterval(timer); timer = setInterval(() => { if (UI.open && !UI.sel && !DRAG && UI.view === 'week') loadWeek(false).then(paint); }, 90000);
   }
   function close() { UI.open = false; UI.sel = null; UI.card = null; UI.info = null; clearInterval(timer); if (R) R.getElementById('root').style.display = 'none'; }
   document.addEventListener('keydown', (e) => {
@@ -378,8 +461,8 @@
     h += '<div class="sbh"><span class="sp">Врачи</span>' + (L.length > 1 ? '<button data-a="all">все</button>' : '') + '</div>' + mapped.map(row).join('');
     if (other.length) h += (mapped.length ? '<div class="sep"></div><div class="sbh">Другие календари</div>' : '') + other.map(row).join('');
     if (!L.length && UI.cals.length) h += '<div class="ld" style="padding:6px">Все календари скрыты в настройках.</div>';
-    h += '<div class="sbf"><button data-a="settings">⚙ Врачи, смены, фразы</button><button data-a="bridge">🔑 Подключение к Google</button></div>';
-    if (UI.cfgLocal) h += '<div class="wn warn" style="margin-top:10px">Настройки хранятся только на этом ПК: скрипт в Google старый. Обновите его до версии 1.1.0.</div>';
+    h += '<div class="sbf"><label><input type="checkbox" data-dark="1"' + (UI.dark ? ' checked' : '') + '> Тёмная тема</label><button data-a="settings">⚙ Врачи, смены, фразы</button><button data-a="bridge">🔑 Подключение к Google</button></div>';
+    if (UI.cfgLocal) h += '<div class="wn warn" style="margin-top:10px">Настройки хранятся только на этом ПК: скрипт в Google старый. Обновите его.</div>';
     return h + '</div>';
   }
 
@@ -395,7 +478,7 @@
     return [Math.max(0, Math.floor(a / 60) * 60), Math.min(24 * 60, Math.ceil(b / 60) * 60)];
   }
   let G = { a: 480, b: 1200, ph: 1 };   // геометрия сетки: начало, конец (мин), пикселей в минуте
-  // записи одного дня (части многодневных обрезаются по дню)
+  // записи одного дня (части многодневных обрезаются по дню); выделение новой записи раскладывается вместе с ними — как в Google
   function dayEvents(day) {
     const A = at(day, 0), B = addDays(A, 1), out = [];
     [...UI.checked].forEach((id) => (UI.events[id] || []).forEach((x) => {
@@ -403,18 +486,19 @@
       const s0 = x.s < A ? 0 : minOf(x.s), e0 = x.e >= B ? 1440 : minOf(x.e);
       out.push(Object.assign({}, x, { s0, e0: Math.max(e0, s0 + 10) }));
     }));
+    if (UI.sel && sameDay(UI.sel.day, day)) out.push({ isSel: true, s0: UI.sel.s, e0: UI.sel.e });
     return layout(out);
   }
   function grid() {
     const D = days(), [a, b] = range(); G.a = a; G.b = b;
-    const gb = R && R.querySelector('.gb'), avail = gb ? gb.clientHeight : Math.max(400, window.innerHeight - 160);
+    const gb = R && R.querySelector('.gb'), avail = gb ? gb.clientHeight : Math.max(400, window.innerHeight - 200);
     G.ph = Math.max(0.75, Math.min(1.6, (avail - 4) / (b - a)));
     const H = (b - a) * G.ph, today = new Date(), focus = focusCal();
     let h = '<div class="gh"><div class="gut"></div>' + D.map((d) => {
       const ad = [...UI.checked].flatMap((id) => (UI.events[id] || []).filter((x) => x.allDay && x.s <= d && x.e > d));
       const sx = focus && hasWeek(focus) ? shiftText(focus, d) : '';
       return '<div class="dh' + (sameDay(d, today) ? ' today' : '') + '"><div class="w">' + WD[d.getDay()] + '</div><div class="n">' + d.getDate() + '</div><div class="sx">' + esc(sx) + '</div>' +
-        (ad.length ? '<div class="ad">' + ad.map((x) => '<div style="background:' + esc(x.color || (resById(x.cal) || {}).color || '#64748b') + '" title="' + esc(x.title) + '">' + esc(x.title) + '</div>').join('') + '</div>' : '') + '</div>';
+        (ad.length ? '<div class="ad">' + ad.map((x) => '<div style="background:' + esc(evColor(x)) + '" title="' + esc(x.title) + '">' + esc(x.title) + '</div>').join('') + '</div>' : '') + '</div>';
     }).join('') + '</div>';
     h += '<div class="gb"><div class="gt" style="height:' + H + 'px"><div class="tl">';
     for (let m = a + 60; m < b; m += 60) h += '<span style="top:' + ((m - a) * G.ph) + 'px">' + fmtM(m) + '</span>';
@@ -428,15 +512,15 @@
         if (cur < b) h += '<div class="off" style="top:' + ((cur - a) * G.ph) + 'px;height:' + ((b - cur) * G.ph) + 'px"></div>';
       }
       dayEvents(d).forEach((x) => {
-        const top = (Math.max(x.s0, a) - a) * G.ph, ht = Math.max(16, (Math.min(x.e0, b) - Math.max(x.s0, a)) * G.ph - 1);
         if (x.e0 <= a || x.s0 >= b) return;
-        const w = 100 / x.n, col = x.color || (resById(x.cal) || {}).color || '#64748b';
+        const w = 100 / x.n, pos = 'left:calc(' + (x.col * w) + '% + 1px);width:calc(' + w + '% - 3px)';
+        if (x.isSel) { h += selHtml(pos); return; }
+        const top = (Math.max(x.s0, a) - a) * G.ph, ht = Math.max(16, (Math.min(x.e0, b) - Math.max(x.s0, a)) * G.ph - 1);
         const dim = hasWeek(x.cal) && !touchesShift(x.cal, d, x.s0, x.e0);
         const multi = UI.checked.size > 1, rn = multi ? (resById(x.cal) || {}).name : '';
-        h += '<div class="ev' + (dim ? ' dim' : '') + (x.ours ? ' ours' : '') + (UI.flash === x.id ? ' flash' : '') + '" data-ev="' + esc(x.cal + '|' + x.id) + '" style="top:' + top + 'px;height:' + ht + 'px;left:calc(' + (x.col * w) + '% + 1px);width:calc(' + w + '% - 3px);background:' + esc(col) + '" title="' + esc(fmtM(x.s0) + '–' + fmtM(x.e0 % 1440) + ' ' + x.title + (rn ? ' · ' + rn : '') + (dim ? ' · вне смены' : '')) + '">' +
-          '<b>' + esc(x.title || '(без названия)') + '</b>' + (ht > 30 ? '<div class="t">' + fmtM(x.s0) + '–' + fmtM(x.e0 % 1440) + (rn && ht > 44 ? ' · ' + esc(rn) : '') + '</div>' : '') + '</div>';
+        h += '<div class="ev' + (dim ? ' dim' : '') + (x.ours ? ' ours' : '') + (UI.flash === x.id ? ' flash' : '') + '" data-ev="' + esc(x.cal + '|' + x.id) + '" style="top:' + top + 'px;height:' + ht + 'px;' + pos + ';background:' + esc(evColor(x)) + '" title="' + esc(fmtM(x.s0) + '–' + fmtM(x.e0) + ' ' + x.title + (rn ? ' · ' + rn : '') + (dim ? ' · вне смены' : '') + (x.ours ? ' · можно перетащить и растянуть' : '')) + '">' +
+          '<b>' + esc(x.title || '(без названия)') + '</b>' + (ht > 30 ? '<div class="t">' + fmtM(x.s0) + '–' + fmtM(x.e0) + (rn && ht > 44 ? ' · ' + esc(rn) : '') + '</div>' : '') + '</div>';
       });
-      if (UI.sel && sameDay(UI.sel.day, d)) h += selHtml();
       if (sameDay(d, today)) { const nm = minOf(today); if (nm > a && nm < b) h += '<div class="now" style="top:' + ((nm - a) * G.ph) + 'px"></div>'; }
       h += '</div>';
     });
@@ -448,24 +532,35 @@
     if (UI.sel && UI.sel.cal) return UI.sel.cal;
     const L = [...UI.checked]; return L.length === 1 ? L[0] : null;
   }
+  const wantsScan = (c) => !!c && SCAN_RE.test(whatText(c));
+  function scanClash(day, s, e, skipCal) {   // сканер занят другим врачом
+    const k = at(day, 0).getTime(), c = UI.scan[k]; if (!c) return [];
+    const A = at(day, s), B = at(day, e);
+    return c.ev.filter((x) => x.s < B && x.e > A && !(UI.last && x.id === UI.last.id && x.cal === skipCal));
+  }
   function selState() {
     const s = UI.sel; if (!s) return null;
     const cl = s.cal ? clashes(s.cal, s.day, s.s, s.e) : [];
     const shOk = !s.cal || inShift(s.cal, s.day, s.s, s.e);
-    return { cl, shOk, bad: cl.length > 0 || (UI.card && UI.card.useShift && !shOk) };
+    const scan = wantsScan(UI.card) ? scanClash(s.day, s.s, s.e) : [];
+    const bad = !!(UI.card && UI.card.useShift && !shOk);
+    return { cl, shOk, scan, bad, warn: cl.length > 0 || scan.length > 0 };
   }
-  function selHtml() {
-    const s = UI.sel, st = selState(), r = resById(s.cal) || {};
-    return '<div class="sel' + (st.bad ? ' bad' : '') + '" id="sel" style="top:' + ((s.s - G.a) * G.ph) + 'px;height:' + Math.max(14, (s.e - s.s) * G.ph - 1) + 'px;background:' + esc(r.color || '#4f46e5') + '">' +
+  function selColor() { const s = UI.sel, r = resById(s.cal) || {}, c = UI.card; return (c && c.spec && gHex((r.scol || {})[c.spec])) || r.color || '#4f46e5'; }
+  function selHtml(pos) {
+    const s = UI.sel, st = selState();
+    return '<div class="sel' + (st.bad ? ' bad' : st.warn ? ' warn' : '') + '" id="sel" style="top:' + ((s.s - G.a) * G.ph) + 'px;height:' + Math.max(14, (s.e - s.s) * G.ph - 1) + 'px;' + (pos || 'left:2px;right:2px') + ';background:' + esc(selColor()) + '">' +
       fmtM(s.s) + '–' + fmtM(s.e) + (UI.card && UI.card.name ? ' · ' + esc(UI.card.name) : '') + '<div class="rz" data-rz="1"></div></div>';
   }
 
   // ---- карточка новой записи ----
   const writable = () => resources().filter((r) => r.write && UI.checked.has(r.id));
-  function newCard() {
+  function newCard(cal) {
     const c = UI.ctx, p = c && c.patient;
-    return { name: p ? p.full : '', tel: p && p.tel ? p.tel : '', pid: p ? p.id : '', pname: p ? p.full : '', what: UI.draft ? UI.draft.what : '', parts: [], manual: !!(UI.draft && UI.draft.what),
-      useShift: true, comp: false, tab: null, pick: null, plan: false, busy: false, done: null, err: '', reqId: 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) };
+    const card = { name: p ? p.full : '', tel: p && p.tel ? p.tel : '', pid: p ? p.id : '', pname: p ? p.full : '', what: UI.draft ? UI.draft.what : '', parts: [], manual: !!(UI.draft && UI.draft.what),
+      useShift: true, comp: false, tab: null, pick: null, plan: false, busy: false, err: '', spec: null, reqId: 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) };
+    card.spec = (resById(cal) || {}).specs ? ((resById(cal) || {}).specs[0] || null) : null;
+    return card;
   }
   function defaultCal() {
     const W = writable(), emp = UI.ctx && UI.ctx.doctor && UI.ctx.doctor.eid;
@@ -479,21 +574,20 @@
   function titleOf(c) { return [c.name.trim(), telDigits(c.tel), whatText(c).trim()].filter(Boolean).join(' · '); }
   function card() {
     const s = UI.sel, c = UI.card, r = resById(s.cal) || {}, st = selState(), W = writable();
-    if (c.done) {
-      return '<div class="cdh"><span class="dt" style="background:' + esc(r.color) + '"></span><b>✓ Записано</b><button class="cx" data-a="cclose">×</button></div>' +
-        '<div class="wn ok">' + esc(c.done.title) + '<br>' + esc(dateLine(s.day, s.s, s.e)) + ' · ' + esc(r.name || '') + '</div>' +
-        '<div class="bt"><button class="b bs" data-a="ticket">🎫 Талон</button><span class="sp"></span><button class="b bp" data-a="cclose" style="flex:none">Готово</button></div>';
-    }
-    let h = '<div class="cdh"><span class="dt" style="background:' + esc(r.color || '#94a3b8') + '"></span><b>Новая запись</b><button class="cx" data-a="cclose" title="Отмена (Esc)">×</button></div>';
+    let h = '<div class="cdh"><span class="dt" style="background:' + esc(selColor()) + '"></span><b>Новая запись</b><button class="cx" data-a="cclose" title="Отмена (Esc)">×</button></div>';
     h += '<div class="fr"><label>Врач</label><div>' + (W.length ? '<select data-f="cal">' + W.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === s.cal ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>'
       : '<span class="wn bad" style="display:block;margin:0">Отметьте слева врача, в чей календарь можно записывать</span>') + '</div></div>';
+    if ((r.specs || []).length > 1) {   // у врача несколько разделов: раздел записи (свой цвет, свой набор фраз)
+      h += '<div class="fr"><label>Раздел</label><div class="spc">' + r.specs.map((k) => { const col = gHex((r.scol || {})[k]) || r.color;
+        return '<button data-spec="' + k + '" class="' + (c.spec === k ? 'on' : '') + '" style="--c:' + esc(col) + '"><i style="background:' + esc(col) + '"></i>' + esc(specName(k)) + '</button>'; }).join('') + '</div></div>';
+    }
     h += '<div class="fr"><label>Время</label><div><div class="tm">' + esc(dateLine(s.day, s.s, s.e)) + '</div><div class="du" style="margin-top:5px">' +
       [15, 30, 45, 60, 90, 120].map((m) => '<button data-dur="' + m + '" class="' + (s.e - s.s === m ? 'on' : '') + '">' + (m < 60 ? m + ' мин' : m / 60 + ' ч') + '</button>').join('') + '</div></div></div>';
-    if (s.cal && hasWeek(s.cal)) {
-      if (!st.shOk) h += '<div class="wn ' + (c.useShift ? 'bad' : 'warn') + '">Вне смены: ' + WDL[s.day.getDay()] + ' — ' + esc(shiftText(s.cal, s.day)) + (c.useShift ? '. Снимите «Учитывать график», если врач выходит не в свою смену.' : '') + '</div>';
-      h += '<label class="ck"><input type="checkbox" data-f="useShift"' + (c.useShift ? ' checked' : '') + '> Учитывать график</label>';
-    }
-    if (st.cl.length) h += '<div class="wn bad">Время занято: ' + st.cl.map((x) => esc(x.title || '(без названия)') + ' ' + fmtM(minOf(x.s)) + '–' + fmtM(minOf(x.e))).join('; ') + '</div>';
+    if (s.cal && hasWeek(s.cal) && !st.shOk) h += '<div class="wn ' + (c.useShift ? 'bad' : 'warn') + '">Вне смены: ' + WDL[s.day.getDay()] + ' — ' + esc(shiftText(s.cal, s.day)) + (c.useShift ? '. Снимите «Учитывать график», если врач выходит не в свою смену.' : '') + '</div>';
+    if (st.cl.length) h += '<div class="wn warn">Накладывается: ' + st.cl.map((x) => esc(x.title || '(без названия)') + ' ' + fmtM(minOf(x.s)) + '–' + fmtM(minOf(x.e))).join('; ') + '. Записать можно.</div>';
+    if (st.scan.length) h += '<div class="wn bad">Сканер занят: ' + st.scan.map((x) => esc((resById(x.cal) || {}).name || '') + ' ' + fmtM(minOf(x.s)) + '–' + fmtM(minOf(x.e))).join('; ') + '. Записать можно, но сканер один.</div>';
+    h += '<div class="cks">' + (s.cal && hasWeek(s.cal) ? '<label class="ck"><input type="checkbox" data-f="useShift"' + (c.useShift ? ' checked' : '') + '> Учитывать график</label>' : '') +
+      '<label class="ck"><input type="checkbox" data-f="scan"' + (wantsScan(c) ? ' checked' : '') + '> Сканирование</label></div>';
     h += '<div class="fr"><label>Пациент</label><input type="text" data-f="name" value="' + esc(c.name) + '" placeholder="Фамилия Имя Отчество"></div>';
     h += '<div class="fr"><label>Телефон</label><input type="tel" data-f="tel" value="' + esc(c.tel) + '" placeholder="79161234567"></div>';
     h += '<div class="fr"><label>Что делать</label><input type="text" data-f="what" value="' + esc(whatText(c)) + '" placeholder="вписать или выбрать из вариантов"></div>' +
@@ -510,7 +604,7 @@
   // ---- конструктор «что делать» ----
   function composer() {
     const c = UI.card, P = phrases(), r = resById(UI.sel.cal) || {};
-    if (!c.tab) c.tab = SPECS.some(([k]) => k === r.spec) && (P[r.spec] || []).length ? r.spec : 'ther';
+    if (!c.tab) { const k = c.spec || (r.specs || [])[0]; c.tab = k && (P[k] || []).length ? k : 'ther'; }
     const plans = (UI.ctx && UI.ctx.plans) || [], hasPlan = plans.some((p) => (p.stages || []).length);
     let h = '<div class="cp"><div class="ctb">' + SPECS.filter(([k]) => (P[k] || []).length).map(([k, n]) => '<button data-tab="' + k + '" class="' + (c.tab === k && !c.plan ? 'on' : '') + '">' + n + '</button>').join('') +
       (hasPlan ? '<button data-tab="plan" class="' + (c.plan ? 'on' : '') + '">📋 Из плана</button>' : '') + '</div>';
@@ -525,7 +619,7 @@
         const T = c.pick.teeth, b = (t) => '<button class="tb' + (T.includes(t) ? ' on' : '') + '" data-th="' + t + '">' + t + '</button>';
         const half = (arr) => '<div class="hf">' + arr.map(b).join('') + '</div>', row = (L, Rr) => '<div class="jw">' + half(L) + '<div class="md2"></div>' + half(Rr) + '</div>';
         const rg = (a, n) => Array.from({ length: n }, (_, i) => String(a + i));
-        h += '<div class="pk"><div class="pkh"><span>' + esc(f.t) + (T.length ? ' ' + T.join(', ') : '') + '</span><button class="b bs" data-a="pkno" style="padding:5px 9px">Отмена</button><button class="b bp" data-a="pkok" style="padding:5px 12px;flex:none">Добавить</button></div>' +
+        h += '<div class="pk"><div class="pkh"><span>' + esc(f.t) + (T.length ? ' ' + sortT(T).join(', ') : '') + '</span><button class="b bs" data-a="pkno" style="padding:5px 9px">Отмена</button><button class="b bp" data-a="pkok" style="padding:5px 12px;flex:none">Добавить</button></div>' +
           row(rg(11, 8).reverse(), rg(21, 8)) + '<div class="oc"></div>' + row(rg(41, 8).reverse(), rg(31, 8)) +
           '<div class="ld" style="margin-top:4px">Можно несколько зубов. Без зубов — просто «Добавить».</div></div>';
       }
@@ -534,43 +628,62 @@
   }
   function parsePhrase(raw) { const s = String(raw || '').trim(); return { t: s.replace(/[*^]+$/, '').trim(), teeth: /\*$/.test(s), jaw: /\^$/.test(s) }; }
   const sortT = (a) => a.slice().sort((x, y) => +x - +y);   // 36, 37, 46 — по номеру
-  function addPart(p) {
+  // фраза из раздела врача — раздел записи (и цвет) переключается сам
+  function autoSpec(tab) { const c = UI.card, r = resById(UI.sel.cal) || {}; if (c && tab && (r.specs || []).includes(tab)) c.spec = tab; }
+  function addPart(p, tab) {
     const c = UI.card;
+    autoSpec(tab);
     if (c.manual) { const t = partsText([p]); c.what = c.what.trim() ? c.what.replace(/[,\s]+$/, '') + ', ' + t : t; return; }
     const same = c.parts.find((x) => x.t === p.t && !x.jaw && !p.jaw && (x.teeth || []).length && (p.teeth || []).length);
     if (same) same.teeth = sortT([...new Set(same.teeth.concat(p.teeth))]);
     else if (!c.parts.some((x) => x.t === p.t && !(p.teeth || []).length && !(x.teeth || []).length && x.jaw === p.jaw)) c.parts.push(p);
   }
+  function setScan(on) {   // галочка «Сканирование» — слово в «Что делать»
+    const c = UI.card;
+    if (on) { if (!wantsScan(c)) addPart({ t: 'сканирование', teeth: [] }); if (UI.sel) loadScan(UI.sel.day); return; }
+    if (c.manual) c.what = c.what.split(/\s*,\s*/).filter((x) => !SCAN_RE.test(x)).join(', ');
+    else c.parts = c.parts.filter((x) => !SCAN_RE.test(x.t));
+  }
 
   // ---- окно-сведения о записи ----
   function infoBox() {
     const x = UI.info.ev, r = resById(x.cal) || {};
-    return '<div class="cdh"><span class="dt" style="background:' + esc(x.color || r.color) + '"></span><b style="font-size:13px;color:#64748b">' + esc(r.name || '') + '</b><button class="cx" data-a="iclose">×</button></div>' +
+    return '<div class="cdh"><span class="dt" style="background:' + esc(evColor(x)) + '"></span><b style="font-size:13px;color:var(--tx3)">' + (UI.info.created ? '✓ Записано · ' : '') + esc(r.name || '') + '</b><button class="cx" data-a="iclose">×</button></div>' +
       '<b>' + esc(x.title || '(без названия)') + '</b><div class="m">' + esc(x.allDay ? 'весь день' : dateLine(x.s, minOf(x.s), minOf(x.e))) + '</div>' +
-      (x.ours ? '<div class="m">Записано через SQNS</div>' : '') + (hasWeek(x.cal) && !x.allDay && !touchesShift(x.cal, x.s, minOf(x.s), minOf(x.e)) ? '<div class="m">Вне смены в клинике</div>' : '') +
-      '<div class="bt"><button class="b bs" data-a="ticket-ev" title="Печать талона — модуль подключим отдельно">🎫 Талон</button></div>';
+      (x.ours ? '<div class="m">' + (UI.info.created ? 'Запись можно перетащить на другое время или день и растянуть за нижний край.' : 'Записано через SQNS — можно перетащить и растянуть.') + '</div>' : '') +
+      (hasWeek(x.cal) && !x.allDay && !touchesShift(x.cal, x.s, minOf(x.s), minOf(x.e)) ? '<div class="m">Вне смены в клинике</div>' : '') +
+      (UI.info.msg ? '<div class="wn ' + UI.info.msg[0] + '">' + esc(UI.info.msg[1]) + '</div>' : '') +
+      '<div class="bt"><button class="b bs" data-a="ticket-ev" title="Печать талона — модуль подключим отдельно">🎫 Талон</button>' + (UI.info.created ? '<span class="sp"></span><button class="b bp" data-a="iclose" style="flex:none">Готово</button>' : '') + '</div>';
   }
 
   // ---- настройки ----
   let SET = null;   // черновик настроек
+  function colorSel(attr, cur, none) {
+    return '<select class="csel" ' + attr + '><option value="">' + esc(none) + '</option>' + GCOL.map(([id, n]) => '<option value="' + id + '"' + (String(cur || '') === id ? ' selected' : '') + '>' + n + '</option>').join('') + '</select>' +
+      (gHex(cur) ? ' <span class="sw" style="background:' + gHex(cur) + ';margin:0 0 0 4px"></span>' : '');
+  }
   function settingsView() {
     if (!SET) SET = { cfg: JSON.parse(JSON.stringify(UI.cfg)), busy: false, msg: '', bad: false };
     const C = SET.cfg, E = (API.employees && API.employees()) || [];
     const dayList = DAYS.filter(([d]) => d !== 0 || C.sun);
     let h = '<div class="st">';
-    if (UI.cfgLocal) h += '<div class="wn warn">Скрипт в Google — старой версии: настройки сохранятся только на этом компьютере. Обновите его до 1.1.0, тогда они будут общими для всех ПК клиники.</div>';
-    h += '<div class="sc"><h2>Календари и врачи</h2><table class="stb"><tr><th></th><th>Календарь Google</th><th>Показывать</th><th>Врач в SQNS</th><th>Раздел</th>' + dayList.map(([, n]) => '<th>' + n + '</th>').join('') + '</tr>';
+    if (UI.cfgLocal) h += '<div class="wn warn">Скрипт в Google — старой версии: настройки сохранятся только на этом компьютере. Обновите его, тогда они будут общими для всех ПК клиники.</div>';
+    h += '<div class="sc"><h2>Календари и врачи</h2><table class="stb"><tr><th></th><th>Календарь Google</th><th>Показывать</th><th>Врач в SQNS</th><th>Разделы</th><th>Цвет</th>' + dayList.map(([, n]) => '<th>' + n + '</th>').join('') + '</tr>';
     UI.cals.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru')).forEach((c) => {
-      const k = C.cals[c.id] || {}, hid = !!k.hide, sug = !k.emp && !hid ? suggestEmp(c.name, E) : null, emp = k.emp || (sug && sug.eid) || '';
+      const k = C.cals[c.id] || {}, hid = !!k.hide, sug = !k.emp && !hid ? suggestEmp(c.name, E) : null, emp = k.emp || (sug && sug.eid) || '', sp = specsOf(k);
       const empOpts = '<option value="">— не врач —</option>' + E.map((e) => '<option value="' + esc(e.eid) + '"' + (String(e.eid) === String(emp) ? ' selected' : '') + '>' + esc(e.name) + (sug && sug.eid === e.eid && !k.emp ? ' (предложено)' : '') + '</option>').join('') +
         (emp && !E.some((e) => String(e.eid) === String(emp)) ? '<option value="' + esc(emp) + '" selected>сотрудник №' + esc(emp) + '</option>' : '');
-      h += '<tr class="' + (hid ? 'hid' : '') + '" data-row="' + esc(c.id) + '"><td><span class="sw" style="background:' + esc(c.color) + '"></span></td><td>' + esc(c.name) + (c.write ? '' : ' <span class="ld">👁 только просмотр</span>') + '</td>' +
+      const col = gHex(k.color) || c.color;
+      h += '<tr class="' + (hid ? 'hid' : '') + '" data-row="' + esc(c.id) + '"><td><span class="sw" style="background:' + esc(col) + '"></span></td><td>' + esc(c.name) + (c.write ? '' : ' <span class="ld">👁 только просмотр</span>') + '</td>' +
         '<td><input type="checkbox" data-s="show"' + (hid ? '' : ' checked') + '></td><td><select data-s="emp">' + empOpts + '</select></td>' +
-        '<td><select data-s="spec"><option value="">—</option>' + SPECS.map(([v, n]) => '<option value="' + v + '"' + (k.spec === v ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></td>' +
+        '<td><div class="sx2">' + SPECS.filter(([v]) => v !== 'other').map(([v, n]) => '<button data-sp="' + v + '" class="' + (sp.includes(v) ? 'on' : '') + '" title="' + n + '">' + n.slice(0, 3) + '</button>').join('') + '</div></td>' +
+        '<td>' + colorSel('data-s="color"', k.color, 'как в Google') + '</td>' +
         dayList.map(([d]) => { const w = k.week ? String(k.week[d] || '') : null; return '<td><select class="dsel" data-s="day" data-d="' + d + '">' +
           [['', w === null ? '·' : '—'], ['1', '1'], ['2', '2'], ['12', '1+2']].map(([v, n]) => '<option value="' + v + '"' + ((w || '') === v ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></td>'; }).join('') + '</tr>';
+      if (sp.length > 1 && !hid) h += '<tr class="sub" data-subrow="' + esc(c.id) + '"><td></td><td colspan="' + (5 + dayList.length) + '"><div class="scl">Цвета разделов:' + sp.map((v) =>
+        '<label>' + esc(specName(v)) + ' ' + colorSel('data-sc="' + v + '"', (k.scol || {})[v], 'основной') + '</label>').join('') + '</div></td></tr>';
     });
-    h += '</table><div class="ld" style="margin-top:8px">«Показывать» — снимите у неактивных календарей, их не будет в списке слева. Смены по дням: 1 — первая, 2 — вторая, 1+2 — весь день, «—» — не работает в клинике. Пока у врача не отмечен ни один день («·»), график не учитывается.</div></div>';
+    h += '</table><div class="ld" style="margin-top:8px">«Показывать» — снимите у неактивных календарей. «Разделы» — можно несколько (Тер — терапия, Орт — ортопедия, Хир — хирургия, Гиг — гигиена); у кого их несколько, в карточке записи появится выбор раздела. «Цвет» — цвет врача в этом окне. Цвета разделов ставятся самим записям — их видно и в Google Календаре. Смены: 1 — первая, 2 — вторая, 1+2 — весь день, «—» — не работает в клинике; пока не отмечен ни один день («·»), график не учитывается.</div></div>';
     h += '<div class="sc"><h2>Смены и запись</h2><div class="row2">1-я смена <input type="time" data-g="s0f" value="' + C.shifts[0].from + '"> – <input type="time" data-g="s0t" value="' + C.shifts[0].to + '"></div>' +
       '<div class="row2">2-я смена <input type="time" data-g="s1f" value="' + C.shifts[1].from + '"> – <input type="time" data-g="s1t" value="' + C.shifts[1].to + '"></div>' +
       '<div class="row2">Длительность новой записи <select data-g="dur" style="width:110px">' + [15, 30, 45, 60, 90, 120].map((m) => '<option value="' + m + '"' + (C.dur === m ? ' selected' : '') + '>' + m + ' мин</option>').join('') + '</select></div>' +
@@ -595,10 +708,15 @@
       const id = tr.dataset.row, k = Object.assign({}, C.cals[id] || {});
       k.hide = !tr.querySelector('[data-s="show"]').checked;
       k.emp = tr.querySelector('[data-s="emp"]').value || '';
-      k.spec = tr.querySelector('[data-s="spec"]').value || '';
+      k.specs = [...tr.querySelectorAll('[data-sp].on')].map((b) => b.dataset.sp); delete k.spec;
+      k.color = tr.querySelector('[data-s="color"]').value || '';
+      const sub = P.querySelector('[data-subrow="' + CSS_ESC(id) + '"]');
+      if (sub) { const sc = Object.assign({}, k.scol || {}); sub.querySelectorAll('[data-sc]').forEach((s) => { sc[s.dataset.sc] = s.value; }); k.scol = sc; }
+      if (k.scol) { Object.keys(k.scol).forEach((x) => { if (!k.scol[x] || !k.specs.includes(x)) delete k.scol[x]; }); if (!Object.keys(k.scol).length) delete k.scol; }
       const wk = Object.assign({}, k.week || {}); let any = false;
       tr.querySelectorAll('[data-s="day"]').forEach((s) => { wk[s.dataset.d] = s.value; if (s.value) any = true; });
       if (any) k.week = wk; else delete k.week;
+      if (!k.specs.length) delete k.specs;
       Object.keys(k).forEach((x) => { if (k[x] === '' || k[x] === false) delete k[x]; });
       if (Object.keys(k).length) C.cals[id] = k; else delete C.cals[id];
     });
@@ -614,9 +732,9 @@
     const C = normCfg(SET.cfg);
     if (toMin(C.shifts[0].from) >= toMin(C.shifts[0].to) || toMin(C.shifts[1].from) >= toMin(C.shifts[1].to)) { SET.msg = 'Начало смены должно быть раньше конца'; SET.bad = true; paint(); return; }
     SET.busy = true; SET.msg = ''; paint();
-    if (UI.cfgLocal) { ls.set('cfg', C); UI.cfg = C; SET = null; UI.view = 'week'; API.toast('Настройки записи сохранены на этом ПК', 'ok'); paint(); return; }
+    if (UI.cfgLocal) { ls.set('cfg', C); UI.cfg = C; SET = null; UI.view = 'week'; say('Настройки записи сохранены на этом ПК', 'ok'); paint(); return; }
     const r = await PRV().saveConfig(C, UI.rev);
-    if (r.ok) { UI.cfg = C; UI.rev = r.rev; SET = null; UI.view = 'week'; API.toast('Настройки записи сохранены для всей клиники', 'ok'); loadWeek(true).then(paint); paint(); return; }
+    if (r.ok) { UI.cfg = C; UI.rev = r.rev; SET = null; UI.view = 'week'; say('Настройки записи сохранены для всей клиники', 'ok'); loadWeek(false).then(paint); paint(); return; }
     SET.busy = false; SET.bad = true;
     if (r.code === 'conflict') { UI.cfg = normCfg(r.data); UI.rev = r.rev || 0; SET.cfg = JSON.parse(JSON.stringify(UI.cfg)); SET.msg = 'Настройки только что изменили на другом компьютере — показаны свежие. Внесите правку ещё раз.'; }
     else SET.msg = r.error || 'Не удалось сохранить';
@@ -630,14 +748,14 @@
     return '<div class="em"><b>Мост к Google Календарю не настроен</b>Вставьте адрес веб-приложения и ключ.<br><br><button class="b bp" data-a="bridge" style="flex:none">Настроить подключение</button></div>';
   }
   function paint() {
-    if (!R || !UI.open) return;
+    if (!R || !UI.open || DRAG) return;
     const root = R.getElementById('root'), gb0 = R.querySelector('.gb'), sc = gb0 ? gb0.scrollTop : null;
     const ae = R.activeElement, af = ae && ae.dataset ? ae.dataset.f : null, ass = af ? [ae.selectionStart, ae.selectionEnd] : null;
     let body;
     if (UI.view === 'settings') body = settingsView();
     else if (!UI.stat || !UI.stat.bridge || !UI.stat.configured) body = '<div class="mn">' + noBridge() + '</div>';
     else body = side() + '<div class="mn" id="mn">' + grid() + (UI.card && UI.sel ? '<div class="cd" id="cd">' + card() + '</div>' : '') + (UI.info ? '<div class="ifo" id="ifo">' + infoBox() + '</div>' : '') + '</div>';
-    root.innerHTML = '<div class="sh">' + head() + '<div class="bd">' + body + '</div></div>';
+    root.innerHTML = '<div class="ov" id="ov"><div class="sh' + (UI.dark ? ' dk' : '') + '">' + head() + '<div class="bd">' + body + '</div></div></div>';
     const gb = R.querySelector('.gb');
     if (gb) {
       if (sc != null) gb.scrollTop = sc;
@@ -646,7 +764,7 @@
       if (Math.abs(gb.clientHeight - 4 - (G.b - G.a) * G.ph) > 8 && G.ph > 0.75 && G.ph < 1.6 && !paint._again) { paint._again = true; paint(); paint._again = false; return; }
     }
     placePop();
-    if (af) { const el = R.querySelector('[data-f="' + af + '"]'); if (el) { el.focus(); try { el.setSelectionRange(ass[0], ass[1]); } catch (e) { /* */ } } }
+    if (af) { const el = R.querySelector('[data-f="' + af + '"]'); if (el && el.select) { el.focus(); try { el.setSelectionRange(ass[0], ass[1]); } catch (e) { /* */ } } }
   }
   // карточка — рядом с выделением, как в Google
   function placePop() {
@@ -663,25 +781,42 @@
   }
   const CSS_ESC = (s) => String(s).replace(/["\\]/g, '\\$&');
 
+  // сообщение поверх окна записи (тосты панели SQNS — под ним)
+  function say(msg, lvl) {
+    const t = R && R.getElementById('tst'); if (!t || !UI.open) { API.toast(msg, lvl); return; }
+    t.textContent = msg; t.className = 'tst show ' + (lvl || 'ok');
+    clearTimeout(say._t); say._t = setTimeout(() => { t.className = 'tst ' + (lvl || 'ok'); }, 3200);
+  }
+
   /* ---- действия ---- */
-  let DRAG = null;
+  let DRAG = null, bound = false;
   const snap = (m) => Math.round(m / 15) * 15;
   function colAt(x) { const C = [...R.querySelectorAll('.dc')]; for (let i = 0; i < C.length; i++) { const r = C[i].getBoundingClientRect(); if (x >= r.left && x < r.right) return i; } return null; }
   function minAt(dc, y) { const r = dc.getBoundingClientRect(); return G.a + (y - r.top) / G.ph; }
-  function paintSel() {   // во время перетаскивания двигаем только выделение — без перерисовки окна
-    const s = UI.sel, el = R.getElementById('sel'), D = R.querySelectorAll('.dc'), i = days().findIndex((d) => sameDay(d, s.day));
-    if (!el || !D[i]) { paint(); return; }
+  // во время перетаскивания двигаем только сам прямоугольник — без перерисовки окна
+  function paintBox(el, day, s, e, label) {
+    const D = R.querySelectorAll('.dc'), i = days().findIndex((d) => sameDay(d, day));
+    if (!el || !D[i]) return;
     if (el.parentElement !== D[i]) D[i].appendChild(el);
-    el.style.top = ((s.s - G.a) * G.ph) + 'px'; el.style.height = Math.max(14, (s.e - s.s) * G.ph - 1) + 'px';
-    el.firstChild.nodeValue = fmtM(s.s) + '–' + fmtM(s.e) + (UI.card && UI.card.name ? ' · ' + UI.card.name : '');
-    el.classList.toggle('bad', selState().bad);
+    el.style.top = ((s - G.a) * G.ph) + 'px'; el.style.height = Math.max(14, (e - s) * G.ph - 1) + 'px';
+    el.style.left = '2px'; el.style.width = 'calc(100% - 4px)';
+    if (label != null) el.firstChild.nodeValue = label;
   }
   function onDown(e) {
     if (e.button !== 0 || UI.view !== 'week') return;
     const t = e.target;
     if (t.closest('#cd') || t.closest('#ifo')) return;
-    const ev = t.closest('[data-ev]');
-    if (ev) { e.preventDefault(); const k = ev.dataset.ev, i = k.indexOf('|'), x = (UI.events[k.slice(0, i)] || []).find((y) => y.id === k.slice(i + 1)); if (x) { UI.info = { key: k, ev: x }; paint(); } return; }
+    if (e.target.id === 'ov') { if (!UI.card) close(); return; }   // клик по затемнению вокруг окна (черновик записи так не теряется)
+    const evEl = t.closest('[data-ev]');
+    if (evEl) {
+      e.preventDefault();
+      const k = evEl.dataset.ev, i = k.indexOf('|'), x = (UI.events[k.slice(0, i)] || []).find((y) => y.id === k.slice(i + 1)); if (!x) return;
+      const rc = evEl.getBoundingClientRect(), dc = evEl.parentElement;
+      const rz = x.ours && e.clientY > rc.bottom - 7;
+      DRAG = { mode: x.ours ? (rz ? 'evrz' : 'evmv') : 'evclick', key: k, ev: x, el: evEl, day: new Date(x.s), s: minOf(x.s), e: minOf(x.e) || 1440, off: minAt(dc, e.clientY) - minOf(x.s), x0: e.clientX, y0: e.clientY, moved: false };
+      window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp, { once: true });
+      return;
+    }
     const sel = t.closest('#sel'), dc = t.closest('.dc');
     if (!dc && !sel) return;
     e.preventDefault(); UI.info = null;
@@ -692,98 +827,145 @@
       const di = +dc.dataset.d, m = Math.max(G.a, Math.min(G.b - 15, Math.floor(minAt(dc, e.clientY) / 15) * 15));
       const cal = UI.sel && UI.sel.cal ? UI.sel.cal : defaultCal();
       UI.sel = { day: days()[di], s: m, e: Math.min(m + UI.cfg.dur, 1440), cal };
-      if (!UI.card) UI.card = newCard();
-      UI.card.done = null; UI.card.err = '';
-      DRAG = { mode: 'new', m0: m, x0: e.clientX, y0: e.clientY, moved: false };
+      if (!UI.card) UI.card = newCard(cal);
+      UI.card.err = '';
+      if (wantsScan(UI.card)) loadScan(UI.sel.day);
       paint();
+      DRAG = { mode: 'new', m0: m, x0: e.clientX, y0: e.clientY, moved: false };
     }
     window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp, { once: true });
   }
   function onMove(e) {
     if (!DRAG) return;
     if (Math.abs(e.clientY - DRAG.y0) + Math.abs(e.clientX - DRAG.x0) > 4) DRAG.moved = true;
-    if (!DRAG.moved) return;
+    if (!DRAG.moved || DRAG.mode === 'evclick') return;
+    if (DRAG.mode === 'evmv' || DRAG.mode === 'evrz') {
+      const D = R.querySelectorAll('.dc'), di0 = days().findIndex((d) => sameDay(d, DRAG.day)), dc = D[di0] || D[0], m = minAt(dc, e.clientY);
+      const len = DRAG.e - DRAG.s;
+      if (DRAG.mode === 'evrz') DRAG.e = Math.min(1440, Math.max(DRAG.s + 15, snap(m)));
+      else { const di = colAt(e.clientX); if (di != null) DRAG.day = days()[di]; const ns = Math.max(0, Math.min(1440 - len, snap(m - DRAG.off))); DRAG.s = ns; DRAG.e = ns + len; }
+      DRAG.el.classList.add('drag');
+      paintBox(DRAG.el, DRAG.day, DRAG.s, DRAG.e);
+      const tt = DRAG.el.querySelector('.t'); if (tt) tt.textContent = fmtM(DRAG.s) + '–' + fmtM(DRAG.e);
+      return;
+    }
     const s = UI.sel, D = R.querySelectorAll('.dc'), di0 = days().findIndex((d) => sameDay(d, s.day)), dc = D[di0]; if (!dc) return;
     const m = minAt(dc, e.clientY);
     if (DRAG.mode === 'new') { const a = DRAG.m0, b = Math.max(a + 15, snap(m)); s.s = a; s.e = Math.min(b, 1440); }
     else if (DRAG.mode === 'rz') s.e = Math.min(1440, Math.max(s.s + 15, snap(m)));
     else { const di = colAt(e.clientX); if (di != null) s.day = days()[di]; const ns = Math.max(0, Math.min(1440 - DRAG.len, snap(m - DRAG.off))); s.s = ns; s.e = ns + DRAG.len; }
-    paintSel();
+    const el = R.getElementById('sel');
+    paintBox(el, s.day, s.s, s.e, fmtM(s.s) + '–' + fmtM(s.e) + (UI.card && UI.card.name ? ' · ' + UI.card.name : ''));
+    if (el) { const st = selState(); el.classList.toggle('bad', st.bad); el.classList.toggle('warn', !st.bad && st.warn); }
   }
-  function onUp() { window.removeEventListener('pointermove', onMove); DRAG = null; paint(); }
+  function onUp() {
+    window.removeEventListener('pointermove', onMove);
+    const d = DRAG; DRAG = null;
+    if (d && (d.mode === 'evmv' || d.mode === 'evrz' || d.mode === 'evclick')) {
+      if (!d.moved || d.mode === 'evclick') { UI.info = { key: d.key, ev: d.ev }; paint(); return; }
+      moveEvent(d.ev, d.day, d.s, d.e); return;
+    }
+    if (d && UI.sel && wantsScan(UI.card)) loadScan(UI.sel.day);
+    paint();
+  }
+  // перенос / растягивание своей записи: сразу на экране, затем в Google; не вышло — вернуть как было
+  async function moveEvent(x, day, s, e) {
+    const ns = at(day, s), ne = at(day, e);
+    if (+ns === +x.s && +ne === +x.e) { paint(); return; }
+    const old = Object.assign({}, x), key = x.cal + '|' + x.id;
+    const cl = clashes(x.cal, day, s, e, x.id), sh = inShift(x.cal, day, s, e);
+    putEvent(Object.assign({}, x, { s: ns, e: ne }), x.id);
+    UI.flash = x.id; UI.info = null; paint();
+    const r = await PRV().update({ cal: x.cal, id: x.id, s: ns, e: ne });
+    if (!r.ok) { putEvent(old, x.id); UI.info = { key, ev: old, msg: ['bad', r.error || 'Не удалось перенести'] }; paint(); return; }
+    putEvent(r.event, x.id);
+    const msg = cl.length ? ['warn', 'Перенесено. Накладывается: ' + cl.map((y) => y.title).join('; ')] : !sh && hasWeek(x.cal) ? ['warn', 'Перенесено вне смены врача'] : ['ok', 'Перенесено: ' + dateLine(day, s, e)];
+    if (UI.last && UI.last.id === x.id) { UI.last.s = r.event.s; UI.last.e = r.event.e; }
+    UI.info = { key, ev: r.event, msg, created: false };
+    paint();
+  }
 
   async function save() {
     const c = UI.card, s = UI.sel; if (!c || !s || c.busy) return;
     c.busy = true; c.err = ''; paint();
     try {
-      await loadWeek(true);   // свежие записи: вдруг время только что заняли
+      await loadWeek(true);   // свежие записи — предупреждение о наложении по актуальным данным
+      if (wantsScan(c)) { UI.scan[at(s.day, 0).getTime()] = null; await loadScan(s.day); }
       const st = selState();
-      if (st.bad) { c.busy = false; c.err = st.cl.length ? 'Это время только что заняли — выберите другое' : 'Вне смены врача'; paint(); return; }
+      if (st.bad) { c.busy = false; c.err = 'Вне смены врача'; paint(); return; }
       const d = UI.ctx && UI.ctx.doctor, r = resById(s.cal) || {};
       const pid = c.pid && c.name.trim() === String(c.pname || '').trim() ? c.pid : '';
-      const title = titleOf(c);
-      const res = await PRV().create({ cal: s.cal, s: at(s.day, s.s), e: at(s.day, s.e), title, patientId: pid, by: d ? d.name : '', reqId: c.reqId,
-        description: 'Записано через SQNS' + (d && d.name ? ' · ' + d.name : '') });
+      const title = titleOf(c), colorId = c.spec ? (r.scol || {})[c.spec] || '' : '';
+      const res = await PRV().create({ cal: s.cal, s: at(s.day, s.s), e: at(s.day, s.e), title, patientId: pid, by: d ? d.name : '', reqId: c.reqId, colorId,
+        description: 'Записано через SQNS' + (d && d.name ? ' · ' + d.name : '') + (c.spec ? ' · ' + specName(c.spec) : '') });
       c.busy = false;
-      if (!res.ok) { c.err = res.code === 'overlap' ? 'Время занято: ' + (res.clash || []).map((x) => x.title).join('; ') : res.error; await loadWeek(true); paint(); return; }
-      (UI.events[s.cal] = UI.events[s.cal] || []).push(res.event);
-      c.done = { title, ev: res.event }; UI.flash = res.event.id; UI.last = { cal: s.cal, calName: r.name, s: res.event.s, e: res.event.e, title, patient: c.name.trim(), tel: telDigits(c.tel), what: whatText(c).trim(), patientId: pid };
+      if (!res.ok) { c.err = res.error; paint(); return; }
+      putEvent(res.event);
+      if (wantsScan(c)) { const k = at(s.day, 0).getTime(); if (UI.scan[k]) UI.scan[k].ev.push(res.event); }
+      UI.last = { id: res.event.id, cal: s.cal, calName: r.name, s: res.event.s, e: res.event.e, title, patient: c.name.trim(), tel: telDigits(c.tel), what: whatText(c).trim(), patientId: pid, spec: c.spec || '' };
+      UI.flash = res.event.id; UI.sel = null; UI.card = null;
+      UI.info = { key: s.cal + '|' + res.event.id, ev: res.event, created: true, msg: st.warn ? ['warn', st.scan.length ? 'Сканер в это время занят у другого врача' : 'Запись накладывается на другую'] : null };
       ls.set('checked', [...UI.checked]);
-      API.toast('Записано: ' + r.name + ', ' + dateLine(s.day, s.s, s.e), 'ok');
+      say('Записано: ' + r.name + ', ' + dateLine(s.day, s.s, s.e), 'ok');
     } catch (e) { c.busy = false; c.err = String((e && e.message) || e); }
     paint();
   }
   // талон — отдельный модуль (позже): SQNSMZ_TICKET.print(запись)
   function ticket(appt) {
     const T = globalThis.SQNSMZ_TICKET;
-    if (T && typeof T.print === 'function') { try { T.print(appt); } catch (e) { API.toast('Талон: ' + ((e && e.message) || e), 'bad'); } return; }
-    API.toast('Печать талонов подключим отдельным модулем', 'warn');
+    if (T && typeof T.print === 'function') { try { T.print(appt); } catch (e) { say('Талон: ' + ((e && e.message) || e), 'bad'); } return; }
+    say('Печать талонов подключим отдельным модулем', 'warn');
   }
   function onClick(e) {
     const a = e.target.closest('[data-a]'), k = a && a.dataset.a;
     const c = UI.card;
     if (k === 'close') return close();
-    if (k === 'today') { UI.week = monday(new Date()); UI.sel = null; UI.card = null; UI.scrolled = false; loadWeek().then(paint); paint(); return; }
-    if (k === 'prev' || k === 'next') { UI.week = addDays(UI.week, k === 'prev' ? -7 : 7); if (UI.sel) { UI.sel.day = addDays(UI.sel.day, k === 'prev' ? -7 : 7); } loadWeek().then(paint); paint(); return; }
+    if (k === 'today') { UI.week = monday(new Date()); UI.sel = null; UI.card = null; UI.scrolled = false; loadWeek(false).then(paint); paint(); return; }
+    if (k === 'prev' || k === 'next') { UI.week = addDays(UI.week, k === 'prev' ? -7 : 7); UI.info = null; if (UI.sel) { UI.sel.day = addDays(UI.sel.day, k === 'prev' ? -7 : 7); } loadWeek(false).then(paint); paint(); return; }
     if (k === 'reload') { reload(true); return; }
-    if (k === 'settings') { SET = null; UI.view = 'settings'; UI.sel = null; UI.card = null; paint(); return; }
+    if (k === 'settings') { SET = null; UI.view = 'settings'; UI.sel = null; UI.card = null; UI.info = null; paint(); return; }
     if (k === 'setcancel') { SET = null; UI.view = 'week'; paint(); return; }
     if (k === 'setsave') { saveSettings(); return; }
     if (k === 'ph0') { R.querySelectorAll('textarea[data-ph]').forEach((t) => { t.value = (PHRASES0[t.dataset.ph] || []).join('\n'); }); return; }
     if (k === 'bridge') { PRV().settings(); return; }
-    if (k === 'all') { resources().forEach((r) => UI.checked.add(r.id)); ls.set('checked', [...UI.checked]); loadWeek().then(paint); paint(); return; }
+    if (k === 'all') { resources().forEach((r) => UI.checked.add(r.id)); ls.set('checked', [...UI.checked]); loadWeek(false).then(paint); paint(); return; }
     if (k === 'cclose') { UI.card = null; UI.sel = null; paint(); return; }
     if (k === 'iclose') { UI.info = null; paint(); return; }
     if (k === 'save') { save(); return; }
     if (k === 'ticket') {
       const s = UI.sel; if (!s || !c) return;
-      ticket(c.done && UI.last ? UI.last : { cal: s.cal, calName: (resById(s.cal) || {}).name, s: at(s.day, s.s), e: at(s.day, s.e), title: titleOf(c), patient: c.name.trim(), tel: telDigits(c.tel), what: whatText(c).trim(), patientId: c.pid, draft: true });
+      ticket({ cal: s.cal, calName: (resById(s.cal) || {}).name, s: at(s.day, s.s), e: at(s.day, s.e), title: titleOf(c), patient: c.name.trim(), tel: telDigits(c.tel), what: whatText(c).trim(), patientId: c.pid, draft: true });
       return;
     }
-    if (k === 'ticket-ev' && UI.info) { const x = UI.info.ev; ticket({ cal: x.cal, calName: (resById(x.cal) || {}).name, s: x.s, e: x.e, title: x.title, patientId: x.patient, existing: true }); return; }
+    if (k === 'ticket-ev' && UI.info) { const x = UI.info.ev; ticket(UI.last && UI.last.id === x.id ? UI.last : { cal: x.cal, calName: (resById(x.cal) || {}).name, s: x.s, e: x.e, title: x.title, patientId: x.patient, existing: true }); return; }
     if (k === 'comp' && c) { c.comp = !c.comp; c.pick = null; paint(); return; }
     if (k === 'pkno' && c) { c.pick = null; paint(); return; }
-    if (k === 'pkok' && c && c.pick) { const f = parsePhrase(phrases()[c.pick.tab][c.pick.i]); UI.lastTeeth = c.pick.teeth.slice(); addPart({ t: f.t, teeth: sortT(c.pick.teeth) }); c.pick = null; paint(); return; }
+    if (k === 'pkok' && c && c.pick) { const f = parsePhrase(phrases()[c.pick.tab][c.pick.i]); UI.lastTeeth = c.pick.teeth.slice(); addPart({ t: f.t, teeth: sortT(c.pick.teeth) }, c.pick.tab); c.pick = null; paint(); return; }
+    // настройки: разделы врача — несколько кнопок; при изменении — перерисовать (появятся цвета разделов)
+    const spb = e.target.closest('[data-sp]');
+    if (spb && UI.view === 'settings') { spb.classList.toggle('on'); readSettings(); paint(); return; }
     const only = e.target.closest('[data-only]');
-    if (only) { e.stopPropagation(); UI.checked = new Set([only.dataset.only]); ls.set('checked', [...UI.checked]); if (UI.sel) UI.sel.cal = defaultCal(); loadWeek().then(paint); paint(); return; }
+    if (only) { e.stopPropagation(); UI.checked = new Set([only.dataset.only]); ls.set('checked', [...UI.checked]); if (UI.sel) UI.sel.cal = defaultCal(); loadWeek(false).then(paint); paint(); return; }
     const cr = e.target.closest('[data-cal]');
     if (cr) { const id = cr.dataset.cal; if (UI.checked.has(id)) UI.checked.delete(id); else UI.checked.add(id); ls.set('checked', [...UI.checked]);
-      if (UI.sel && !UI.checked.has(UI.sel.cal)) UI.sel.cal = defaultCal(); loadWeek().then(paint); paint(); return; }
+      if (UI.sel && !UI.checked.has(UI.sel.cal)) UI.sel.cal = defaultCal(); loadWeek(false).then(paint); paint(); return; }
     const du = e.target.closest('[data-dur]');
     if (du && UI.sel) { UI.sel.e = Math.min(1440, UI.sel.s + +du.dataset.dur); paint(); return; }
+    const spc = e.target.closest('[data-spec]');
+    if (spc && c) { c.spec = spc.dataset.spec; c.tab = c.spec; c.plan = false; c.pick = null; paint(); return; }
     const tab = e.target.closest('[data-tab]');
     if (tab && c) { if (tab.dataset.tab === 'plan') c.plan = true; else { c.plan = false; c.tab = tab.dataset.tab; } c.pick = null; paint(); return; }
     const ph = e.target.closest('.ph[data-ph]');
     if (ph && c) {
       const i = +ph.dataset.ph, f = parsePhrase(phrases()[c.tab][i]);
       if (f.teeth) { c.pick = { tab: c.tab, i, teeth: UI.lastTeeth.slice() }; paint(); return; }
-      if (f.jaw) { c.pick = null; JAWQ = { t: f.t }; jawAsk(); return; }
-      addPart({ t: f.t, teeth: [] }); paint(); return;
+      if (f.jaw) { c.pick = null; JAWQ = { t: f.t, tab: c.tab }; jawAsk(); return; }
+      addPart({ t: f.t, teeth: [] }, c.tab); if (SCAN_RE.test(f.t)) loadScan(UI.sel.day); paint(); return;
     }
     const th = e.target.closest('[data-th]');
     if (th && c && c.pick) { const t = th.dataset.th, T = c.pick.teeth; c.pick.teeth = T.includes(t) ? T.filter((x) => x !== t) : T.concat(t); paint(); return; }
     const jw = e.target.closest('[data-jaw]');
-    if (jw && c && JAWQ) { addPart({ t: JAWQ.t, teeth: [], jaw: jw.dataset.jaw }); JAWQ = null; paint(); return; }
+    if (jw && c && JAWQ) { addPart({ t: JAWQ.t, teeth: [], jaw: jw.dataset.jaw }, JAWQ.tab); JAWQ = null; paint(); return; }
     const rm = e.target.closest('[data-rmp]');
     if (rm && c) { c.parts.splice(+rm.dataset.rmp, 1); paint(); return; }
     const pl = e.target.closest('[data-plan]');
@@ -799,16 +981,20 @@
   }
   function onInput(e) {
     const f = e.target.dataset.f, c = UI.card; if (!f || !c) return;
-    if (f === 'name') { c.name = e.target.value; const el = R.getElementById('sel'); if (el) paintSel(); refreshSave(); }
+    if (f === 'name') { c.name = e.target.value; const el = R.getElementById('sel'); if (el && UI.sel) el.firstChild.nodeValue = fmtM(UI.sel.s) + '–' + fmtM(UI.sel.e) + (c.name ? ' · ' + c.name : ''); refreshSave(); }
     else if (f === 'tel') c.tel = e.target.value;
     else if (f === 'what') { c.what = e.target.value; c.manual = true; c.parts = []; }
   }
   function refreshSave() { const b = R.querySelector('[data-a="save"]'), c = UI.card; if (b && c) b.disabled = !(writable().length && UI.sel.cal && c.name.trim() && !selState().bad && !c.busy); }
   function onChange(e) {
+    if (e.target.dataset.dark) { UI.dark = e.target.checked; ls.set('dark', UI.dark); paint(); return; }
+    if (UI.view === 'settings' && (e.target.dataset.s === 'color' || e.target.dataset.s === 'show' || e.target.dataset.sc)) { readSettings(); paint(); return; }
     const f = e.target.dataset.f, c = UI.card; if (!c) return;
-    if (f === 'cal') { UI.sel.cal = e.target.value; c.tab = null; paint(); }
+    if (f === 'cal') { UI.sel.cal = e.target.value; c.tab = null; c.spec = (resById(UI.sel.cal) || {}).specs ? (resById(UI.sel.cal).specs[0] || null) : null; paint(); }
     if (f === 'useShift') { c.useShift = e.target.checked; paint(); }
-    if (f === 'what' || f === 'name') paint();
+    if (f === 'scan') { setScan(e.target.checked); paint(); }
+    if (f === 'what') { if (wantsScan(c)) loadScan(UI.sel.day); paint(); }
+    if (f === 'name') paint();
   }
   function bindRoot() {
     const root = R.getElementById('root');
@@ -818,16 +1004,13 @@
     root.addEventListener('change', onChange);
     window.addEventListener('resize', () => { if (UI.open) paint(); });
   }
-  const _open = open;
-  let bound = false;
-  function openPublic(o) { mount(); if (!bound) { bound = true; bindRoot(); } _open(o); }
 
   globalThis.SQNSMZ_SCHED = {
     init(api) { API = Object.assign(API, api || {}); },
-    open: openPublic, close, isOpen: () => UI.open,
+    open, close, isOpen: () => UI.open,
     status: () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v }),
     lastAppointment: () => UI.last || null,
     PROVIDERS,
-    _test: { UI, geo: () => G, layout, shiftsOf, inShift, partsText, parsePhrase, telDigits, normCfg, suggestEmp, isoLocal, monday, titleOf, addPart },
+    _test: { UI, CACHE, geo: () => G, layout, shiftsOf, inShift, partsText, parsePhrase, telDigits, normCfg, suggestEmp, isoLocal, monday, titleOf, addPart, specsOf },
   };
 })();

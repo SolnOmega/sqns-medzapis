@@ -109,7 +109,8 @@
         if (!c) return null;
         const by = c.birthDay && c.birthMonth && c.birthYear ? String(c.birthDay).padStart(2, '0') + '.' + String(c.birthMonth).padStart(2, '0') + '.' + c.birthYear : '';
         const n = nameOf(c);
-        return { id: c.id != null ? String(c.id) : null, full: n ? n.full : '', birth: dmy(c.birthDate) || by, card: c.medicalRecord != null ? String(c.medicalRecord).trim() : '' };
+        const tel = String(c.telephoneFormated || c.telephone || c.mobilePhone || c.phone || '').trim();
+        return { id: c.id != null ? String(c.id) : null, full: n ? n.full : '', birth: dmy(c.birthDate) || by, card: c.medicalRecord != null ? String(c.medicalRecord).trim() : '', tel };
       };
       const s = cardScope(), f = s && s.getClientInfo();
       if (f && f.id != null && f.id !== '') return pick(f);

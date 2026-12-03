@@ -320,5 +320,7 @@
 
   // врач из настроек по id сотрудника SQNS (для истории медзаписей): { name, ini, color }
   function who(eid) { if (eid == null || eid === '') return null; const d = all().find((x) => String(x.eid) === String(eid)); return d ? { name: label(d), ini: initials(label(d)), color: d.color } : null; }
-  globalThis.SQNSMZ_DOCTORS = { css: CSS, boot, current, allowed, allowedPos, renderPop, bindPop, POP, who, _test: { capture, all, identify, ST } };
+  // врачи этого ПК: для привязки к календарям записи (sched.js)
+  const list = () => all().filter((d) => d && d.eid != null && d.eid !== '').map((d) => ({ eid: String(d.eid), name: label(d), fio: String(d.fio || ''), color: d.color || null }));
+  globalThis.SQNSMZ_DOCTORS = { css: CSS, boot, current, allowed, allowedPos, renderPop, bindPop, POP, who, list, _test: { capture, all, identify, ST } };
 })();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.0.0
+// @version      1.1.0
 // @description  Мост между скриптом «Медзапись» и Google Календарём клиники (веб-приложение Apps Script): календари врачей, записи, новая запись. Адрес и ключ хранятся только в Tampermonkey.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,10 +18,10 @@
 
 (function () {
   'use strict';
-  const V = '1.0.0';
+  const V = '1.1.0';
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.
-  // Операции страницы: hello, settings, calendars, list, create. Ключ странице не виден.
-  const OPS = { calendars: 1, list: 1, create: 1 };
+  // Операции страницы: hello, settings, calendars, list, create, config, setConfig. Ключ странице не виден.
+  const OPS = { calendars: 1, list: 1, create: 1, config: 1, setConfig: 1 };
   const URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]+|macros)\/s\/[A-Za-z0-9_-]+\/exec$/;
   const cfg = () => ({ url: GM_getValue('url', ''), key: GM_getValue('key', '') });
   const configured = () => { const c = cfg(); return !!(c.url && c.key); };
@@ -41,6 +41,9 @@
     too_many_cals: 'Слишком много календарей сразу',
     bad_range: 'Неверный период',
     range_too_long: 'Слишком длинный период',
+    conflict: 'Настройки только что изменили на другом компьютере',
+    too_big: 'Настройки слишком большие',
+    bad_config: 'Неверные настройки',
   };
 
   // анонимно (без cookie): иначе при нескольких Google-аккаунтах в браузере Google отвечает «файл не найден»
@@ -81,6 +84,7 @@
     if (!configured()) return { ok: false, code: 'not_configured', error: 'Google Календарь не настроен' };
     const body = { op };
     if (op === 'list') { body.cals = m.cals; body.from = m.from; body.to = m.to; }
+    if (op === 'setConfig') { body.config = m.config; body.rev = m.rev; }
     if (op === 'create') ['cal', 'start', 'end', 'title', 'description', 'patientId', 'by', 'reqId', 'allowOverlap'].forEach((k) => { if (m[k] !== undefined) body[k] = m[k]; });
     return call(cfg(), body, op === 'create' ? 45000 : 30000);
   }

@@ -816,9 +816,9 @@
     if (PL) return { body: h, foot: '', bad: !sc || !!SS._bad };
     // после добавления следующий шаг — дневник: он становится главной кнопкой
     const foot = SS.done && !SS.busy
-      ? '<button class="btn sec2" id="svcundo">↶ Отменить</button><button class="btn sec2" id="svcadd"' + (SS._bad ? ' disabled' : '') + '>＋ Добавить ещё</button>' +
-        (globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨 Акт</button>' : '') + '<button class="btn pri" id="svcdiary">📝 Заполнить дневник →</button>'
-      : (hasItems() && !SS.busy ? '<button class="btn sec2" id="svcdiary" title="Заполнить дневник по услугам визита">📝 Дневник →</button>' : '') +
+      ? (globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2 ic" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨</button>' : '') + '<button class="btn sec2 ic" id="svcundo" title="Отменить добавление услуг">↶</button>' +
+        '<span class="ftsp"></span><button class="btn sec2" id="svcadd"' + (SS._bad ? ' disabled' : '') + '>＋ Ещё</button><button class="btn pri" id="svcdiary">📝 Заполнить дневник →</button>'
+      : '<span class="ftsp"></span>' + (hasItems() && !SS.busy ? '<button class="btn sec2" id="svcdiary" title="Заполнить дневник по услугам визита">📝 Дневник →</button>' : '') +
         '<button class="btn pri" id="svcadd"' + (SS._bad || SS.busy ? ' disabled' : '') + '>' + (SS.busy ? 'Добавляю…' : 'Добавить в визит') + '</button>';
     return { body: h, foot };
   }

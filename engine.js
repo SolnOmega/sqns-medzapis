@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.22.4';
+  const ENGINE_VERSION = '1.23.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -699,6 +699,9 @@
   .vbar.old{background:#fff7ed;border-color:#fdba74;color:#7c2d12} .vbi{font-size:16px} .vbt{flex:1;min-width:0;line-height:1.35} .vbw{font-size:11.5px;font-weight:700;color:#c2410c}
   .vbb{border:0;border-radius:9px;padding:6px 10px;font-size:12px;font-weight:700;color:#fff;background:linear-gradient(135deg,#0ea5a3,#6366f1);cursor:pointer;white-space:nowrap} .vbb:disabled{opacity:.5}
   .btn.phf{flex:none;background:#1e293b;color:#fff;box-shadow:0 4px 12px rgba(15,23,42,.25)} .btn.phf:hover{background:#0f172a}
+  .btn.ic{flex:none;min-width:42px;height:42px;padding:0 10px;font-size:17px;display:inline-flex;align-items:center;justify-content:center;gap:4px} .btn.ic small{font-size:11.5px;font-weight:800}
+  .btn.ic.dk{background:#1e293b;color:#fff} .btn.ic.dk:hover{background:#0f172a}
+  .ftsp{flex:1} .ft:has(.ftsp) .pri{flex:none}
   .vlist .he{position:relative} .vph{position:absolute;right:8px;bottom:6px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:8px;font-size:11px;font-weight:700;padding:1px 6px;cursor:pointer} .vph:hover{background:#e0e7ff}
   .hsec{margin-top:9px} .hl{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#6366f1;font-weight:800;margin-bottom:3px}
   .hv{font-size:13px;line-height:1.5;color:#1e293b} .hv p{margin:0 0 4px} .hv table{border-collapse:collapse}
@@ -762,7 +765,7 @@
     if (PATV()) { const pc = PATV().current();
       pat = pc ? '<button class="di doc pat" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">' + esc(pc.ini) + '</span><span>' + esc(pc.name) + '</span><span class="cv">▾</span></button>'
         : '<button class="di doc pat none" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">?</span><span>Пациент не выбран</span><span class="cv">▾</span></button>'; }
-    const h = cur && cur.mode === 'login' ? doc : doc + pat + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    const h = cur && cur.mode === 'login' ? doc : doc + pat + (SCHV() ? it('sched', '📅', 'Запись') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) { D.innerHTML = h; DOCK_HTML = h; }
     D.classList.toggle('pin', popOpen);
     const S2 = root.getElementById('strip');
@@ -781,6 +784,7 @@
   function dockAction(k) {
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
+    if (k === 'sched') { openSched(); return; }
     if (k === 'pat') { if (!PATV()) return; if (isOpen && VIEW === 'pat') closePanel(); else { PATV().enter(null); openPanel('pat'); } return; }
     // кнопки, которым нужен пациент: пациента на странице нет — сначала выбрать его, потом откроется нужное
     if (PATV() && NEED_PAT.includes(k) && !PATV().hasContext()) { PATV().enter(k); openPanel('pat'); return; }
@@ -1149,7 +1153,43 @@
     const ch = chScope(), v = ch && ch.selectedVisit; if (!v) return '';
     const pid = patId(); if (pid) PHV().prefetch(pid);
     const n = pid && v.id ? PHV().count(pid, v.id) : null;
-    return '<button class="btn phf" data-vph="cur" title="Фото и рентгеновские снимки визита: до / процесс / после">📷 Фото / Rg' + (n ? ' · ' + n : '') + '</button>';
+    return '<button class="btn ic dk" data-vph="cur" title="Фото и рентгеновские снимки визита: до / процесс / после">📷' + (n ? '<small>' + n + '</small>' : '') + '</button>';
+  }
+  /* ---- запись к врачу (sched.js + мост sqns-gcal-bridge.user.js) ---- */
+  const SCHV = () => globalThis.SQNSMZ_SCHED || null;
+  const schedFoot = () => (SCHV() ? '<button class="btn sec2 ic" data-sched="1" title="Записать пациента на следующий приём (Google Календарь)">📅</button>' : '');
+  function openSched(what) { if (!SCHV()) { toast('Модуль записи не загружен', 'warn'); return; } closePanel(); togglePop(false); SCHV().open(what ? { what } : null); }
+  // планы лечения пациента — этапами, для «Что делать» → «Из плана»
+  function schedPlans() {
+    try {
+      const pg = PAGE || (PAGE = readPage());
+      return (pg.plans || []).slice(0, 4).map((p) => {
+        const items = (p.treatmentPlanItems || []).filter((it) => it && it.name && (!it.type || it.type === 'service'));
+        const st = (p.treatmentPlanStages || []).slice().sort((a, b) => a.sortOrder - b.sortOrder);
+        const groups = st.map((s, k) => ({ name: s.name || 'Этап ' + (k + 1), items: items.filter((it) => it.stageID === s.id) }));
+        const loose = items.filter((it) => it.stageID == null || !st.some((s) => s.id === it.stageID));
+        if (loose.length) groups.push({ name: st.length ? 'Без этапа' : '', items: loose });
+        return { title: p.title || 'План лечения', stages: groups.map((g) => ({ name: g.name, text: vSummary({ visitItems: g.items }) })).filter((g) => g.text) };
+      }).filter((p) => p.stages.length);
+    } catch (e) { return []; }
+  }
+  function schedInit() {
+    if (!SCHV() || schedInit.done) return; schedInit.done = true;
+    SCHV().init({
+      ctx: () => {
+        const pc = PATV() ? PATV().current() : null, idn = PATV() && PATV().ident ? PATV().ident() : null;
+        const pi = pc && pc.id && idn && String(idn.id) === String(pc.id) ? idn : null;
+        const dc = DOCS() ? DOCS().current() : null, eid = meEid();
+        const doctor = dc && dc.mode === 'doc' ? { eid: dc.doc.eid != null ? String(dc.doc.eid) : eid, name: dc.name } : eid ? { eid: String(eid), name: (VEMP[eid] && VEMP[eid].name) || '' } : null;
+        return { patient: pc && pc.id ? { id: pc.id, full: (pi && pi.full) || pc.full || pc.name, short: pc.name, tel: (pi && pi.tel) || '' } : null, doctor, plans: pc && pc.id ? schedPlans() : [] };
+      },
+      employees: () => {
+        const L = DOCS() && DOCS().list ? DOCS().list() : [], eid = meEid();
+        if (eid && !L.some((d) => d.eid === String(eid))) { const w = VEMP[eid]; if (!w) vDoc({ employeeID: eid }); L.push({ eid: String(eid), name: w ? w.name : 'текущий вход (№ ' + eid + ')' }); }
+        return L;
+      },
+      toast: (m, l) => toast(m, l),
+    });
   }
   let PH_KEY = '';
   function phInit() {
@@ -1224,6 +1264,7 @@
     on('[data-vlist]', () => { VLIST = true; render(); });
     on('[data-vph]', (e) => { e.stopPropagation(); if (!PHV()) return; const k = e.currentTarget.dataset.vph; PHV().openVisit(k === 'cur' ? null : k); });
     on('[data-vback]', () => { VLIST = false; render(); });
+    on('[data-sched]', () => openSched());
     on('[data-vmore]', async () => { const ch = chScope(); if (!ch) return; apply(ch, () => ch.clickLoadMore()); await sleep(1200); render(); });
   }
   function renderSvc(P) {
@@ -1231,7 +1272,7 @@
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = SVCV().render(SVC_API);
     P.innerHTML = '<div class="hd"><div style="font-size:26px">🧾</div><h1>Визит · услуги<small>услуг в визите: ' + S.services.length + ' · v' + ENGINE_VERSION + '</small></h1>' +
-      '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar() + visitBar() + v.body + '</div><div class="ft">' + phFoot() + v.foot + '</div>';
+      '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar() + visitBar() + v.body + '</div><div class="ft">' + phFoot() + schedFoot() + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     P.querySelector('#refresh').onclick = () => { buildInitialState(); render(); toast('Данные страницы перечитаны'); };
     bindViews(P); SVCV().bind(P, SVC_API); bindVisits(P);
@@ -1707,7 +1748,7 @@
   document.addEventListener('keydown', (e) => {
     if (!root) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', Digit6: 'prep', Digit7: 'fview', Digit8: 'photo', KeyD: 'doc', KeyP: 'pat' }[e.code];
+      const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', Digit6: 'prep', Digit7: 'fview', Digit8: 'photo', Digit0: 'sched', KeyD: 'doc', KeyP: 'pat' }[e.code];
       if (k) { e.preventDefault(); if (k === 'toggle') { isOpen ? closePanel() : openPanel(); } else dockAction(k); }
     }
     if (e.key === 'Escape') { if (popOpen) togglePop(false); else if (isOpen) closePanel(); }
@@ -1722,6 +1763,7 @@
       if (!host) { mount(); console.log('[Медзапись] кнопка добавлена'); }
       if (!booted && DOCS()) { booted = true; DOCS().boot({ toast: (m, l) => toast(m, l), refresh: () => { renderDock(); renderPopIfOpen(); }, lock: lockTab }); }
       phInit();
+      schedInit();
       renderDock();
       checkPage();
       preloadPlans();

@@ -391,5 +391,11 @@
   .pnow .av{width:24px;height:24px;border-radius:50%;background:#0f766e;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}
   .pnt{flex:1;min-width:0}
   `;
-  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
+  // поиск для других модулей (окно записи): по ФИО, а если введены только цифры — по телефону
+  async function find(q, signal) {
+    q = String(q || '').trim();
+    if (/^[\d\s()+-]+$/.test(q)) { const d = telDigits(q); return d.length < 3 ? [] : (await query({ telephoneWidthAdditional: d }, signal)).list; }
+    return q.length < 2 ? [] : (await query({ nameLike: q }, signal)).list;
+  }
+  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, find, dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
 })();

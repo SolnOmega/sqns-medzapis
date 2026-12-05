@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.26.1';
+  const ENGINE_VERSION = '1.26.7';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -555,6 +555,37 @@
   .di.doc .av{width:28px;height:28px;margin:0 -2px;border-radius:50%;background:#fff;color:var(--c);display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:800;flex:none}
   .di.doc .cv{font-size:11px;opacity:.85}
   .di.warn{--c:#f59e0b} .di.gray{--c:#94a3b8}
+  .dock-launch{display:none;transform:none;opacity:1;background:linear-gradient(120deg,#edf5ff,#cbdfff);
+    box-shadow:0 6px 20px rgba(30,64,175,.22)}
+  .dock-launch .ic{font-size:21px}
+  .dock[data-layout=launcher]{--launcher-width:min(196px,calc(100vw - 24px));right:0;top:50%;transform:translateY(-50%);gap:0}
+  .dock[data-layout=launcher] .di{width:var(--launcher-width);justify-content:flex-start}
+  .dock[data-layout=launcher] .di.doc span:nth-child(2){overflow:hidden;text-overflow:ellipsis}
+  .dock[data-layout=launcher] .dock-launch{display:flex}
+  .dock[data-layout=launcher] .dock-items{display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-height:0;
+    width:calc(var(--launcher-width) + 16px);overflow:hidden;visibility:hidden;transition:max-height .22s ease,visibility 0s .22s}
+  .dock[data-layout=launcher].expanded .dock-items{max-height:calc(100dvh - 64px);overflow:auto;
+    padding:6px 0 5px 16px;visibility:visible;pointer-events:auto;scrollbar-width:none;transition:max-height .22s ease}
+  .dock[data-layout=launcher].expanded .dock-items .di{transform:none;opacity:1;flex:none}
+  .dock[data-layout=header]{--header-right:clamp(112px,12.5vw,298px);--header-clearance:clamp(440px,33vw,650px);
+    top:45px;right:var(--header-right);width:max-content;max-width:calc(100vw - var(--header-right) - var(--header-clearance))}
+  .dock[data-layout=header] .dock-items{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;width:100%}
+  .dock[data-layout=header] .di{transform:none;opacity:1;border-right:1px solid #9cc0f0;border-radius:11px;
+    height:42px;padding:0 10px;gap:6px;font-size:14px;box-shadow:0 2px 6px #1e40af20;transition:background .15s,filter .15s}
+  .dock[data-layout=header] .di.doc{border-right-color:var(--c)}
+  .dock[data-layout=header] .di .ic{width:20px;font-size:17px}
+  .dock[data-layout=header] .di .av{width:25px;height:25px;margin:0;font-size:10px}
+  .dock[data-layout=header] .di .nd{left:auto;right:4px;top:3px}
+  .dock[data-layout=header] .di.doc span:nth-child(2){max-width:132px;overflow:hidden;text-overflow:ellipsis}
+  @media(max-width:1500px){
+    .dock[data-layout=header]{top:36px;--header-right:clamp(90px,10.5vw,160px)}
+    .dock[data-layout=header] .dock-items{gap:4px}
+    .dock[data-layout=header] .di{height:38px;font-size:13px;padding:0 8px}
+  }
+  @media(max-width:950px){.dock[data-layout=header]{top:76px;--header-right:14px;--header-clearance:72px}}
+  .dock .di:focus-visible{outline:2px solid #315bbb;outline-offset:-2px}
+  .dock[data-layout=side] .dock-items{display:contents}
+  @media(prefers-reduced-motion:reduce){.dock .di,.dock[data-layout=launcher] .dock-items{transition:none}}
   .di .nd{position:absolute;left:6px;top:6px;width:9px;height:9px;border-radius:50%;background:#ef4444;border:2px solid #fff}
   .alrpin{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483000;display:none;gap:6px}
   .alrpin.show{display:flex}
@@ -700,7 +731,6 @@
   .vbb{border:0;border-radius:9px;padding:6px 10px;font-size:12px;font-weight:700;color:#fff;background:linear-gradient(135deg,#0ea5a3,#6366f1);cursor:pointer;white-space:nowrap} .vbb:disabled{opacity:.5}
   .btn.phf{flex:none;background:#1e293b;color:#fff;box-shadow:0 4px 12px rgba(15,23,42,.25)} .btn.phf:hover{background:#0f172a}
   .btn.ic{flex:none;min-width:42px;height:42px;padding:0 10px;font-size:17px;display:inline-flex;align-items:center;justify-content:center;gap:4px} .btn.ic small{font-size:11.5px;font-weight:800}
-  .btn.ic.dk{background:#1e293b;color:#fff} .btn.ic.dk:hover{background:#0f172a}
   .ftsp{flex:1} .ft:has(.ftsp) .pri{flex:none}
   .vlist .he{position:relative} .vph{position:absolute;right:8px;bottom:6px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:8px;font-size:11px;font-weight:700;padding:1px 6px;cursor:pointer} .vph:hover{background:#e0e7ff}
   .hsec{margin-top:9px} .hl{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#6366f1;font-weight:800;margin-bottom:3px}
@@ -717,12 +747,24 @@
     document.body.appendChild(host);
     root = host.attachShadow({ mode: 'open' });
     root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + '</style>' +
-      '<div class="strip" id="strip"></div><div class="alrpin" id="alrpin"></div><div class="dock" id="dock"></div><div class="dpop" id="dpop"></div>' +
+      '<div class="strip" id="strip"></div><div class="alrpin" id="alrpin"></div><div class="dock" id="dock" data-layout="side"><button class="di dock-launch" type="button" aria-expanded="false" aria-controls="dock-items"><span class="ic" aria-hidden="true">☰</span><span>Помощник</span></button><div class="dock-items" id="dock-items"></div></div><div class="dpop" id="dpop"></div>' +
       '<div class="wrap" id="wrap"><div class="shade" id="shade"></div><div class="panel" id="panel"></div></div>' +
       '<div class="toast" id="toast"></div><div class="lock" id="lock"></div>';
     wrap = root.getElementById('wrap');
     root.getElementById('shade').onclick = () => closePanel();
-    root.getElementById('dock').addEventListener('click', (e) => { const b = e.target.closest('[data-dk]'); if (b) { e.stopPropagation(); dockAction(b.dataset.dk); } });
+    root.getElementById('dock').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-dk], .dock-launch');
+      if (!b) return;
+      e.stopPropagation();
+      if (b.classList.contains('dock-launch')) {
+        const open = !dockExpanded;
+        if (popOpen) togglePop(false);
+        expandDock(open);
+      } else {
+        if (b.dataset.dk !== 'doc') expandDock(false);
+        dockAction(b.dataset.dk);
+      }
+    });
     DOCK_HTML = ''; renderDock(); renderPopIfOpen();
   }
   // Открыть панель на нужной вкладке. Без указания: в визите нет услуг → «Услуги», есть → «Медзапись».
@@ -739,7 +781,16 @@
   /* ---- боковые кнопки: врач, Первичный приём, Услуги, Медзапись, План, Печать ---- */
   const DOCS = () => globalThis.SQNSMZ_DOCTORS || null;
   const tplAllowed = (t) => !DOCS() || DOCS().allowedPos(t.position);   // шаблоны дневника по разделам врача
-  let DOCK_HTML = '', popOpen = false;
+  let DOCK_HTML = '', popOpen = false, dockExpanded = false, dockLayout = 'side';
+  function expandDock(open) {
+    dockExpanded = open;
+    const d = root && root.getElementById('dock');
+    if (!d) return;
+    d.classList.toggle('expanded', open);
+    const trigger = d.querySelector('.dock-launch');
+    trigger.setAttribute('aria-expanded', String(open));
+    trigger.firstElementChild.textContent = open ? '×' : '☰';
+  }
   function dockState() {   // красные точки: что ещё не сделано в открытом визите
     const out = { diary: false };
     try {
@@ -765,8 +816,16 @@
     if (PATV()) { const pc = PATV().current();
       pat = pc ? '<button class="di doc pat" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">' + esc(pc.ini) + '</span><span>' + esc(pc.name) + '</span><span class="cv">▾</span></button>'
         : '<button class="di doc pat none" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">?</span><span>Пациент не выбран</span><span class="cv">▾</span></button>'; }
+    const layout = DOCS() && DOCS().dockLayout ? DOCS().dockLayout(cur && cur.doc && cur.doc.dockLayout) : 'side';
+    if (layout !== dockLayout) { dockLayout = layout; expandDock(false); }
     const h = cur && cur.mode === 'login' ? doc : doc + pat + (SCHV() ? it('sched', '📅', 'Запись') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
-    if (h !== DOCK_HTML) { D.innerHTML = h; DOCK_HTML = h; }
+    if (h !== DOCK_HTML) {
+      const items = root.getElementById('dock-items');
+      items.innerHTML = h;
+      DOCK_HTML = h;
+    }
+    if (D.dataset.layout !== layout) D.dataset.layout = layout;
+    if (popOpen) positionDoctorPop();
     D.classList.toggle('pin', popOpen);
     const S2 = root.getElementById('strip');
     if (cur && cur.mode === 'doc') { S2.style.background = cur.doc.color; S2.classList.add('show'); } else S2.classList.remove('show');
@@ -776,9 +835,28 @@
     P.classList.toggle('show', popOpen);
     if (popOpen) {
       P.innerHTML = DOCS().renderPop(); DOCS().bindPop(P);
-      const D = root.getElementById('dock'); D.classList.add('pin');   // окно — слева от раскрытых кнопок
-      setTimeout(() => { const w = Math.max(...[...D.children].map((x) => x.getBoundingClientRect().width), 60); P.style.right = (w + 10) + 'px'; }, 240);
+      positionDoctorPop();
+    } else {
+      P.style.cssText = '';
     }
+  }
+  function positionDoctorPop() {
+    const p = root.getElementById('dpop'), d = root.getElementById('dock');
+    const b = d.querySelector('[data-dk="doc"]');
+    if (!b) return;
+    const r = b.getBoundingClientRect(), width = Math.min(340, innerWidth - 16);
+    const mode = d.dataset.layout;
+    if (mode === 'side') {
+      p.style.cssText = '';
+      const w = Math.max(b.offsetWidth, ...[...root.getElementById('dock-items').children].map((el) => el.offsetWidth));
+      p.style.right = (w + 10) + 'px';
+      return;
+    }
+    const anchor = mode === 'launcher' ? d.querySelector('.dock-launch').getBoundingClientRect() : r;
+    const top = mode === 'header' ? anchor.bottom + 5 : Math.min(anchor.top, innerHeight / 3);
+    const left = Math.min(innerWidth - width - 8, Math.max(8, (mode === 'header' ? anchor.right : anchor.left) - width));
+    Object.assign(p.style, { top: top + 'px', left: left + 'px', right: 'auto', width: width + 'px', maxHeight: Math.max(80, innerHeight - top - 8) + 'px', transition: 'none' });
+    if (mode === 'launcher') expandDock(false);
   }
   function togglePop(v) { popOpen = v == null ? !popOpen : v; if (!popOpen && DOCS()) DOCS().POP.edit = null; renderPopIfOpen(); renderDock(); }
   function dockAction(k) {
@@ -1153,7 +1231,7 @@
     const ch = chScope(), v = ch && ch.selectedVisit; if (!v) return '';
     const pid = patId(); if (pid) PHV().prefetch(pid);
     const n = pid && v.id ? PHV().count(pid, v.id) : null;
-    return '<button class="btn ic dk" data-vph="cur" title="Фото и рентгеновские снимки визита: до / процесс / после">📷' + (n ? '<small>' + n + '</small>' : '') + '</button>';
+    return '<button class="btn sec2 ic" data-vph="cur" title="Фото и рентгеновские снимки визита: до / процесс / после">📷' + (n ? '<small>' + n + '</small>' : '') + '</button>';
   }
   /* ---- запись к врачу (sched.js + мост sqns-gcal-bridge.user.js) ---- */
   const SCHV = () => globalThis.SQNSMZ_SCHED || null;
@@ -1752,11 +1830,18 @@
       const k = { KeyM: 'toggle', Digit1: 'svc', Digit2: 'diary', Digit3: 'plan', Digit4: 'print', Digit5: 'prim', Digit6: 'prep', Digit7: 'fview', Digit8: 'photo', Digit0: 'sched', KeyD: 'doc', KeyP: 'pat' }[e.code];
       if (k) { e.preventDefault(); if (k === 'toggle') { isOpen ? closePanel() : openPanel(); } else dockAction(k); }
     }
-    if (e.key === 'Escape') { if (popOpen) togglePop(false); else if (isOpen) closePanel(); }
+    if (e.key === 'Escape') {
+      if (popOpen) togglePop(false);
+      else if (dockExpanded) { expandDock(false); root.getElementById('dock').querySelector('.dock-launch').focus(); }
+      else if (isOpen) closePanel();
+    }
   }, true);
   console.log('%c[Медзапись] скрипт загружен', 'color:#6366f1;font-weight:bold');
   let booted = false;
-  document.addEventListener('click', () => { if (popOpen) togglePop(false); });   // клик мимо окна врачей закрывает его
+  document.addEventListener('click', (e) => {
+    if (popOpen && !e.composedPath().includes(root.getElementById('dpop'))) togglePop(false);
+    if (dockExpanded && !e.composedPath().includes(root.getElementById('dock'))) expandDock(false);
+  });
   const start = () => {
     try {
       if (!document.body) return;

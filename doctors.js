@@ -221,6 +221,8 @@
   const allowedPos = (pos) => !pos || !POS2F[pos] || allowed(POS2F[pos]);
 
   /* ---------------- всплывающее окно ---------------- */
+  const DOCK_LAYOUTS = [['side', 'Боковые кнопки'], ['header', 'Панель в шапке'], ['launcher', 'Кнопка «Помощник»']];
+  const dockLayout = (v) => DOCK_LAYOUTS.some(([id]) => id === v) ? v : 'side';
   const POP = { edit: null };   // edit: null | 'new' | 'unknown' | id
   const CSS = `
   .dpop{position:fixed;right:200px;top:calc(34% - 6px);transition:right .15s;z-index:2147483001;width:340px;max-height:calc(66vh - 16px);overflow:auto;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:16px;
@@ -239,7 +241,7 @@
   .dp-f{padding:10px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;margin:4px 0}
   .dp-fio{font-size:13.5px;font-weight:800;margin-bottom:2px} .dp-sub{font-size:11.5px;color:#64748b;margin-bottom:8px}
   .dp-l{font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#64748b;margin:10px 0 5px}
-  .dp-f input[type=text]{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:7px 10px;font-size:13.5px;outline:none;background:#fff;color:#0f172a}
+  .dp-f input[type=text],.dp-f select{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:7px 10px;font-size:13.5px;outline:none;background:#fff;color:#0f172a}
   .dp-f input[type=text]:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.15)}
   .dp-cl{display:flex;gap:6px;flex-wrap:wrap}
   .dp-c{width:26px;height:26px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #cbd5e1;cursor:pointer;padding:0}
@@ -271,6 +273,8 @@
       '<div class="dp-l">Подпись на кнопке</div><input type="text" maxlength="30" value="' + esc(d.label || '') + '" placeholder="' + esc(d.short || '') + '" data-dname>' +
       '<div class="dp-l">Должность для подписи</div><input type="text" maxlength="60" value="' + esc(d.pos || '') + '" placeholder="Врач-стоматолог" data-dpos>' +
       '<div class="dp-l">Цвет</div>' + colorsH(d.color) +
+      '<label class="dp-l" for="sqnsmz-dlayout" style="display:block">Расположение панели</label><select id="sqnsmz-dlayout" data-dlayout>' +
+      DOCK_LAYOUTS.map(([key, title]) => '<option value="' + key + '"' + (dockLayout(d.dockLayout) === key ? ' selected' : '') + '>' + title + '</option>').join('') + '</select>' +
       '<div class="dp-l">Что показывать</div><div class="dp-fe">' + FEATURES.map(([k, t]) => '<label><input type="checkbox" data-dfeat="' + k + '"' + (F[k] === false ? '' : ' checked') + '>' + t + '</label>').join('') + '</div>' +
       '<div class="dp-b"><button class="dp-re" data-dre="' + esc(id) + '">Войти заново</button><span class="sp"></span><button class="dp-del" data-ddel="' + esc(id) + '">Убрать из списка</button></div>' +
       '<div class="dp-b" style="margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0"><span class="sp"></span><button class="dp-no" data-dcancel>Отмена</button><button class="dp-ok" data-dsave>Сохранить</button></div></div>';
@@ -312,7 +316,7 @@
       if (id === 'new' || id === 'unknown') { addDoctor(color); return; }
       const nm = f.querySelector('[data-dname]'), ps = f.querySelector('[data-dpos]'), feats = {};
       f.querySelectorAll('[data-dfeat]').forEach((cb) => { feats[cb.dataset.dfeat] = cb.checked; });
-      editDoctor(id, { color, label: nm ? nm.value.trim() : '', pos: ps ? ps.value.trim() : '', features: feats });
+      editDoctor(id, { color, dockLayout: dockLayout(f.querySelector('[data-dlayout]').value), label: nm ? nm.value.trim() : '', pos: ps ? ps.value.trim() : '', features: feats });
     });
     P.querySelectorAll('[data-dname],[data-dpos]').forEach((inp) => inp.addEventListener('keydown', (e) => e.stopPropagation()));
     P.addEventListener('click', (e) => e.stopPropagation());
@@ -322,5 +326,5 @@
   function who(eid) { if (eid == null || eid === '') return null; const d = all().find((x) => String(x.eid) === String(eid)); return d ? { name: label(d), ini: initials(label(d)), color: d.color } : null; }
   // врачи этого ПК: для привязки к календарям записи (sched.js)
   const list = () => all().filter((d) => d && d.eid != null && d.eid !== '').map((d) => ({ eid: String(d.eid), name: label(d), fio: String(d.fio || ''), color: d.color || null }));
-  globalThis.SQNSMZ_DOCTORS = { css: CSS, boot, current, allowed, allowedPos, renderPop, bindPop, POP, who, list, _test: { capture, all, identify, ST } };
+  globalThis.SQNSMZ_DOCTORS = { css: CSS, boot, current, dockLayout, allowed, allowedPos, renderPop, bindPop, POP, who, list, _test: { capture, all, identify, ST } };
 })();

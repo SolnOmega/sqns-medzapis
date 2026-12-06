@@ -651,7 +651,7 @@
       '<div style="margin-top:4px"><button class="lk" data-a="comp">' + (c.comp ? '▴ Скрыть варианты' : '▾ Выбрать из вариантов') + '</button></div>' + (c.comp ? composer() : '');
     if (c.err) h += '<div class="wn bad">' + esc(c.err) + '</div>';
     const can = W.length && s.cal && c.name.trim() && !st.bad && !c.busy;
-    h += '<div class="bt"><button class="b bp" data-a="save"' + (can ? '' : ' disabled') + '>' + (c.busy ? 'Записываю…' : 'Записать') + '</button><button class="b bs" data-a="ticket" title="Печать талона — модуль подключим отдельно">🎫 Талон</button></div>';
+    h += '<div class="bt"><button class="b bp" data-a="save"' + (can ? '' : ' disabled') + '>' + (c.busy ? 'Записываю…' : 'Записать') + '</button><button class="b bs" data-a="ticket" title="Печать талона">🎫 Талон</button></div>';
     if (!c.name.trim()) h += '<div class="ld" style="margin-top:6px">Впишите ФИО пациента.</div>';
     return h;
   }
@@ -715,7 +715,7 @@
       (x.ours ? '<div class="m">' + (UI.info.created ? 'Запись можно перетащить на другое время или день и растянуть за нижний край.' : 'Записано через SQNS — можно перетащить и растянуть.') + '</div>' : '') +
       (hasWeek(x.cal) && !x.allDay && !touchesShift(x.cal, x.s, minOf(x.s), minOf(x.e)) ? '<div class="m">Вне смены в клинике</div>' : '') +
       (UI.info.msg ? '<div class="wn ' + UI.info.msg[0] + '">' + esc(UI.info.msg[1]) + '</div>' : '') +
-      (UI.info.del ? delAsk(x) : '<div class="bt"><button class="b bs" data-a="ticket-ev" title="Печать талона — модуль подключим отдельно">🎫 Талон</button>' +
+      (UI.info.del ? delAsk(x) : '<div class="bt"><button class="b bs" data-a="ticket-ev" title="Печать талона">🎫 Талон</button>' +
         (patOf(x) ? '<button class="b bs" data-a="again" title="Выбрать этого пациента и записать на другое время">➕ Записать ещё</button>' : '') +
         ((resById(x.cal) || {}).write ? '<button class="b bdel" data-a="delask" title="Удалить запись">🗑 Удалить</button>' : '') +
         (UI.info.created ? '<span class="sp"></span><button class="b bp" data-a="iclose" style="flex:none">Готово</button>' : '') + '</div>');
@@ -808,7 +808,7 @@
     if (!SET) SET = { cfg: JSON.parse(JSON.stringify(UI.cfg)), busy: false, msg: '', bad: false };
     const C = SET.cfg, E = (API.employees && API.employees()) || [];
     const dayList = DAYS.filter(([d]) => d !== 0 || C.sun);
-    let h = '<div class="st">';
+    let h = '<div class="st"><button class="b bs" data-a="ticket-settings">Настройки талонов</button>';
     if (UI.cfgLocal) h += '<div class="wn warn">Скрипт в Google — старой версии: настройки сохранятся только на этом компьютере. Обновите его, тогда они будут общими для всех ПК клиники.</div>';
     h += '<div class="sc"><h2>Календари и врачи</h2><table class="stb"><tr><th></th><th>Календарь Google</th><th>Показывать</th><th>Врач в SQNS</th><th>Разделы</th><th>Цвет</th>' + dayList.map(([, n]) => '<th>' + n + '</th>').join('') + '</tr>';
     UI.cals.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru')).forEach((c) => {
@@ -1064,6 +1064,7 @@
     if (k === 'today') { UI.week = monday(new Date()); UI.sel = null; UI.card = null; UI.scrolled = false; loadWeek(false).then(paint); paint(); return; }
     if (k === 'prev' || k === 'next') { UI.week = addDays(UI.week, k === 'prev' ? -7 : 7); UI.info = null; if (UI.sel) { UI.sel.day = addDays(UI.sel.day, k === 'prev' ? -7 : 7); } loadWeek(false).then(paint); paint(); return; }
     if (k === 'reload') { reload(true); return; }
+    if (k === 'ticket-settings') { globalThis.SQNSMZ_TICKET.settings(); return; }
     if (k === 'settings') { SET = null; UI.view = 'settings'; UI.sel = null; UI.card = null; UI.info = null; paint(); return; }
     if (k === 'setcancel') { SET = null; UI.view = 'week'; paint(); return; }
     if (k === 'setsave') { saveSettings(); return; }
@@ -1089,7 +1090,7 @@
     if (k === 'delask' && UI.info) { UI.info.del = true; paint(); return; }
     if (k === 'delno' && UI.info) { UI.info.del = false; paint(); return; }
     if (k === 'delyes' && UI.info) { delEvent(UI.info.ev); return; }
-    if (k === 'ticket-ev' && UI.info) { const x = UI.info.ev; ticket(UI.last && UI.last.id === x.id ? UI.last : { cal: x.cal, calName: (resById(x.cal) || {}).name, s: x.s, e: x.e, title: x.title, patientId: x.patient, existing: true }); return; }
+    if (k === 'ticket-ev' && UI.info) { const x = UI.info.ev; ticket(UI.last && UI.last.id === x.id ? UI.last : { cal: x.cal, calName: (resById(x.cal) || {}).name, s: x.s, e: x.e, title: x.title, patient: (patOf(x) || {}).full, patientId: x.ours ? x.patient : '', existing: true }); return; }
     if (k === 'comp' && c) { c.comp = !c.comp; c.pick = null; paint(); return; }
     if (k === 'pkno' && c) { c.pick = null; paint(); return; }
     if (k === 'pkok' && c && c.pick) { const f = parsePhrase(phrases()[c.pick.tab][c.pick.i]); UI.lastTeeth = c.pick.teeth.slice(); addPart({ t: f.t, teeth: sortT(c.pick.teeth) }, c.pick.tab); c.pick = null; paint(); return; }
@@ -1218,6 +1219,7 @@
     init(api) { API = Object.assign(API, api || {}); },
     open, close, isOpen: () => UI.open,
     status: () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v }),
+    ticketCalendars: resources,
     lastAppointment: () => UI.last || null,
     PROVIDERS,
     _test: { UI, CACHE, geo: () => G, layout, shiftsOf, inShift, partsText, parsePhrase, telDigits, normCfg, suggestEmp, isoLocal, monday, titleOf, addPart, specsOf },

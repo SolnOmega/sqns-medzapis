@@ -43,7 +43,7 @@
   }
   // из ответа берём только то, что показываем
   const lean = (m) => ({
-    id: m.id, ln: String(m.lastname || '').trim(), fn: String(m.firstname || '').trim(), pn: String(m.patronymic || '').trim(),
+    gender: m.gender || m.sex, id: m.id, ln: String(m.lastname || '').trim(), fn: String(m.firstname || '').trim(), pn: String(m.patronymic || '').trim(),
     full: String(m.fullName || m.name || '').trim(), birth: String(m.birthDate || '').trim(), last: m.lastVisitDate ? String(m.lastVisitDate).slice(0, 10) : '',
     tel: String(m.telephoneFormated || m.telephone || '').trim(),
     created: String((m.created_at && m.created_at.date) || (m.createdAt && m.createdAt.date) || '').slice(0, 10),
@@ -110,7 +110,7 @@
         const by = c.birthDay && c.birthMonth && c.birthYear ? String(c.birthDay).padStart(2, '0') + '.' + String(c.birthMonth).padStart(2, '0') + '.' + c.birthYear : '';
         const n = nameOf(c);
         const tel = String(c.telephoneFormated || c.telephone || c.mobilePhone || c.phone || '').trim();
-        return { id: c.id != null ? String(c.id) : null, full: n ? n.full : '', birth: dmy(c.birthDate) || by, card: c.medicalRecord != null ? String(c.medicalRecord).trim() : '', tel };
+        return { fn: c.firstname, pn: c.patronymic, gender: c.gender || c.sex, id: c.id != null ? String(c.id) : null, full: n ? n.full : '', birth: dmy(c.birthDate) || by, card: c.medicalRecord != null ? String(c.medicalRecord).trim() : '', tel };
       };
       const s = cardScope(), f = s && s.getClientInfo();
       if (f && f.id != null && f.id !== '') return pick(f);

@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.26.7';
+  const ENGINE_VERSION = '1.27.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -818,7 +818,7 @@
         : '<button class="di doc pat none" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">?</span><span>Пациент не выбран</span><span class="cv">▾</span></button>'; }
     const layout = DOCS() && DOCS().dockLayout ? DOCS().dockLayout(cur && cur.doc && cur.doc.dockLayout) : 'side';
     if (layout !== dockLayout) { dockLayout = layout; expandDock(false); }
-    const h = cur && cur.mode === 'login' ? doc : doc + pat + (SCHV() ? it('sched', '📅', 'Запись') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    const h = cur && cur.mode === 'login' ? doc : doc + pat + (SCHV() ? it('sched', '📅', 'Запись') : '') + (globalThis.SQNSMZ_TICKET ? it('ticket', '🎫', 'Талон') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) {
       const items = root.getElementById('dock-items');
       items.innerHTML = h;
@@ -862,6 +862,7 @@
   function dockAction(k) {
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
+    if (k === 'ticket') { closePanel(); togglePop(false); globalThis.SQNSMZ_TICKET.open(); return; }
     if (k === 'sched') { openSched(); return; }
     if (k === 'pat') { if (!PATV()) return; if (isOpen && VIEW === 'pat') closePanel(); else { PATV().enter(null); openPanel('pat'); } return; }
     // кнопки, которым нужен пациент: пациента на странице нет — сначала выбрать его, потом откроется нужное

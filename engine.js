@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.27.0';
+  const ENGINE_VERSION = '1.27.1';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -628,7 +628,7 @@
   .svc .nm{flex:1;color:#1e293b}
   .row{display:grid;grid-template-columns:118px 1fr;gap:8px;align-items:center;margin:7px 0}
   .row>label{font-size:12px;color:#475569;font-weight:600}
-  select,input[type=text],input[type=number],textarea{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:7px 9px;font-size:13px;background:#fff;color:#0f172a;outline:none}
+  select,input[type=text],input[type=number],.pr-sg input[type=date],.pr-sg input[type=time],textarea{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:7px 9px;font-size:13px;background:#fff;color:#0f172a;outline:none}
   select:focus,input:focus,textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.15)}
   textarea{min-height:58px;resize:vertical;line-height:1.4}
   .seg{display:flex;flex-wrap:wrap;gap:4px;background:#f1f5f9;padding:3px;border-radius:10px}
@@ -771,12 +771,13 @@
   function openPanel(v) { checkPage(); buildInitialState(); togglePop(false); HVIEW = null; HOPEN = null; HEDIT = null; HK = '';
     if ((v === 'prim' || v === 'fview') && PRIMV()) { VIEW = v; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
     else if (v === 'plan' && PLANV()) VIEW = 'plan';
+    else if (v === 'ticket') VIEW = v;
     else if (v === 'print' && PRINTV()) VIEW = 'print';
     else if (v === 'prep' && PREPV()) VIEW = 'prep';
     else if (v === 'pat' && PATV()) VIEW = 'pat';
     else if (SVCV()) VIEW = v === 'svc' || v === 'diary' ? v : (S.services.length ? 'diary' : 'svc');
     render(); wrap.classList.add('open'); isOpen = true; }
-  function closePanel() { wrap.classList.remove('open'); isOpen = false; }
+  function closePanel() { wrap.classList.remove('open'); isOpen = false; if (VIEW === 'ticket') globalThis.SQNSMZ_TICKET.leave(); }
 
   /* ---- боковые кнопки: врач, Первичный приём, Услуги, Медзапись, План, Печать ---- */
   const DOCS = () => globalThis.SQNSMZ_DOCTORS || null;
@@ -862,7 +863,7 @@
   function dockAction(k) {
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
-    if (k === 'ticket') { closePanel(); togglePop(false); globalThis.SQNSMZ_TICKET.open(); return; }
+    if (k === 'ticket') { if (isOpen && VIEW === 'ticket') closePanel(); else globalThis.SQNSMZ_TICKET.open(); return; }
     if (k === 'sched') { openSched(); return; }
     if (k === 'pat') { if (!PATV()) return; if (isOpen && VIEW === 'pat') closePanel(); else { PATV().enter(null); openPanel('pat'); } return; }
     // кнопки, которым нужен пациент: пациента на странице нет — сначала выбрать его, потом откроется нужное
@@ -1065,13 +1066,14 @@
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }
   // вкладка «Печать» (print.js): документы пациента и настройки печати
-  function renderPrint(P) {
+  function renderPrint(P, ticket = false) {
+    if (ticket && globalThis.SQNSMZ_TICKET.isMounted(P)) return;
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
-    const v = PRINTV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">🖨️</div><h1>Печать<small>документы пациента · v' + ENGINE_VERSION + '</small></h1>' +
+    const v = ticket ? {body:'',foot:''} : PRINTV().render(SVC_API);
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : '🖨️') + '</div><h1>' + (ticket ? 'Талоны<small>следующий визит' : 'Печать<small>документы пациента') + ' · v' + ENGINE_VERSION + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
-    PRINTV().bind(P, SVC_API);
+    if (ticket) globalThis.SQNSMZ_TICKET.mount(P); else PRINTV().bind(P, SVC_API);
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }
   // вкладка «План» (plan.js): план лечения из сценариев «Услуг»
@@ -1567,6 +1569,7 @@
     if (VIEW === 'prep' && PREPV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); renderPrep(P); return; }
     if (VIEW === 'plan' && PLANV()) { renderPlan(P); return; }
     if (VIEW !== 'print' && PRINTV()) PRINTV().leave();
+    if (VIEW === 'ticket') { if (PLANV()) PLANV().leave(); renderPrint(P,true); return; }
     if (VIEW === 'print' && PRINTV()) { if (PLANV()) PLANV().leave(); renderPrint(P); return; }
     if (PLANV()) PLANV().leave();   // из «Плана» в «Услуги» / «Медзапись»: вернуть состояние вкладки «Услуги»
     if (VIEW === 'svc' && SVCV()) { renderSvc(P); return; }
@@ -1850,6 +1853,7 @@
       if (!host) { mount(); console.log('[Медзапись] кнопка добавлена'); }
       if (!booted && DOCS()) { booted = true; DOCS().boot({ toast: (m, l) => toast(m, l), refresh: () => { renderDock(); renderPopIfOpen(); }, lock: lockTab }); }
       phInit();
+      globalThis.SQNSMZ_TICKET?.init(() => openPanel('ticket'), closePanel);
       schedInit();
       renderDock();
       checkPage();

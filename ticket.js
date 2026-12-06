@@ -5,6 +5,13 @@
   const read = (k) => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } };
   const clean = s => String(s || '').trim().replace(/\s+/g, ' ');
   const patients = () => globalThis.SQNSMZ_PATIENTS;
+  let loading;
+  function refreshCalendars() {
+    if(!loading) loading=globalThis.SQNSMZ_SCHED.loadTicketCalendars().then(items=>{
+      localStorage.setItem('sqnsmz.ticket.calendars',JSON.stringify({items:items.map(({id,name,emp})=>({id,name,emp}))}));
+    }).finally(()=>{loading=null;});
+    return loading;
+  }
   function doctors() {
     const list = globalThis.SQNSMZ_DOCTORS.list();
     const live = globalThis.SQNSMZ_SCHED?.ticketCalendars() || [];
@@ -34,37 +41,51 @@
       if (!value) return;
       rows.push({value, size, weight:bold ? 700 : 400});
     }
-    add(greeting(patient),23,false);
-    add('Ваш следующий визит',25,true);
-    add(date.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}),24,false);
-    add(date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),58,true);
-    if (doctor && visible(cfg,doctor)) add('Врач: '+doctor.name,23,false);
-    add(contacts(cfg),22,false);
-    const note = clean(cfg.note);
-    if (note) {
-      ctx.font = '20px Arial';
-      let line = '';
-      for (const word of note.split(' ')) {
-        if (line && ctx.measureText(line+' '+word).width > 408) { add(line,20,false); line = ''; }
-        line = clean(line+' '+word);
-      }
-      add(line,20,false);
+    add(greeting(patient),28,false);
+    add('Ваш следующий визит',30,false);
+    const weekday = date.toLocaleDateString('ru-RU',{weekday:'long'});
+    add(weekday[0].toUpperCase()+weekday.slice(1),46,true);
+    add(date.toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}).replace(/\s*г\.$/,''),50,true);
+    add(date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),84,true);
+    if (doctor && visible(cfg,doctor)) add('Врач: '+doctor.name,29,false);
+    add(contacts(cfg),26,false);
+    let line = '';
+    ctx.font = '22px Arial';
+    for (const word of clean(cfg.note).split(' ')) {
+      if (line && ctx.measureText(line+' '+word).width > 408) { add(line,22,false); line = ''; }
+      line = clean(line+' '+word);
     }
-    for (const row of rows) {
-      do {
-        ctx.font = row.weight+' '+row.size+'px Arial';
-        if (ctx.measureText(row.value).width <= 408) break;
-        row.size--;
-      } while (row.size >= 16);
-      if (row.size < 16) throw Error('Строка не помещается на этикетке: '+row.value);
+    add(line,22,false);
+    // Fit ink bounds, including descenders. A width-limited row leaves height for the others.
+    function layout(scale) {
+      const dateRows=rows.filter(r=>r.weight===700 && r.size!==84);
+      ctx.font='700 100px Arial';
+      const dateLimit=Math.min(...dateRows.map(r=>Math.floor(40800/ctx.measureText(r.value).width)));
+      return rows.map(r => {
+        let size = Math.max(16,Math.min(Math.round(r.size*scale),r.weight===400 ? Math.floor(dateLimit*0.72) : r.size===84 ? Math.round(dateLimit*1.8) : dateLimit)), m;
+        while (true) {
+          ctx.font = r.weight+' '+size+'px Arial';
+          m = ctx.measureText(r.value);
+          if (Math.max(m.width,m.actualBoundingBoxLeft+m.actualBoundingBoxRight)<=408) break;
+          if (--size<16) throw Error('Строка не помещается на этикетке: '+r.value);
+        }
+        return {value:r.value,font:ctx.font,top:m.actualBoundingBoxAscent,bottom:m.actualBoundingBoxDescent};
+      });
     }
-    const height = rows.reduce((n,r) => n+r.size+4,0);
-    if (height > 272) throw Error('Сократите завершающий текст, чтобы он поместился на этикетке.');
-    let y = (272-height)/2;
-    for (const r of rows) {
-      ctx.font = r.weight+' '+r.size+'px Arial';
-      ctx.fillText(r.value,208,y+(r.size+4)/2);
-      y += r.size+4;
+    const gap = 6;
+    const height = arr => arr.reduce((n,r)=>n+r.top+r.bottom,0)+(arr.length-1)*gap;
+    ctx.textBaseline='alphabetic';
+    let lo=0, hi=4, fitted=layout(0);
+    if (height(fitted)>268) throw Error('Сократите завершающий текст.');
+    for(let i=0;i<12;i++){
+      const mid=(lo+hi)/2, trial=layout(mid);
+      if(height(trial)<=268){lo=mid; fitted=trial;} else hi=mid;
+    }
+    let y=(272-height(fitted))/2;
+    for(const r of fitted){
+      ctx.font=r.font;
+      ctx.fillText(r.value,208,y+r.top);
+      y+=r.top+r.bottom+gap;
     }
     const rgba = ctx.getImageData(0,0,416,272).data;
     const bits = new Uint8Array(14144);
@@ -95,30 +116,50 @@
       bridge.print(raster(date,patient,doctor,read(key)));
     } catch (e) { alert(e.message); } finally { pending = false; }
   }
-  function dialog(title) {
-    const host = document.createElement('div');
-    document.body.append(host);
-    const root = host.attachShadow({mode:'open'});
-    root.innerHTML = '<style>dialog{font:14px Arial,sans-serif;color:#0f172a;width:min(365px,80vw);border:1px solid #cbd5e1;border-radius:16px;padding:18px;box-shadow:0 12px 40px #0f172a33;max-height:80vh}dialog::backdrop{background:#0f172a50}header,.actions{display:flex;align-items:center;justify-content:space-between;gap:6px}header{font-weight:700;font-size:17px;margin-bottom:12px}label{display:block;color:#475569;margin:9px 0 3px}input,select,button{box-sizing:border-box;font:inherit;border:1px solid #cbd5e1;border-radius:9px;padding:7px;background:white;color:#0f172a}input:not([type=checkbox]),select{width:100%}button{cursor:pointer;background:#f1f5f9}.actions{margin-top:9px}.main{background:#4f46e5;color:white}output{color:#991b1b}.results button{display:block;width:100%;text-align:left}</style><dialog><header><span></span><button aria-label="Закрыть">×</button></header><main></main></dialog>';
-    const d = root.querySelector('dialog');
-    d.querySelector('span').textContent = title;
-    d.querySelector('button').onclick = () => d.close();
-    d.onclose = () => host.remove();
-    d.showModal();
-    return {d, body:d.querySelector('main')};
+  let showPanel, closePanel, page, manual, resume;
+  function screen(html,footer) {
+    const body=document.createElement('div'), foot=document.createElement('div');
+    body.innerHTML=html; foot.innerHTML=footer; foot.style.display='contents';
+    return {body,foot};
   }
-  function settings() {
-    const {d,body} = dialog('Настройки талонов');
-    const cfg = read(key);
-    body.innerHTML = '<b>Печатать ФИО врача</b><div id="docs"></div><label><input id="on" type="checkbox"> Печатать контакты</label><label>Телефон<input id="phone" maxlength="24"></label><label>Второй телефон или Telegram<input id="extra" maxlength="24"></label><label>Завершающий текст<input id="note" maxlength="75"></label><label>Логотип талонов<input id="image" type="file" accept="image/png,image/jpeg"></label><span id="logo"></span> <button id="inherit">Из настроек печати</button><output></output><div class="actions"><button class="main">Сохранить</button></div>';
+  function mount(panel) {
+    if (!page) return;
+    panel.querySelector('.body').append(page.body);
+    panel.querySelector('.ft').append(page.foot);
+  }
+  function leave() {
+    page=null; manual=null;
+    const back=resume; resume=null; if(back) back();
+  }
+  function back() {
+    if(resume) {closePanel();return;}
+    page=manual; showPanel();
+  }
+  const row=(label,input)=>'<div class="pr-sg"><label>'+label+'</label><div>'+input+'</div></div>';
+  const section=(title,html)=>'<div class="sec"><h2>'+title+'</h2><div class="card">'+html+'</div></div>';
+  function settings(onReturn) {
+    if(typeof onReturn==='function') resume=onReturn;
+    const cfg=read(key);
+    page=screen('<div class="sec"><button class="link" id="back">← Назад</button></div>'+
+      section('Печатать ФИО врача','<div id="docs"></div><div class="hint" id="status"></div>')+
+      section('Контакты','<label><input id="on" type="checkbox"> Печатать контакты</label>'+row('Телефон','<input type="text" id="phone" maxlength="24">')+row('Дополнительно','<input type="text" id="extra" maxlength="24" placeholder="Второй номер или Telegram">'))+
+      section('Завершающая строка','<input type="text" id="note" maxlength="75">')+
+      section('Логотип','<div class="pr-logo"><div class="pr-lb" id="preview"></div><div><button class="pr-btn" id="upload">Загрузить…</button> <button class="link" id="inherit">Из настроек печати</button><input hidden id="image" type="file" accept="image/png,image/jpeg"><div class="hint" id="logo"></div></div></div>')+
+      '<output role="alert"></output>','<span style="flex:1"></span><button class="btn pri main" style="flex:none">Сохранить</button>');
+    const {body,foot}=page;
+    body.querySelector('#back').onclick=back;
+    body.querySelector('#upload').onclick=()=>body.querySelector('#image').click();
     const get = id=>body.querySelector('#'+id);
     let logo = cfg.logo || '';
-    const describe = () => {get('logo').textContent = logo ? 'Выбран отдельный логотип' : read('sqnsmz.print').logo ? 'Используется логотип печати' : 'Логотип не задан';};
+    const describe = () => {
+      const src=logo || read('sqnsmz.print').logo;
+      get('preview').replaceChildren(); if(src){const img=new Image();img.src=src;get('preview').append(img);} else get('preview').textContent='логотип';
+      get('logo').textContent = logo ? 'Выбран отдельный логотип' : read('sqnsmz.print').logo ? 'Используется логотип печати' : 'Логотип не задан';};
     describe();
     get('inherit').onclick=()=>{logo='';get('image').value='';describe();};
     get('image').onchange=async()=>{
       const file=get('image').files[0]; if(!file) return;
-      const save=body.querySelector('button.main'); save.disabled=true;
+      const save=foot.querySelector('button.main'); save.disabled=true;
       try {
         const image=await createImageBitmap(file), canvas=document.createElement('canvas');
         const ratio=Math.min(1,400/Math.max(image.width,image.height));
@@ -128,15 +169,21 @@
       } catch {body.querySelector('output').textContent='Не удалось прочитать изображение';}
       finally {save.disabled=false;}
     };
-    const rows = doctors();
-    for (const doc of rows) {
+    const edits=new Map();
+    function drawDocs() {
+    get('docs').replaceChildren();
+    for (const doc of doctors()) {
       const label = document.createElement('label'), box = document.createElement('input');
-      box.type='checkbox'; box.checked=visible(cfg,doc); box.dataset.key=doc.key;
+      box.type='checkbox'; box.checked=edits.get(doc.key) ?? edits.get('doc:'+doc.eid) ?? visible(cfg,doc); box.onchange=()=>edits.set(doc.key,box.checked);label.style.display='block'; box.dataset.key=doc.key;
       label.append(box,' '+doc.name); get('docs').append(label);
     }
+    }
+    drawDocs();
+    get('status').textContent='Обновляем список календарей…';
+    refreshCalendars().then(()=>{drawDocs();get('status').textContent='';},()=>{get('status').textContent='Календарь недоступен. Показаны сохранённые календари и врачи этого ПК.';});
     get('on').checked=!!cfg.phoneOn;
     for (const k of ['phone','extra','note']) get(k).value=cfg[k] || '';
-    body.querySelector('button.main').onclick=()=>{
+    foot.querySelector('button.main').onclick=()=>{
       try {
         const next={...cfg,logo,show:{...cfg.show},phoneOn:get('on').checked};
         for (const k of ['phone','extra','note']) next[k]=clean(get(k).value);
@@ -144,14 +191,18 @@
         const ctx=document.createElement('canvas').getContext('2d'); ctx.font='20px Arial';
         if (ctx.measureText(contacts({...next,phoneOn:true})).width>408) throw Error('Сократите дополнительный контакт: строка слишком широкая.');
         raster(new Date(),{fn:'Имя',pn:'Отчество'},{key:'sample',name:'Фамилия Имя Отчество'},next);
-        localStorage.setItem(key,JSON.stringify(next)); d.close();
+        localStorage.setItem(key,JSON.stringify(next)); back();
       } catch(e) { body.querySelector('output').textContent=e.message; }
     };
+    showPanel();
   }
+
   function open() {
-    const {d,body}=dialog('Печать талона');
-    body.innerHTML='<label>Пациент<input id="patient" placeholder="Поиск по ФИО или телефону" autocomplete="off"></label><button id="clear">Без пациента</button><div class="results"></div><label>Врач<select><option value="">Без врача</option></select></label><label>Дата<input type="date" required></label><div class="actions"><button id="today">Сегодня</button><button id="tomorrow">Завтра</button></div><label>Время<input type="time" required></label><div class="actions"><button id="settings">Настройки</button><button class="main">Печать</button></div>';
-    const q=s=>body.querySelector(s), field=q('#patient'), results=q('.results'), day=q('[type=date]'), time=q('[type=time]');
+    manual=page=screen(section('Пациент', '<input type="text" id="patient" placeholder="Поиск по ФИО или телефону" autocomplete="off"><button class="link" id="clear">Без пациента</button><div class="plist results"></div>')+
+      section('Следующий визит',row('Врач','<select><option value="">Без врача</option></select>')+row('Дата','<input type="date" required> <button class="link" id="today">Сегодня</button> <button class="link" id="tomorrow">Завтра</button>')+row('Время','<input type="time" required>')),
+      '<button class="btn sec2" id="settings">⚙ Настройки талонов</button><span style="flex:1"></span><button class="btn pri main" style="flex:none">Печать</button>');
+    const {body,foot}=page;
+    const q=s=>body.querySelector(s)||foot.querySelector(s), field=q('#patient'), results=q('.results'), day=q('[type=date]'), time=q('[type=time]');
     let selected=patients().ident(), seq=0, timer;
     field.value=selected?.full || '';
     q('#clear').onclick=()=>{seq++; clearTimeout(timer); selected=null; field.value=''; results.replaceChildren(); field.focus();};
@@ -162,27 +213,35 @@
       timer=setTimeout(async()=>{
         try {
           const list=await patients().find(term);
-          if(n!==seq || !d.open) return;
+          if(n!==seq || manual?.body!==body) return;
           for(const p of list) {
             const b=document.createElement('button'), name=clean([p.ln,p.fn,p.pn].join(' ')) || p.full;
-            b.textContent=[name,p.birth].filter(Boolean).join(' · ');
+            b.className='prow'; b.textContent=[name,p.birth].filter(Boolean).join(' · ');
             b.onclick=()=>{selected=p; field.value=name; results.replaceChildren();}; results.append(b);
           }
           if(!list.length) results.textContent='Пациент не найден';
         } catch { if(n===seq) results.textContent='Не удалось загрузить список пациентов'; }
       },200);
     };
-    const rows=doctors(), active=globalThis.SQNSMZ_DOCTORS.current()?.doc?.eid;
+    let rows=doctors(); const active=globalThis.SQNSMZ_DOCTORS.current()?.doc?.eid;
     for(const doc of rows) q('select').add(new Option(doc.name,doc.key));
     q('select').value=rows.find(r=>r.eid===String(active))?.key || '';
+    let userChoice=false; q('select').onchange=()=>{userChoice=true;};
+    refreshCalendars().then(()=>{
+      const select=q('select'), prev=rows.find(r=>r.key===select.value);
+      rows=doctors(); select.replaceChildren(new Option('Без врача',''));
+      for(const doc of rows) select.add(new Option(doc.name,doc.key));
+      select.value=rows.find(r=>r.key===prev?.key)?.key || rows.find(r=>r.eid && r.eid===(prev?.eid || (!userChoice && String(active))))?.key || '';
+    }).catch(()=>{});
     function setDay(offset) {const dt=new Date(); dt.setDate(dt.getDate()+offset); day.value=[dt.getFullYear(),String(dt.getMonth()+1).padStart(2,'0'),String(dt.getDate()).padStart(2,'0')].join('-');}
     setDay(0); q('#today').onclick=()=>setDay(0); q('#tomorrow').onclick=()=>setDay(1);
-    q('#settings').onclick=settings;
+    q('#settings').onclick=()=>{settings();};
     q('.main').onclick=()=>{
       if(!day.reportValidity() || !time.reportValidity()) return;
       if(field.value.trim() && !selected) {field.setCustomValidity('Выберите пациента из списка или нажмите «Без пациента».'); field.reportValidity();field.setCustomValidity('');return;}
       print({s:day.value+'T'+time.value,selected,doctor:rows.find(r=>r.key===q('select').value)});
     };
+    showPanel();
   }
-  globalThis.SQNSMZ_TICKET={open,settings,print};
+  globalThis.SQNSMZ_TICKET={open,settings,print,mount,leave,isMounted:panel=>!!page && panel.contains(page.body),init(show,close){showPanel=show;closePanel=close;}};
 })();

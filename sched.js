@@ -224,8 +224,9 @@
     if (/\./.test(n)) return n;
     const w = n.split(' '); return w[0] + (w.length > 1 ? ' ' + w.slice(1, 3).map((y) => y[0].toUpperCase() + '.').join(' ') : '');
   }
-  function resources() {
-    return UI.cals.filter((c) => !calCfg(c.id).hide).map((c) => { const k = calCfg(c.id), en = empName(k.emp);
+  function resources(cals = UI.cals, cfg = UI.cfg) {
+    const config = id => cfg.cals[id] || {};
+    return cals.filter((c) => !config(c.id).hide).map((c) => { const k = config(c.id), en = empName(k.emp);
       return Object.assign({}, c, { gname: c.name, name: en || c.name, gcolor: c.color, color: gHex(k.color) || c.color, emp: k.emp || '', specs: specsOf(k), scol: k.scol || {} }); })
       .sort((a, b) => (!a.emp - !b.emp) || a.name.localeCompare(b.name, 'ru'));
   }
@@ -1064,7 +1065,10 @@
     if (k === 'today') { UI.week = monday(new Date()); UI.sel = null; UI.card = null; UI.scrolled = false; loadWeek(false).then(paint); paint(); return; }
     if (k === 'prev' || k === 'next') { UI.week = addDays(UI.week, k === 'prev' ? -7 : 7); UI.info = null; if (UI.sel) { UI.sel.day = addDays(UI.sel.day, k === 'prev' ? -7 : 7); } loadWeek(false).then(paint); paint(); return; }
     if (k === 'reload') { reload(true); return; }
-    if (k === 'ticket-settings') { globalThis.SQNSMZ_TICKET.settings(); return; }
+    if (k === 'ticket-settings') { const overlay = R.getElementById('root');
+      UI.open = false; overlay.style.display = 'none';
+      globalThis.SQNSMZ_TICKET.settings(() => { UI.open = true; overlay.style.display = ''; });
+      return; }
     if (k === 'settings') { SET = null; UI.view = 'settings'; UI.sel = null; UI.card = null; UI.info = null; paint(); return; }
     if (k === 'setcancel') { SET = null; UI.view = 'week'; paint(); return; }
     if (k === 'setsave') { saveSettings(); return; }
@@ -1220,6 +1224,13 @@
     open, close, isOpen: () => UI.open,
     status: () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v }),
     ticketCalendars: resources,
+    async loadTicketCalendars() {
+      if (UI.cals.length) return resources();
+      const status = await PRV().status();
+      if (!status.configured) throw Error('Нет связи с календарями');
+      const b = await PRV().boot();
+      return resources(b.cals, normCfg(b.cfg.ok ? b.cfg.data : ls.get('cfg', null)));
+    },
     lastAppointment: () => UI.last || null,
     PROVIDERS,
     _test: { UI, CACHE, geo: () => G, layout, shiftsOf, inShift, partsText, parsePhrase, telDigits, normCfg, suggestEmp, isoLocal, monday, titleOf, addPart, specsOf },

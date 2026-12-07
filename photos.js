@@ -328,8 +328,8 @@
         }
       }
     } catch (e) { /* */ }
-    const raw = I.dto || I.dt || '', m = /^(\d{4}):(\d\d):(\d\d)[ T](\d\d):(\d\d)/.exec(raw);
-    return { orient: I.orient || 1, shot: m ? m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] : null };
+    const raw = I.dto || I.dt || '', m = /^(\d{4}):(\d\d):(\d\d)[ T](\d\d):(\d\d)(?::(\d\d))?/.exec(raw);
+    return { orient: I.orient || 1, shot: m ? m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + (m[6] ? ':' + m[6] : '') : null };
   }
   // все полные JPEG внутри файла (RAW хранит готовый JPEG от камеры) — по маркерам, с длинами сегментов
   function jpegsIn(u) {
@@ -898,7 +898,7 @@
     let L = live(d.photos).filter((x) => x.caseId === p.caseId);
     if (UI.mode === 'visit') L = L.filter((x) => String(x.visitId) === String(p.visitId));
     const so = { before: 0, process: 1, after: 2 };
-    return L.sort((a, b) => (a.date || '').localeCompare(b.date || '') || so[a.section] - so[b.section] || (a.added || 0) - (b.added || 0));
+    return L.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (so[a.section] ?? 3) - (so[b.section] ?? 3) || captureOrder(a, b));
   }
   function lbHtml() {
     const L = lbList(), i = L.findIndex((x) => x.id === UI.lb), p = L[i]; if (!p) return '';
@@ -1096,6 +1096,11 @@
       md.addEventListener('drop', (e) => { e.preventDefault(); const f = [...(e.dataTransfer.files || [])]; if (!f.length) return; if (UI.mode === 'add' || UI.mode === 'visit') mini('Перетащите фото в нужный раздел: до / процесс / после'); else mini('Чтобы добавить фото — «＋ Фото вне визита» или «＋ Добавить фото» в случае'); });
     }
   }
+  const frameNames = new Intl.Collator(undefined, { numeric: true });
+  function captureOrder(a, b) {
+    const time = p => Date.parse(p.shot) || Number(p.added) || 0;
+    return time(a) - time(b) || frameNames.compare(a.name || '', b.name || '') || (a.added || 0) - (b.added || 0);
+  }
   async function historyPhotos(host, pid, vid) {
     if (!ready() || !pid || !vid) return;
     let index;
@@ -1117,14 +1122,14 @@
     for (const [section, label] of groups) {
       const items = photos.filter(p => (Object.hasOwn(SECT_L, p.section) ? p.section : '') === section);
       if (!items.length) continue;
-      const time = p => (!section && Date.parse(p.shot)) || Number(p.added) || 0;
-      items.sort((a, b) => time(a) - time(b));
+      items.sort(captureOrder);
       const heading = document.createElement('div');
       heading.className = 'hl';
       heading.textContent = label;
       const grid = document.createElement('div');
       grid.className = 'hphotos';
-      host.append(heading, grid);
+      if (section || items.length < photos.length) host.append(heading);
+      host.append(grid);
       for (const photo of items) {
         const button = document.createElement('button');
         const kind = isRg(photo) ? 'Рентген' : 'Фото';

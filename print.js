@@ -219,19 +219,18 @@
     const services = new Map();
     for (const group of groups) for (const row of group.rows) {
       const key = row.serviceID ? 'id:' + row.serviceID : 'name:' + row.name;
-      if (!services.has(key)) services.set(key, { name: row.name, teeth: new Set(), qty: 0, prov: 0, sum: 0, full: 0, prices: new Set(), discounts: new Set() });
+      if (!services.has(key)) services.set(key, { name: row.name, qty: 0, prov: 0, sum: 0, full: 0, prices: new Set(), discounts: new Set() });
       const entry = services.get(key);
-      row.teeth.forEach(t => entry.teeth.add(t));
       for (const field of ['qty', 'prov', 'sum', 'full']) entry[field] += row[field];
       entry.prices.add(row.price);
       entry.discounts.add(row.disc);
     }
-    return Array.from(services.values(), entry => ({ ...entry, teeth: [...entry.teeth].sort(),
+    return Array.from(services.values(), entry => ({ ...entry,
       price: entry.prices.size === 1 ? [...entry.prices][0] : null,
       disc: entry.discounts.size === 1 ? [...entry.discounts][0] : null }));
   }
   function planHtml(D, pt, s, FF, short) {
-    const nonU = !D.uniform, showT = D.teeth;
+    const nonU = !D.uniform, showT = !short && D.teeth;
     const cols = '<colgroup><col>' + (showT ? '<col style="width:21mm">' : '') + '<col style="width:13mm"><col style="width:17mm">' + (nonU ? '<col style="width:15mm">' : '') + '<col style="width:25mm"></colgroup>';
     const head = '<tr><th>Услуга</th>' + (showT ? '<th>Зубы</th>' : '') + '<th class="c">Кол-во</th><th class="r">Цена</th>' + (nonU ? '<th class="r">Скидка</th>' : '') + '<th class="r">Сумма</th></tr>';
     const span = 3 + (showT ? 1 : 0) + (nonU ? 1 : 0);
@@ -346,10 +345,10 @@
   }
   // печать плана: план открывается в SQNS (если ещё не открыт), данные — из формы плана
   // withF — «Распечатать с формулой»: формула сейчас и после лечения (по рецепту плана) над этапами
-  async function printPlan(p, API, mode) {
+  async function printPlan(p, API, mode, loading) {
     const P = PLANV(); if (!P || !P.sq) { API.toast('Модуль плана не загружен', 'bad'); return; }
     try {
-      const f = await P.sq.loadSqnsPlan(p);
+      const f = await (loading || P.sq.loadSqnsPlan(p));
       const short = mode === 'short';
       const D = planData(f, short);
       if (!D.groups.some((g) => g.rows.length)) { API.toast('В плане нет услуг', 'warn'); return; }

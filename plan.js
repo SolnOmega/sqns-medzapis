@@ -493,32 +493,25 @@
     }
     return false;
   }
-  function openPlan(API, p) {
-    const keep = PS.client, sp = splitComment(p.comment), R = sp.recipe;
-    // план собран здесь: этапы видны сразу по рецепту из списка планов, сверка с SQNS — в фоне
-    if (R && Array.isArray(R.stages) && R.stages.length) {
-      const me = PS = Object.assign(blank(), { view: 'build', client: keep, planId: p.id, title: p.title || '', titleTouched: true, userComment: sp.user, applied: !!+p.applied, fixed: !!p.fixedPriceItems, hadRecipe: true, verifying: true,
-        stages: R.stages.map((r) => (r.ro ? { saved: true, ro: true, name: r.name || 'Этап', nameTouched: true, after: r.after || '', blocks: [], items: [] }
-          : { saved: true, name: r.name || '', nameTouched: !!r.nameTouched, after: r.after || '', fp: r.fp, blocks: (r.blocks || []).map((o) => E.stateFrom(o)) })),
-        base: baseFormula(API) });
-      ACT = null; API.rerender();
-      (async () => {
-        try {
-          const f = await loadSqnsPlan(p);
-          if (PS !== me) return;
-          const sp2 = splitComment(f.comment);
-          Object.assign(me, { stages: stagesFromSqns(f, sp2.recipe), userComment: sp2.user, title: f.title || me.title, applied: !!f.applied, fixed: me.fixedTouched ? me.fixed : !!f.fixedPriceItems, hadRecipe: !!sp2.recipe, sqTot: totOf(f) }, discOf(f));
-          if (me.peek != null && me.peek >= me.stages.length) me.peek = null;
-        } catch (e) { if (PS === me) me.error = String((e && e.message) || e); }
-        if (PS === me) { me.verifying = false; API.rerender(); }
-      })();
-      return;
+  async function openPlan(API, p) {
+    const me = PS = Object.assign(blank(), { view: 'build', client: PS.client, planId: p.id, title: p.title || '', verifying: true });
+    ACT = null;
+    me.loading = loadSqnsPlan(p);
+    API.rerender();
+    try {
+      const f = await me.loading;
+      if (PS !== me) return;
+      const sp = splitComment(f.comment);
+      Object.assign(me, { title: f.title || me.title, titleTouched: true, userComment: sp.user, applied: !!f.applied,
+        fixed: !!f.fixedPriceItems, stages: stagesFromSqns(f, sp.recipe), base: baseFormula(API),
+        hadRecipe: !!sp.recipe, sqTot: totOf(f) }, discOf(f));
+    } catch (e) {
+      if (PS === me) { me.view = 'list'; me.error = String((e && e.message) || e); }
+    } finally {
+      me.verifying = false;
+      me.loading = null;
+      if (PS === me) API.rerender();
     }
-    return run(API, async () => {
-      const f = await loadSqnsPlan(p), sp2 = splitComment(f.comment);
-      PS = Object.assign(blank(), { view: 'build', client: keep, planId: f.id, title: f.title || '', titleTouched: true, userComment: sp2.user, applied: !!f.applied, fixed: !!f.fixedPriceItems, stages: stagesFromSqns(f, sp2.recipe), base: baseFormula(API), hadRecipe: !!sp2.recipe, sqTot: totOf(f) }, discOf(f));
-      ACT = null;
-    });
   }
   // формула пациента — облегчённая копия: только какие состояния активны (полная формула SQNS тяжёлая)
   function baseFormula(API) {
@@ -650,7 +643,16 @@
     if (PS.error) h += '<div class="sec"><div class="iss"><div class="bad">⛔ ' + esc(PS.error) + '</div></div></div>';
     return { body: h, foot: '' };
   }
+  function planPrintButtons() {
+    const printer = globalThis.SQNSMZ_PRINT, doctors = globalThis.SQNSMZ_DOCTORS;
+    return PS.planId && printer && (!doctors || doctors.allowed('print')) ? printer.planPrintButtons(null, PS.busy || PS.printing) : '';
+  }
   function renderBuild(API) {
+    if (PS.verifying) return {
+      body: '<div class="sec"><button class="link" data-pl="back"' + (PS.printing ? ' disabled' : '') + '>← Все планы</button></div>' +
+        '<div class="sec"><h2>' + esc(PS.title) + '</h2><div class="hint">Загружаю план из SQNS…</div></div>',
+      foot: planPrintButtons()
+    };
     // движок мог заменить состояние редактируемого блока (выбор другого шаблона) — забираем его
     if (ACT && SET && SET.si === ACT.si && SET.bi === ACT.bi && E.inPlan()) {
       const s = PS.stages[ACT.si], cur = E.getState();
@@ -658,13 +660,12 @@
     }
     SET = null;
     const calcs = PS.stages.map((s, i) => (s.ro ? null : calcStage(i, laterRender)));
-    const openSi = PS.stages.findIndex((s) => s.open), B = PS.busy || PS.verifying, ch = chain();
-    let h = '<div class="sec"><button class="link" data-pl="back"' + (PS.busy || openSi >= 0 ? ' disabled' : '') + '>← Все планы</button></div>';
+    const openSi = PS.stages.findIndex((s) => s.open), B = PS.busy || PS.printing || PS.verifying, ch = chain();
+    let h = '<div class="sec"><button class="link" data-pl="back"' + (PS.busy || PS.printing || openSi >= 0 ? ' disabled' : '') + '>← Все планы</button></div>';
     h += '<div class="sec"><div class="card"><div class="pl-in" style="margin:0"><label>Название плана</label><input type="text" data-plt="1" value="' + esc(PS.titleTouched ? PS.title : '') + '" placeholder="' + esc(autoTitle(calcs)) + '"></div>' +
       '<div class="pl-fx"><button class="tg ' + (PS.fixed ? 'on' : '') + '" data-pl="fixed" id="plfx"' + (B ? ' disabled' : '') + '></button><label for="plfx">Зафиксировать стоимость</label>' +
         '<span class="hint">' + (PS.fixed ? 'цены строк — на момент плана' : 'цены пересчитаются по прайсу') + (PS.fixedTouched ? ' · запишется при сохранении' : '') + '</span></div>' +
       (PS.planId ? '' : '<div class="hint" style="margin-top:6px">План появится в SQNS при сохранении первого этапа.</div>') +
-      (PS.verifying ? '<div class="hint" style="margin-top:6px">⏳ Сверяю с планом в SQNS — правка станет доступна через пару секунд</div>' : '') +
       (PS.planId && !PS.hadRecipe && PS.stages.some((s) => s.ro) ? '<div style="margin-top:6px">' + badge('warn', 'план собран не здесь — его этапы только для просмотра, новые этапы добавлять можно') + '</div>' : '') + '</div></div>';
     if (openSi < 0) h += formulaCard();
     // все этапы оказаны — предложить снять «активный»
@@ -698,15 +699,15 @@
     let foot;
     if (openSi >= 0) {
       const c = calcs[openSi];
-      foot = '<button class="btn sec2" data-pl="cancel"' + (B ? ' disabled' : '') + '>Отмена</button><button class="btn pri" data-pl="save"' + (B || !c || c.bad ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '💾 Сохранить этап') + '</button>';
+      foot = '<button class="btn sec2" data-pl="cancel"' + (B ? ' disabled' : '') + '>Отмена</button><button class="btn pri" data-pl="save"' + (B || !c || c.bad ? ' disabled' : '') + '>' + (PS.busy ? 'Сохраняю…' : '💾 Сохранить этап') + '</button>';
     } else {
       const PN = prepNew(calcs);
       // подвал: верхний ряд — «активный» и короткие кнопки, нижний — «✓ Завершить» во всю ширину
       foot = '<div class="pl-frow"><div class="pl-act2"><button class="tg ' + (PS.applied ? 'on' : '') + '" data-pl="applied" id="plap"' + (B ? ' disabled' : '') + '></button><label for="plap">Активный план</label></div>' +
         (PN.length || PS.prepHas ? '<button class="btn sec2 pl-fb" data-pl="prep"' + (B ? ' disabled' : '') + ' title="' + esc(PN.length ? (PS.prepHas ? 'Дополнить подготовку по этапам плана: ' : 'Создать план подготовки по этапам плана: ') + PN.map((x) => x.text).join(', ') : 'Открыть подготовку этого плана') + '">' +
           (!PS.prepHas ? '＋ Подготовка' : PN.length ? '🗂 Подготовка +' + PN.length : '🗂 Подготовка') + '</button>' : '') +
-        (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? globalThis.SQNSMZ_PRINT.planPrintButtons(null, B) : '') +
-        '</div><button class="btn pri pl-fin" data-pl="finish"' + (B ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '✓ Завершить') + '</button>';
+        planPrintButtons() +
+        '</div><button class="btn pri pl-fin" data-pl="finish"' + (B ? ' disabled' : '') + '>' + (PS.busy ? 'Сохраняю…' : '✓ Завершить') + '</button>';
     }
     // в конце: движок должен смотреть на редактируемый блок (события полей меняют именно его)
     if (ACT && PS.stages[ACT.si] && PS.stages[ACT.si].blocks[ACT.bi]) {
@@ -718,7 +719,7 @@
   }
   // скидка на весь план: процент или итоговая сумма (как поля «%» и «Итого» плана в SQNS)
   function discCard() {
-    const D = PS.discIn, B = PS.busy || PS.verifying, T = PS.sqTot;
+    const D = PS.discIn, B = PS.busy || PS.printing || PS.verifying, T = PS.sqTot;
     const pv = D && D.mode === 'pct' ? D.v : D ? '' : PS.discount ? String(PS.discount).replace('.', ',') : '';
     const sv = D && D.mode === 'sum' ? D.v : D ? '' : PS.discount && T ? String(T.sum).replace('.', ',') : '';
     let h = '<div class="card pl-disc"><div class="pl-dh"><b>Скидка на план</b>' +
@@ -816,8 +817,12 @@
       if (a === 'print') {
         const p = visiblePlans(tabScope()).find((x) => x.id === PS.planId);
         if (!p) { API.toast('План не найден в списке планов пациента', 'bad'); return; }
-        PS.busy = true; rr();
-        Promise.resolve(globalThis.SQNSMZ_PRINT.printPlan(p, API, e.currentTarget.dataset.format)).finally(() => { PS.busy = false; rr(); });
+        const me = PS, format = e.currentTarget.dataset.format;
+        me.printing = true; rr();
+        Promise.resolve(globalThis.SQNSMZ_PRINT.printPlan(p, API, format, me.loading)).finally(() => {
+          me.printing = false;
+          if (PS === me) rr();
+        });
         return;
       }
     });

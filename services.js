@@ -215,7 +215,7 @@
   // split: { mode: вариант | 'mix' | null, n: { вариант: кол-во } } → сколько каналов каждого вида
   function splitCounts(s, N) {
     if (!s || !s.mode) return null;
-    if (s.mode !== 'mix') return { [s.mode]: N };
+    if (s.mode !== 'mix') return { [s.mode]: s.qty == null ? N : Math.max(0, Math.min(N, s.qty)) };
     return Object.assign({}, s.n);
   }
 
@@ -322,7 +322,7 @@
       [['rtype', 'распломбировка', c.retreat], ['pass', 'обработка каналов', true]].forEach(([k, nm, on]) => {
         const s = c[k]; if (!on || !s || s.mode !== 'mix') return;
         const sum = Object.values(s.n || {}).reduce((a, b) => a + (+b || 0), 0);
-        if (sum !== N) out.push({ lvl: 'bad', text: Z + nm + ' — по видам ' + sum + ' кан., а каналов ' + N });
+        if (k === 'rtype' ? sum > N : sum !== N) out.push({ lvl: 'bad', text: Z + nm + ' — по видам ' + sum + ' кан., а каналов ' + N });
       });
     });
     return out;
@@ -599,7 +599,7 @@
           f.grind, f.oldFill,
           { key: 'h1', label: 'Каналы', type: 'heading' },
           { key: 'retreat', label: 'Распломбировка', type: 'toggle', default: true },
-          { key: 'rtype', label: 'Ранее пломбированы', type: 'split', options: [opt('paste', 'Паста'), opt('gutta', 'Гуттаперча'), opt('res', 'Резорцин / фосфат')], default: null, show: (c) => c.retreat },
+          { key: 'rtype', partial: true, label: 'Ранее пломбированы', type: 'split', options: [opt('paste', 'Паста'), opt('gutta', 'Гуттаперча'), opt('res', 'Резорцин / фосфат')], default: null, show: (c) => c.retreat },
           f.pass(), f.taper(),
           ...afterCanals('ca'), ...f.rare,
         ] },

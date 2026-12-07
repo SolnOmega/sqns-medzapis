@@ -332,7 +332,23 @@
     pr.fields.forEach((f) => {
       if (f.type === 'count') { if (!c._t[f.key] || c[f.key] == null) c[f.key] = N; else c[f.key] = Math.min(+c[f.key], N); }
       if (f.type === 'split') {
-        const s = c[f.key]; if (!s || s.mode !== 'mix') return;
+        const s = c[f.key]; if (!s) return;
+        if (f.partial) {
+          if (s.qty != null) s.qty = Math.max(0, Math.min(N, s.qty));
+          if (s.mode === 'mix') {
+            let left = N;
+            for (const { v } of f.options) {
+              s.n[v] = Math.max(0, Math.min(left, +s.n[v] || 0));
+              left -= s.n[v];
+            }
+            if (N === 1) {
+              s.mode = f.options.find(o => s.n[o.v])?.v || f.options[0].v;
+              s.qty = 1 - left;
+            }
+          }
+          return;
+        }
+        if (s.mode !== 'mix') return;
         if (N === 1) { const k = Object.keys(s.n).find((x) => +s.n[x] > 0); s.mode = k || f.options[0].v; return; }
         if (f.options.length === 2) { const [a, b] = f.options.map((o) => o.v); s.n[b] = Math.min(N, +s.n[b] || 0); s.n[a] = N - s.n[b]; }
       }
@@ -529,11 +545,12 @@
     s = s || { mode: null, n: {} };
     const opts = f.options.map((o) => ({ v: o.v, l: (N > 1 && o.s) || o.l })).concat(N > 1 ? [{ v: 'mix', l: 'Разные' }] : []);
     let h = segH('data-csplit="' + a + '"', opts, s.mode);
+    if (f.partial && s.mode && s.mode !== 'mix') h += cntH('data-csingle="' + a + '"', s.qty == null ? N : s.qty, 'кан.');
     if (!s.mode) h += badge('bad', 'выберите');
     if (s.mode === 'mix') {
       const sum = f.options.reduce((x, o) => x + (+s.n[o.v] || 0), 0);
       h += '<div class="mix">' + f.options.map((o) => '<div class="mixr"><span>' + esc(o.l) + '</span>' + cntH('data-cspc="' + a + '|' + o.v + '"', s.n[o.v], 'кан.') + '</div>').join('') +
-        (sum !== N ? badge('bad', 'отмечено ' + sum + ' из ' + N + ' кан.') : '') + '</div>';
+        ((f.partial ? sum > N : sum !== N) ? badge('bad', 'отмечено ' + sum + ' из ' + N + ' кан.') : '') + '</div>';
     }
     return h;
   }
@@ -925,14 +942,23 @@
     on('[data-cseg]', 'click', (e) => { const x = cell(e.currentTarget.dataset.cseg); x.c[x.fk] = e.currentTarget.dataset.v; re(); });
     on('[data-ccount]', 'click', (e) => { const x = cell(e.currentTarget.dataset.ccount), N = canalsOf(SS, x.t);
       x.c[x.fk] = Math.max(0, Math.min(N, (+x.c[x.fk] || 0) + +e.currentTarget.dataset.d)); x.c._t[x.fk] = 1; re(); });
+    on('[data-csingle]', 'click', (e) => {
+      const x = cell(e.currentTarget.dataset.csingle), s = x.c[x.fk], N = canalsOf(SS, x.t);
+      s.qty = Math.max(0, Math.min(N, (s.qty == null ? N : s.qty) + +e.currentTarget.dataset.d));
+      re();
+    });
     on('[data-csplit]', 'click', (e) => { const x = cell(e.currentTarget.dataset.csplit), v = e.currentTarget.dataset.v, N = canalsOf(SS, x.t), s = x.c[x.fk];
-      if (v === 'mix' && s.mode !== 'mix') { s.n = {}; x.f.options.forEach((o, i) => { s.n[o.v] = s.mode === o.v ? N : (!s.mode && i === 0 && x.f.options.length === 2 ? N : 0); }); }
+      if (v === 'mix' && s.mode !== 'mix') { s.n = {}; x.f.options.forEach((o, i) => { s.n[o.v] = s.mode === o.v ? (s.qty == null ? N : s.qty) : (!s.mode && i === 0 && x.f.options.length === 2 ? N : 0); }); }
+      if (x.f.partial && s.mode === 'mix' && v !== 'mix') s.qty = Object.values(s.n).reduce((a, b) => a + b, 0);
       s.mode = v; re(); });
     on('[data-cspc]', 'click', (e) => { const [k, t, fk, ov] = e.currentTarget.dataset.cspc.split('|'); const x = cell(k + '|' + t + '|' + fk), s = x.c[fk], N = canalsOf(SS, t);
       const opts = x.f.options.map((o) => o.v), d = +e.currentTarget.dataset.d;
       const nv = Math.max(0, Math.min(N, (+s.n[ov] || 0) + d));
       if (opts.length === 2) { const other = opts.find((o) => o !== ov); s.n[ov] = nv; s.n[other] = N - nv; }
-      else s.n[ov] = nv;
+      else {
+        const used = opts.reduce((sum, key) => sum + (key === ov ? 0 : +s.n[key] || 0), 0);
+        s.n[ov] = x.f.partial ? Math.min(nv, N - used) : nv;
+      }
       re(); });
     on('[data-canal]', 'click', (e) => { const [k, t] = e.currentTarget.dataset.canal.split('|'); const pr = prOf(k);
       SS.params[k][t] = Math.max(pr.min || 1, Math.min(pr.max || 6, (+SS.params[k][t] || 1) + +e.currentTarget.dataset.d)); SS.ctouched[t] = 1; re(); });

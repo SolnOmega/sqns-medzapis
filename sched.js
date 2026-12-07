@@ -82,11 +82,12 @@
       if (!r.ok) throw new Error(r.error);
       return (r.data || []).map(normCal);
     },
-    async list(ids, from, to) {
+    async list(ids, from, to, strict = false) {
       const out = {};
       for (let i = 0; i < ids.length; i += 40) {   // мост берёт до 40 календарей за раз
         const r = await bcall('list', { cals: ids.slice(i, i + 40), from: isoLocal(from), to: isoLocal(to) });
         if (!r.ok) throw new Error(r.error);
+        if (strict && ids.slice(i, i + 40).some(id => !Array.isArray(r.data?.[id]?.events))) throw Error('Нет доступа к событиям одного из календарей врача');
         Object.keys(r.data || {}).forEach((id) => { const d = r.data[id]; out[id] = d && d.events ? d.events.map((x) => normEvent(id, x)) : []; });
       }
       return out;
@@ -177,9 +178,9 @@
   const SCAN_RE = /сканир/i;
 
   // смены врача в этот день: [[от, до] в минутах]; null — график не задан (без ограничений)
-  function shiftsOf(calId, day) {
-    const c = calCfg(calId); if (!c.week || typeof c.week !== 'object') return null;
-    const w = String(c.week[day.getDay()] || ''), S = UI.cfg.shifts, out = [];
+  function shiftsOf(calId, day, cfg = UI.cfg) {
+    const c = cfg.cals[calId] || {}; if (!c.week || typeof c.week !== 'object') return null;
+    const w = String(c.week[day.getDay()] || ''), S = cfg.shifts, out = [];
     if (w.includes('1')) out.push([toMin(S[0].from), toMin(S[0].to)]);
     if (w.includes('2')) out.push([toMin(S[1].from), toMin(S[1].to)]);
     out.sort((a, b) => a[0] - b[0]);
@@ -469,6 +470,7 @@
     mount(); if (!bound) { bound = true; bindRoot(); }
     UI.open = true; UI.view = 'week'; UI.sel = null; UI.card = null; UI.info = null; UI.scrolled = false; UI.pat = undefined; UI.ps = { q: '', list: null, busy: false, err: '' };
     try { UI.ctx = API.ctx() || null; } catch (e) { UI.ctx = null; }
+    if (opts && opts.patient) setPat(opts.patient);
     UI.draft = opts && opts.what ? { what: opts.what } : null;
     if (UI.ctx && UI.ctx.doctor && UI.cals.length) {   // открыли от другого врача — показать его календарь
       const r = resources().find((x) => String(x.emp) === String(UI.ctx.doctor.eid)); if (r && !UI.checked.has(r.id)) { UI.checked.clear(); UI.checked.add(r.id); }
@@ -1223,6 +1225,39 @@
     init(api) { API = Object.assign(API, api || {}); },
     open, close, isOpen: () => UI.open,
     status: () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v }),
+    receptionDoctor: () => API.doctor(),
+    async receptionDay(doctor, day) {
+      const provider = PRV();
+      if (!(await provider.status()).configured) throw Error('Настройте мост Google Календаря в модуле «Запись»');
+      const boot = await provider.boot();
+      if (!boot.cfg.ok) throw Error('Не удалось получить общие настройки смен');
+      const cfg = normCfg(boot.cfg.data);
+      const calendars = resources(boot.cals, cfg).filter(c => c.emp && String(c.emp) === String(doctor.eid));
+      if (!calendars.length) throw Error('В настройках «Записи» укажите календарь этого врача');
+      const end = new Date(day); end.setDate(end.getDate() + 1);
+      const data = await provider.list(calendars.map(c => c.id), day, end, true);
+      return calendars.flatMap(c => (data[c.id] || []).map(x => ({
+        ...x, shifts: shiftsOf(c.id, day, cfg), notes: cfg.cals[c.id].reception || {},
+        patientInfo: x.patient ? patOf(x) || { id: x.patient, full: x.title } : null,
+      }))).sort((a,b) => a.s - b.s || a.title.localeCompare(b.title, 'ru'));
+    },
+    async receptionEdit(cal, change) {
+      const provider = PRV();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const previous = await provider.config();
+        if (!previous.ok) throw Error(previous.error);
+        const cfg = previous.data;
+        if (!cfg || !cfg.cals || !cfg.cals[cal]) throw Error('Календарь больше не настроен');
+        const notes = cfg.cals[cal].reception || {};
+        for (const [key, val] of Object.entries(notes)) if (val.until && val.until < Date.now()) delete notes[key];
+        change(notes);
+        cfg.cals[cal].reception = notes;
+        const saved = await provider.saveConfig(cfg, previous.rev);
+        if (saved.ok) return notes;
+        if (saved.code !== 'conflict') throw Error(saved.error);
+      }
+      throw Error('Расписание менялось на другом компьютере. Обновите список.');
+    },
     ticketCalendars: resources,
     async loadTicketCalendars() {
       if (UI.cals.length) return resources();

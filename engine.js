@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.27.3';
+  const ENGINE_VERSION = '1.28.0';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -823,7 +823,7 @@
         : '<button class="di doc pat none" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">?</span><span>Пациент не выбран</span><span class="cv">▾</span></button>'; }
     const layout = DOCS() && DOCS().dockLayout ? DOCS().dockLayout(cur && cur.doc && cur.doc.dockLayout) : 'side';
     if (layout !== dockLayout) { dockLayout = layout; expandDock(false); }
-    const h = cur && cur.mode === 'login' ? doc : doc + pat + (SCHV() ? it('sched', '📅', 'Запись') : '') + (globalThis.SQNSMZ_TICKET ? it('ticket', '🎫', 'Талон') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    const h = cur && cur.mode === 'login' ? doc : doc + pat + (globalThis.SQNSMZ_RECEPTION ? it('reception', '🕘', 'Приём') : '') + (SCHV() ? it('sched', '📅', 'Запись') : '') + (globalThis.SQNSMZ_TICKET ? it('ticket', '🎫', 'Талон') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) {
       const items = root.getElementById('dock-items');
       items.innerHTML = h;
@@ -868,6 +868,25 @@
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
     if (k === 'ticket') { if (isOpen && VIEW === 'ticket') closePanel(); else globalThis.SQNSMZ_TICKET.open(); return; }
+    if (k === 'reception') {
+      schedInit(); togglePop(false);
+      globalThis.SQNSMZ_RECEPTION.toggle({
+        card: id => PATV().openCard(id, { toast }),
+        create: (q, saved) => PATV().addNew({ toast, closePanel }, q, saved),
+        async visit(id, existing) {
+          if (!(await PATV().openCard(id, { toast }))) return null;
+          document.querySelector('a[href="#caseHistory"]')?.click();
+          for (let i = 0; i < 50 && !chScope(); i++) await sleep(100);
+          if (!chScope() || String(patId()) !== String(id)) throw Error('История пациента ещё не открылась');
+          openPanel('svc');
+          if (existing) {
+            if (!visitsAll(chScope()).some(v => String(v.id) === String(existing))) throw Error('Связанный визит отсутствует в истории пациента');
+            await pickVisit(String(existing)); return existing;
+          }
+          return await newVisit(true);
+        }
+      }); return;
+    }
     if (k === 'sched') { openSched(); return; }
     if (k === 'pat') { if (!PATV()) return; if (isOpen && VIEW === 'pat') closePanel(); else { PATV().enter(null); openPanel('pat'); } return; }
     // кнопки, которым нужен пациент: пациента на странице нет — сначала выбрать его, потом откроется нужное
@@ -1188,10 +1207,11 @@
     openPanel('svc');
   }
   async function waitSel(ch, pred, ms) { for (let i = 0; i < (ms || 4000) / 100; i++) { if (pred(ch.selectedVisit)) return true; await sleep(100); } return false; }
-  async function newVisit() {
+  async function newVisit(fromReception) {
     const ch = chScope(); if (!ch || VBUSY) return;
     const cur = ch.selectedVisit;
-    if (cur && !cur.id && !vSvc(cur).length) { VLIST = false; render(); return; }   // новый пустой уже открыт
+    if (!fromReception && cur && !cur.id && !vSvc(cur).length) { VLIST = false; render(); return; }   // новый пустой уже открыт
+    let createdId = null;
     VBUSY = true; render();
     try {
       const a = document.querySelector('a[href="#caseHistory"]'); if (a && a.parentElement && !a.parentElement.classList.contains('ui-state-active')) { a.click(); await sleep(400); }
@@ -1201,11 +1221,12 @@
         await sleep(800); VLIST = false; PAGE_QUIET = Date.now();
         const T = (globalThis.SQNSMZ_SVCVIEW || {}).tabs, sv = T && T.saveVisit ? await T.saveVisit() : false;
         PAGE_QUIET = Date.now();
+        if (sv && fromReception) { await waitSel(ch, v => v && v.id && v !== cur, 5000); createdId = ch.selectedVisit !== cur && ch.selectedVisit?.id; }
         toast(sv ? 'Новый визит создан и сохранён' : 'Новый визит создан, но не сохранился — сохраните его в SQNS', sv ? 'ok' : 'warn');
       }
       else toast('SQNS не открыл новый визит (возможно, ждёт ответа про несохранённые изменения)', 'warn');
     } catch (e) { toast('Новый визит: ' + ((e && e.message) || e), 'bad'); }
-    VBUSY = false; buildInitialState(); render();
+    VBUSY = false; buildInitialState(); render(); return createdId;
   }
   async function pickVisit(key) {
     const ch = chScope(); if (!ch || VBUSY) return;
@@ -1258,14 +1279,18 @@
       }).filter((p) => p.stages.length);
     } catch (e) { return []; }
   }
+  function scheduleDoctor() {
+    const dc = DOCS() ? DOCS().current() : null, eid = meEid();
+    return dc && dc.mode === 'doc' ? { eid: dc.doc.eid != null ? String(dc.doc.eid) : eid, name: dc.name } : eid ? { eid: String(eid), name: (VEMP[eid] && VEMP[eid].name) || '' } : null;
+  }
   function schedInit() {
     if (!SCHV() || schedInit.done) return; schedInit.done = true;
     SCHV().init({
+      doctor: scheduleDoctor,
       ctx: () => {
         const pc = PATV() ? PATV().current() : null, idn = PATV() && PATV().ident ? PATV().ident() : null;
         const pi = pc && pc.id && idn && String(idn.id) === String(pc.id) ? idn : null;
-        const dc = DOCS() ? DOCS().current() : null, eid = meEid();
-        const doctor = dc && dc.mode === 'doc' ? { eid: dc.doc.eid != null ? String(dc.doc.eid) : eid, name: dc.name } : eid ? { eid: String(eid), name: (VEMP[eid] && VEMP[eid].name) || '' } : null;
+        const doctor = scheduleDoctor();
         return { patient: pc && pc.id ? { id: pc.id, full: (pi && pi.full) || pc.full || pc.name, short: pc.name, tel: (pi && pi.tel) || '' } : null, doctor, plans: pc && pc.id ? schedPlans() : [] };
       },
       employees: () => {

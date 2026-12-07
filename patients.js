@@ -203,10 +203,10 @@
     API.toast('Карточка не открылась за 12 с', 'warn'); return false;
   }
   const cap = (w) => w.split('-').map((x) => (x ? x[0].toUpperCase() + x.slice(1).toLowerCase() : x)).join('-');
-  async function addNew(API) {
+  async function addNew(API, seed, onSaved) {
     if (!(await leaveCard('Создать нового пациента?'))) return;
     const s = topScope('addModel'); if (!s) { API.toast('Форма нового пациента недоступна (обновите страницу)', 'bad'); return; }
-    const q = PS.q.trim(), phone = PS.mode === 'tel';
+    const q = seed == null ? PS.q.trim() : seed.trim(), phone = seed == null ? PS.mode === 'tel' : /^[\d ()+-]+$/.test(q);
     API.closePanel();
     run(s, () => s.addModel('ClientInfo'));
     for (let i = 0; i < 60; i++) {
@@ -215,6 +215,13 @@
       if (!el) continue;
       toList();
       const fs = scopeOf(el), f = fs.form;
+      if (onSaved && fs.$watch) {
+        const stop = fs.$watch(() => fs.form === f && f.id, id => {
+          if (!id) return;
+          stop();
+          onSaved(lean(f));
+        });
+      }
       if (!q) return;
       const set = () => {
         if (phone) { const d = telDigits(q); if (d.length === 10 && !f.telephone) f.telephone = d; return; }
@@ -397,5 +404,5 @@
     if (/^[\d\s()+-]+$/.test(q)) { const d = telDigits(q); return d.length < 3 ? [] : (await query({ telephoneWidthAdditional: d }, signal)).list; }
     return q.length < 2 ? [] : (await query({ nameLike: q }, signal)).list;
   }
-  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, find, dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
+  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, find, dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, addNew, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
 })();

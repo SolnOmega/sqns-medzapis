@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.27.1';
+  const ENGINE_VERSION = '1.27.2';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -710,7 +710,11 @@
   .hsrch{display:flex;align-items:center;gap:8px;margin:0 0 8px} .hsrch input{flex:1} .hsrch .hint{white-space:nowrap}
   .hlist{display:flex;flex-direction:column;gap:6px}
   .he.k-ther{background:rgba(34,197,94,.07);border-left:4px solid rgba(34,197,94,.45)} .he.k-surg{background:rgba(239,68,68,.06);border-left:4px solid rgba(239,68,68,.4)}
-  .he.k-ortho{background:rgba(59,130,246,.07);border-left:4px solid rgba(59,130,246,.45)} .he .hbody{background:#fff}
+  .he.k-ortho{background:rgba(59,130,246,.07);border-left:4px solid rgba(59,130,246,.45)} .he .hphotos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,95px),1fr));gap:5px;margin:4px 0 9px;max-width:330px}
+  .hphotos button{position:relative;max-width:108px;aspect-ratio:4/3;width:100%;padding:0;overflow:hidden;border:1px solid #d5dee8;border-radius:6px;background:#eff3f7;cursor:pointer}
+  .hphotos img{width:100%;height:100%;object-fit:contain}
+  .hphotos span{position:absolute;bottom:2px;left:2px;background:#334155;color:white;border-radius:3px;padding:1px 3px;font-size:10px}
+  .hbody{background:#fff}
   .hkf{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 8px}
   .hkc{display:inline-flex;align-items:center;gap:6px;border:1.5px solid #e2e8f0;background:#fff;color:#334155;border-radius:20px;padding:4px 11px;font-size:12px;font-weight:700;cursor:pointer}
   .hkc i{width:9px;height:9px;border-radius:50%} .hkc.k-ther i{background:rgba(34,197,94,.7)} .hkc.k-surg i{background:rgba(239,68,68,.65)} .hkc.k-ortho i{background:rgba(59,130,246,.7)}
@@ -1483,6 +1487,8 @@
     } else {
       h += e.items.map((it) => { const c = String(it.content || ''), tb = /<table/i.test(c);
         return '<div class="hsec"><div class="hl">' + esc(hLabel(it)) + '</div><div class="hv' + (tb ? ' ftab' : '') + '">' + safeHtml(c) + '</div></div>'; }).join('');
+      const vid = e.v.id ?? e.v.visitID;
+      if (vid != null) h += '<div data-hphotos="' + esc(String(vid)) + '"></div>';
       h += '<div class="hbtn">' + (e.mkb.length ? '<span class="hint">МКБ: ' + e.mkb.map(esc).join(', ') + '</span>' : '') + '<span class="sp"></span>' +
         (e.cur ? '<button class="btn sec2" data-hedit="' + esc(e.ukey) + '">✏️ Править</button>' : '<span class="hint">только чтение · править можно медзаписи открытого визита</span>') + '</div>';
     }
@@ -1528,6 +1534,8 @@
     toast(n ? 'Изменено разделов: ' + n + '. Сохраните визит в SQNS.' : 'Изменений нет', n ? 'ok' : 'warn');
   }
   function bindHist(P) {
+    const gallery = P.querySelector('[data-hphotos]');
+    if (gallery) PHV()?.historyPhotos?.(gallery, patId(), gallery.dataset.hphotos);
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     on('[data-hv]', 'click', (e) => { HVIEW = e.currentTarget.dataset.hv; HEDIT = null; render(); });
     on('[data-hopen]', 'click', (e) => { const k = e.currentTarget.dataset.hopen; if (HEDIT && HEDIT !== k) HEDIT = null; HOPEN = HOPEN === k ? null : k; if (!HOPEN) HEDIT = null; render();

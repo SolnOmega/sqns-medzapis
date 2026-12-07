@@ -1096,9 +1096,69 @@
       md.addEventListener('drop', (e) => { e.preventDefault(); const f = [...(e.dataTransfer.files || [])]; if (!f.length) return; if (UI.mode === 'add' || UI.mode === 'visit') mini('Перетащите фото в нужный раздел: до / процесс / после'); else mini('Чтобы добавить фото — «＋ Фото вне визита» или «＋ Добавить фото» в случае'); });
     }
   }
+  async function historyPhotos(host, pid, vid) {
+    if (!ready() || !pid || !vid) return;
+    let index;
+    try { index = await loadIdx(pid, false); }
+    catch { if (host.isConnected) host.textContent = 'Не удалось загрузить список снимков.'; return; }
+    if (!host.isConnected) return;
+    const photos = live(index.photos).filter(p => p.visitId != null && String(p.visitId) === vid);
+    const groups = [...SECT, ['', 'Снимки']];
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const img = entry.target;
+        observer.unobserve(img);
+        thumbUrl(img.dataset.path).then(url => {
+          if (url && img.isConnected) img.src = url;
+        });
+      }
+    }, { root: host.closest('.body'), rootMargin: '100px' });
+    for (const [section, label] of groups) {
+      const items = photos.filter(p => (Object.hasOwn(SECT_L, p.section) ? p.section : '') === section);
+      if (!items.length) continue;
+      const time = p => (!section && Date.parse(p.shot)) || Number(p.added) || 0;
+      items.sort((a, b) => time(a) - time(b));
+      const heading = document.createElement('div');
+      heading.className = 'hl';
+      heading.textContent = label;
+      const grid = document.createElement('div');
+      grid.className = 'hphotos';
+      host.append(heading, grid);
+      for (const photo of items) {
+        const button = document.createElement('button');
+        const kind = isRg(photo) ? 'Рентген' : 'Фото';
+        button.type = 'button';
+        button.title = [kind, photo.name, photo.comment].filter(Boolean).join(' · ');
+        if (photo.view) {
+          const img = document.createElement('img');
+          img.alt = button.title;
+          img.dataset.path = pdir(pid) + 'thumb/' + photo.id + '.jpg';
+          button.append(img);
+          observer.observe(img);
+        } else button.textContent = photo.ext || 'Файл';
+        if (isRg(photo)) {
+          const badge = document.createElement('span');
+          badge.textContent = kind;
+          button.append(badge);
+        }
+        button.onclick = async () => {
+          const ctx = ctxNow();
+          if (!ctx || String(ctx.pid) !== pid) return;
+          await openCommon('visit', vid);
+          if (!UI.open || UI.pid !== pid || UI.visitId !== vid) return;
+          UI.kind = isRg(photo) ? 'xray' : 'photo';
+          UI.caseId = photo.caseId;
+          UI.lb = photo.id;
+          render();
+        };
+        grid.append(button);
+      }
+    }
+  }
   globalThis.SQNSMZ_PHOTOS = {
     init(api) { API = api; if (!BR.seen) hello(); },
-    openVisit, openAlbum, count, prefetch,
+    openVisit, openAlbum, count, prefetch, historyPhotos,
     status: () => ({ seen: BR.seen, configured: BR.configured, v: BR.v }),
     isOpen: () => UI.open,
     _test: { readme, identFor, zipBlob, kindsOf, titleOf, clearMem: () => { TH.clear(); VW.clear(); IDX.clear(); }, sniff, exifOf, jpegsIn, prepare, mergeIdx, IDX, Q, UI, enqueue, caseList },

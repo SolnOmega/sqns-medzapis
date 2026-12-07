@@ -705,8 +705,7 @@
       foot = '<div class="pl-frow"><div class="pl-act2"><button class="tg ' + (PS.applied ? 'on' : '') + '" data-pl="applied" id="plap"' + (B ? ' disabled' : '') + '></button><label for="plap">Активный план</label></div>' +
         (PN.length || PS.prepHas ? '<button class="btn sec2 pl-fb" data-pl="prep"' + (B ? ' disabled' : '') + ' title="' + esc(PN.length ? (PS.prepHas ? 'Дополнить подготовку по этапам плана: ' : 'Создать план подготовки по этапам плана: ') + PN.map((x) => x.text).join(', ') : 'Открыть подготовку этого плана') + '">' +
           (!PS.prepHas ? '＋ Подготовка' : PN.length ? '🗂 Подготовка +' + PN.length : '🗂 Подготовка') + '</button>' : '') +
-        (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? '<button class="btn sec2 pl-fb" data-pl="print"' + (B ? ' disabled' : '') + ' title="Печать плана лечения">🖨 Печать</button>' +
-          (FM() && PS.base ? '<button class="btn sec2 pl-fb" data-pl="printf"' + (B ? ' disabled' : '') + ' title="План с зубной формулой: сейчас и после лечения">🖨 С формулой</button>' : '') : '') +
+        (PS.planId && globalThis.SQNSMZ_PRINT && (!globalThis.SQNSMZ_DOCTORS || globalThis.SQNSMZ_DOCTORS.allowed('print')) ? globalThis.SQNSMZ_PRINT.planPrintButtons(null, B) : '') +
         '</div><button class="btn pri pl-fin" data-pl="finish"' + (B ? ' disabled' : '') + '>' + (B ? 'Сохраняю…' : '✓ Завершить') + '</button>';
     }
     // в конце: движок должен смотреть на редактируемый блок (события полей меняют именно его)
@@ -764,6 +763,7 @@
   }
 
   function bind(P, API) {
+    if (globalThis.SQNSMZ_PRINT) globalThis.SQNSMZ_PRINT.bindPrintMenus(P);
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     const rr = () => API.rerender();
     const openStage = () => PS.stages.findIndex((s) => s.open);
@@ -813,11 +813,11 @@
       if (a === 'prep') { toPrep(API); return; }
       if (a === 'finish') { finish(API); return; }
       if (a === 'disc') { applyDiscount(API); return; }
-      if (a === 'print' || a === 'printf') {
+      if (a === 'print') {
         const p = visiblePlans(tabScope()).find((x) => x.id === PS.planId);
         if (!p) { API.toast('План не найден в списке планов пациента', 'bad'); return; }
         PS.busy = true; rr();
-        Promise.resolve(globalThis.SQNSMZ_PRINT.printPlan(p, API, a === 'printf')).finally(() => { PS.busy = false; rr(); });
+        Promise.resolve(globalThis.SQNSMZ_PRINT.printPlan(p, API, e.currentTarget.dataset.format)).finally(() => { PS.busy = false; rr(); });
         return;
       }
     });

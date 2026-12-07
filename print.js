@@ -83,13 +83,13 @@
       return { fio: c.fullName || c.name || '', ini: c.initialsName || '', birth: dmy(c.birthDate) || by, card: c.medicalRecord || '' };
     } catch (e) { return {}; }
   }
-  function planData(f) {
+  function planData(f, short) {
     const P = PLANV().sq, items = (f.treatmentPlanItems || []).filter((it) => it && (it.name || it.service));
     const st = P.sqStages(f), R = P.splitComment(f.comment).recipe, rs = R && Array.isArray(R.stages) ? R.stages : [];
     const row = (it) => {
       const qty = +it.qty || 0, price = +it.price || 0, full = r2(qty * price);
       const sum = it.sum != null && it.sum !== '' ? r2(it.sum) : full;
-      return { name: stripCode((it.service && it.service.printName) || it.name), teeth: (it.teeth || []).map(String).sort(), qty, price, full, sum, disc: r2(it.discount), prov: Math.min(+it.providedQty || 0, qty) };
+      return { serviceID: it.serviceID || (it.service && it.service.id), name: stripCode((it.service && it.service.printName) || it.name), teeth: (it.teeth || []).map(String).sort(), qty, price, full, sum, disc: r2(it.discount), prov: Math.min(+it.providedQty || 0, qty) };
     };
     let groups;
     if (!st.length) groups = [{ name: '', after: '', rows: items.map(row) }];
@@ -97,7 +97,7 @@
       groups = st.map((x, k) => ({ name: x.name || 'Этап ' + (k + 1), after: k > 0 && rs[k] ? rs[k].after || '' : '', rows: items.filter((it) => it.stageID === x.id).map(row) }));
       const loose = items.filter((it) => it.stageID == null || !st.some((x) => x.id === it.stageID));
       if (loose.length) groups.push({ name: 'Без этапа', after: '', loose: true, rows: loose.map(row) });
-      groups = groups.filter((g) => g.rows.length);
+      if (!short) groups = groups.filter((g) => g.rows.length);
     }
     const all = groups.reduce((a, g) => a.concat(g.rows), []);
     const discs = [...new Set(all.map((x) => x.disc))], uniform = discs.length <= 1;
@@ -215,25 +215,47 @@
     const R = Math.floor(n), t = parts.join(' ').replace(/\s+/g, ' ').trim();
     return t[0].toUpperCase() + t.slice(1) + ' ' + pl(R, 'рубль', 'рубля', 'рублей') + ' ' + String(kop).padStart(2, '0') + ' ' + pl(kop, 'копейка', 'копейки', 'копеек');
   }
-  function planHtml(D, pt, s, FF) {
+  function combinedRows(groups) {
+    const services = new Map();
+    for (const group of groups) for (const row of group.rows) {
+      const key = row.serviceID ? 'id:' + row.serviceID : 'name:' + row.name;
+      if (!services.has(key)) services.set(key, { name: row.name, teeth: new Set(), qty: 0, prov: 0, sum: 0, full: 0, prices: new Set(), discounts: new Set() });
+      const entry = services.get(key);
+      row.teeth.forEach(t => entry.teeth.add(t));
+      for (const field of ['qty', 'prov', 'sum', 'full']) entry[field] += row[field];
+      entry.prices.add(row.price);
+      entry.discounts.add(row.disc);
+    }
+    return Array.from(services.values(), entry => ({ ...entry, teeth: [...entry.teeth].sort(),
+      price: entry.prices.size === 1 ? [...entry.prices][0] : null,
+      disc: entry.discounts.size === 1 ? [...entry.discounts][0] : null }));
+  }
+  function planHtml(D, pt, s, FF, short) {
     const nonU = !D.uniform, showT = D.teeth;
     const cols = '<colgroup><col>' + (showT ? '<col style="width:21mm">' : '') + '<col style="width:13mm"><col style="width:17mm">' + (nonU ? '<col style="width:15mm">' : '') + '<col style="width:25mm"></colgroup>';
     const head = '<tr><th>Услуга</th>' + (showT ? '<th>Зубы</th>' : '') + '<th class="c">Кол-во</th><th class="r">Цена</th>' + (nonU ? '<th class="r">Скидка</th>' : '') + '<th class="r">Сумма</th></tr>';
     const span = 3 + (showT ? 1 : 0) + (nonU ? 1 : 0);
     const many = D.groups.length > 1 || D.staged;
     let k = 0, body = '';
-    D.groups.forEach((g) => {
-      if (!g.loose) k++;
-      const rows = g.rows.map((x) => {
+    const renderRows = rows => rows.map((x) => {
         const dn = x.prov > 0, tag = dn ? '<span class="tag">' + (x.prov >= x.qty ? 'выполнено' : 'выполнено ' + num(x.prov) + ' из ' + num(x.qty)) + '</span>' : '';
         return '<tr' + (dn ? ' class="done"' : '') + '><td class="nm">' + esc(x.name) + ' ' + tag + '</td>' + (showT ? '<td class="tt">' + esc(x.teeth.map(fmtT).join(', ')) + '</td>' : '') +
-          '<td class="c">' + num(x.qty) + '</td><td class="r">' + num(x.price) + '</td>' + (nonU ? '<td class="r">' + (x.disc ? num(x.disc) + ' %' : '—') + '</td>' : '') +
+          '<td class="c">' + num(x.qty) + '</td><td class="r">' + (x.price == null ? 'разная' : num(x.price)) + '</td>' + (nonU ? '<td class="r">' + (x.disc == null ? 'разная' : x.disc ? num(x.disc) + ' %' : '—') + '</td>' : '') +
           '<td class="r">' + num(nonU ? x.sum : x.full) + '</td></tr>';
       }).join('');
+    D.groups.forEach((g) => {
+      if (!g.loose) k++;
+      const heading = '<div class="sh"><div class="num">' + (g.loose ? '' : 'Этап ' + k + '.') + '</div><div class="sn">' + esc(g.name) + '</div>' + (g.after ? '<div class="after">примерно через ' + esc(g.after) + '</div>' : '') + '</div>';
+      if (short) {
+        if (D.staged && !g.loose) body += '<div class="st">' + heading + '</div>';
+        return;
+      }
       const sub = r2(g.rows.reduce((a, x) => a + (nonU ? x.sum : x.full), 0));
-      body += '<div class="st">' + (many ? '<div class="sh"><div class="num">' + (g.loose ? '' : 'Этап ' + k + '.') + '</div><div class="sn">' + esc(g.name) + '</div>' + (g.after ? '<div class="after">примерно через ' + esc(g.after) + '</div>' : '') + '</div>' : '') +
-        '<table>' + cols + head + rows + (many ? '<tr class="stt"><td colspan="' + span + '" class="l">Итого по этапу</td><td class="r">' + num(sub) + '</td></tr>' : '') + '</table></div>';
+      body += '<div class="st">' + (many ? heading : '') +
+        '<table>' + cols + head + renderRows(g.rows) + (many ? '<tr class="stt"><td colspan="' + span + '" class="l">Итого по этапу</td><td class="r">' + num(sub) + '</td></tr>' : '') + '</table></div>';
     });
+    if (short) body += '<div class="st"><div class="sh"><div class="sn">Услуги по плану</div></div><table>' +
+      cols + head + renderRows(combinedRows(D.groups)) + '</table></div>';
     const disc = r2(D.full - D.sum);
     let tot = '';
     if (disc > 0.004) tot += '<tr class="mut"><td>Сумма по плану</td><td class="r">' + rub(D.full) + '</td></tr><tr class="mut"><td>Скидка' + (D.pct ? ' ' + num(D.pct) + ' %' : '') + '</td><td class="r">− ' + rub(disc) + '</td></tr>';
@@ -324,18 +346,19 @@
   }
   // печать плана: план открывается в SQNS (если ещё не открыт), данные — из формы плана
   // withF — «Распечатать с формулой»: формула сейчас и после лечения (по рецепту плана) над этапами
-  async function printPlan(p, API, withF) {
+  async function printPlan(p, API, mode) {
     const P = PLANV(); if (!P || !P.sq) { API.toast('Модуль плана не загружен', 'bad'); return; }
     try {
       const f = await P.sq.loadSqnsPlan(p);
-      const D = planData(f);
+      const short = mode === 'short';
+      const D = planData(f, short);
       if (!D.groups.some((g) => g.rows.length)) { API.toast('В плане нет услуг', 'warn'); return; }
       let FF = null;
-      if (withF) {
+      if (mode === true || mode === 'formula') {
         try { FF = P.sq.planFormulas ? P.sq.planFormulas(P.sq.splitComment(f.comment).recipe, API) : null; } catch (e) { console.warn('[Медзапись] формула плана', e); }
         if (!FF) API.toast('Зубная формула пациента не найдена — план печатается без неё', 'warn');
       }
-      await printHtml(planHtml(D, patientOf(), getSet(), FF));
+      await printHtml(planHtml(D, patientOf(), getSet(), FF, short));
     } catch (e) { API.toast('Печать: ' + ((e && e.message) || e), 'bad'); }
   }
   /* ---------------- зубная формула (вкладка «Первичный приём») ---------------- */
@@ -370,7 +393,33 @@
     try { await printHtml(formulaHtml(M, patientAny(), getSet(), new Date().toLocaleDateString('ru-RU'))); } catch (e) { API.toast('Печать: ' + ((e && e.message) || e), 'bad'); }
   }
   /* ---------------- вкладка «Печать» в панели ---------------- */
+  function planPrintButtons(id, busy) {
+    const inPlan = id == null, cls = inPlan ? 'btn sec2 pl-fb' : 'pr-btn';
+    const button = (label, attrs) => '<button type="button" class="' + cls + '" ' + attrs + (busy ? ' disabled' : '') + '>' + label + '</button>';
+    const action = mode => inPlan ? 'data-pl="print" data-format="' + mode + '"' : 'data-prp="' + esc(id) + '" data-format="' + mode + '"';
+    return '<div class="pr-split">' + button('🖨 Печать', action('classic')) +
+      button('▴', 'data-print-more aria-label="Варианты печати" aria-expanded="false"') +
+      '<div popover="auto" class="pr-options">' + button('С формулой', action('formula')) + button('Краткий', action('short')) + '</div></div>';
+  }
+  function bindPrintMenus(root) {
+    root.querySelectorAll('[data-print-more]').forEach(toggle => {
+      const menu = toggle.nextElementSibling;
+      toggle.popoverTargetElement = menu;
+      menu.addEventListener('beforetoggle', e => {
+        const open = e.newState === 'open';
+        toggle.setAttribute('aria-expanded', String(open));
+        if (open) {
+          const rect = toggle.getBoundingClientRect();
+          menu.style.right = Math.max(0, document.documentElement.clientWidth - rect.right) + 'px';
+          menu.style.bottom = Math.max(0, window.innerHeight - rect.top + 3) + 'px';
+        }
+      });
+    });
+  }
   const CSS = `
+  .pr-split{display:inline-flex;align-items:center;gap:2px}.pr-split [data-print-more]{padding-inline:6px}
+  .pr-options{position:fixed;inset:auto;margin:0;padding:0;border:0;background:transparent}
+  .pr-options:popover-open{display:grid;gap:2px}
   .pr-doc{display:flex;align-items:center;gap:10px;border:1.5px solid #e2e8f0;background:#fff;border-radius:12px;padding:9px 12px;margin:6px 0}
   .pr-doc .pr-t{flex:1;min-width:0} .pr-doc b{display:block;font-size:13.5px;color:#0f172a} .pr-doc small{color:#64748b;font-size:11.5px}
   .pr-btn{border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:10px;padding:7px 12px;font-size:12.5px;font-weight:700;cursor:pointer;white-space:nowrap}
@@ -404,8 +453,7 @@
       if (!P || !P.sq) h += '<div class="card"><div class="hint">Модуль плана не загружен.</div></div>';
       else if (!tab) h += '<div class="card empty">Откройте карточку пациента — здесь появятся его планы лечения.</div>';
       else h += plans.length ? plans.map((p) => '<div class="pr-doc"><span class="pr-t"><b>' + esc(p.title || 'Без названия') + '</b><small>' + esc(p.dateFormatted || '') + ' · ' + rub(+p.totalPrice || 0) + '</small></span>' +
-        (+p.applied ? badge('ok', 'активный') : '') + '<button class="pr-btn" data-prp="' + esc(p.__id__) + '"' + (BUSY ? ' disabled' : '') + '>🖨 Печать</button>' +
-        (FMm ? '<button class="pr-btn" data-prp="' + esc(p.__id__) + '" data-prf2="1"' + (BUSY ? ' disabled' : '') + ' title="С зубной формулой: сейчас и после лечения">🖨 С формулой</button>' : '') + '</div>').join('') : '<div class="hint">У пациента пока нет планов</div>';
+        (+p.applied ? badge('ok', 'активный') : '') + planPrintButtons(p.__id__, BUSY) + '</div>').join('') : '<div class="hint">У пациента пока нет планов</div>';
     }
     h += '</div>';
     if (!A) h += '<div class="hint" style="margin:0 4px 12px">Акт выполненных работ появится здесь, когда открыт визит с услугами.</div>';
@@ -439,11 +487,12 @@
     });
   }
   function bind(P, API) {
+    bindPrintMenus(P);
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     const rr = () => API.rerender();
     on('input,textarea', 'keydown', (e) => e.stopPropagation());   // горячие клавиши SQNS не должны ловить ввод
     on('[data-prp]', 'click', async (e) => {
-      const wf = !!e.currentTarget.dataset.prf2, P2 = PLANV(), id = e.currentTarget.dataset.prp, p = P2.sq.visiblePlans(P2.sq.tabScope()).find((x) => String(x.__id__) === id);
+      const wf = e.currentTarget.dataset.format, P2 = PLANV(), id = e.currentTarget.dataset.prp, p = P2.sq.visiblePlans(P2.sq.tabScope()).find((x) => String(x.__id__) === id);
       if (!p || BUSY) return; BUSY = true; rr();
       try { await printPlan(p, API, wf); } finally { BUSY = false; rr(); }
     });
@@ -512,5 +561,5 @@
   }
   function leave() { VW = 'list'; DRAFT = null; }
 
-  globalThis.SQNSMZ_PRINT = { css: CSS, render, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
+  globalThis.SQNSMZ_PRINT = { css: CSS, planPrintButtons, bindPrintMenus, render, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
 })();

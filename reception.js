@@ -50,14 +50,14 @@
   .patient-tools{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:6px 0}
   .patient-tools .quick{position:relative;width:100%;height:40px;padding:0;background:#dbeafe;border:1px solid #a9c7ee;color:#27497b;border-radius:10px;font:700 19px/1 system-ui}
   .patient-tools .quick:hover:enabled{background:#c4ddff;border-color:#739fe3}.patient-tools .quick:disabled{opacity:.68;cursor:default}
-  .plus,.count:not(:empty){position:absolute;right:2px;bottom:2px;background:#385dae;color:white;border-radius:6px;min-width:13px;font:700 12px/14px system-ui}
-  .count:not(:empty){top:2px;bottom:auto;padding:0 2px}.manage{display:flex;gap:12px}.manage button{font-size:11px;background:transparent;color:#5a6881;padding:2px}
+  .plus{position:absolute;right:2px;bottom:2px;background:#385dae;color:white;border-radius:6px;min-width:13px;font:700 12px/14px system-ui}
+  .count:not(:empty){position:absolute;left:3px;top:3px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:#ea580c;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;border:2px solid #fff}.manage{display:flex;gap:12px}.manage button{font-size:11px;background:transparent;color:#5a6881;padding:2px}
   .grip{height:12px;width:22px;align-self:flex-end;margin-right:5px;cursor:nwse-resize;touch-action:none;background:repeating-linear-gradient(135deg,transparent 0 3px,#94a3b8 3px 4px);clip-path:polygon(100% 0,100% 100%,0 100%)}
   .msg{color:#53647a;font-size:13px;padding:8px}.error{color:#984121}
   `;
   let host, root, api, rows=[], day, doctor, message='', editor, busy=false, loading=false, seq=0, timer, tick=0, showHidden=false, first=true;
   let clinic=[], shifts=null, selected=null;
-  const profiles=new Map(), counts=new Map();
+  const profiles=new Map();
   let followed=null;
   let shiftOnly=true;
   function el(tag, text, cls) {
@@ -101,7 +101,7 @@
     if(busy)return;
     reset=reset || !current();
     const token=++seq; doctor=ctx(); day=new Date(); day.setHours(0,0,0,0);
-    if(reset){followed=null;counts.clear();rows=[];selected=null;shifts=null;clinic=[];editor=null;first=true;showHidden=false;profiles.clear();}
+    if(reset){followed=null;rows=[];selected=null;shifts=null;clinic=[];editor=null;first=true;showHidden=false;profiles.clear();}
     message='';loading=true;paint();
     try {
       if(!doctor?.eid) throw Error('Выберите врача в SQNS');
@@ -143,6 +143,7 @@
       if(old.visit && String((old.person || x.patientInfo)?.id)!==String(p.id)) throw Error('У записи уже есть визит другого пациента');
       n[key]={...old,person:p,until:expires(x)};
     });editor=null;
+    if(!(await api.card(p.id)))selected=null;
   });}
   function editBox(x){
     const box=el('aside'), ed=editor;
@@ -207,19 +208,7 @@
     const badge=el('span',null,'count');prep.append(badge);
     bar.append(tool('▶','Начать приём'),tool('■','Закончить приём'),visit,plan,tool('📷','Фото'),prep);
     const id=String(p.id);
-    function display(n){badge.textContent=n>0?String(n):'';}
-    bar.refresh=()=>{
-      const live=api.prepCount(id);
-      if(live!=null)counts.set(id,{n:live,t:Date.now()});
-      const cached=counts.get(id);display(cached?.n);
-      if(prep.disabled || (cached && Date.now()-cached.t<90000))return;
-      const item={n:cached?.n,t:Date.now()};counts.set(id,item);
-      Promise.resolve(api.fetchPrepCount(id)).then(n=>{
-        if(counts.get(id)!==item)return;
-        item.n=n;if(bar.isConnected)display(n);
-        const shown=root.querySelector('.patient-tools');if(shown!==bar)shown?.refresh();
-      }).catch(()=>{});
-    };
+    bar.refresh=()=>{const n=api.prepCount(id);badge.textContent=n>0?String(n):'';};
     bar.refresh();
   }
   function row(x,main){
@@ -230,7 +219,7 @@
         if(!linked(x))delete n[ruleKey(x)];if(n[eventKey(x)])delete n[eventKey(x)].hidden;
       });})));return;
     }
-    info.append(button(p?.full || x.title || 'Без названия',()=>p?action(()=>api.card(p.id)):edit(x,'bind'),p?'Открыть карту':'Привязать пациента','name'));
+    info.append(p ? el('strong',p.full,'name') : button(x.title || 'Без названия',()=>edit(x,'bind'),'Привязать пациента','name'));
     if(p){
       const what=x.ours ? x.title.split('·').slice(1).map(s=>s.trim()).filter(s=>!/^\+?[\d\s()-]+$/.test(s)).join(' · ') : x.title;
       info.append(el('small',[birth(p.birth),what].filter(Boolean).join(' · ')));
@@ -242,12 +231,23 @@
     if(editor?.x.cal===x.cal && editor.x.id===x.id && main.classList.contains('detail'))main.append(editBox(x));
   }
   const minuteLabel=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+  async function selectPatient(x){
+    const p=linked(x);
+    if(!p || busy || !current())return;
+    busy=true;editor=null;message='';
+    paint();
+    try{
+      const opened=await api.card(p.id);
+      if(opened && current() && rows.some(r=>r.cal===x.cal && r.id===x.id))selected=x;
+    }catch(e){message=e.message || String(e);}
+    finally{busy=false;paint();}
+  }
   function entry(x,parent){
     const p=record(x).person || profiles.get(x.patientInfo?.id) || x.patientInfo;
     const name=p?.full || x.title || 'Без названия';
     const wrap=el('div',null,'entry'), view=()=>{selected=x;editor=null;paint();};
     wrap.dataset.start=+x.s;wrap.dataset.end=+x.e;
-    const card=button('',()=>hidden(x) || p ? view() : edit(x,'bind'),hidden(x)?'Скрытая запись':p?'Сведения о пациенте':'Привязать пациента','patient');
+    const card=button('',()=>hidden(x) ? view() : p ? selectPatient(x) : edit(x,'bind'),hidden(x)?'Скрытая запись':p?'Сведения о пациенте':'Привязать пациента','patient');
     card.append(el('b',name));
     const time=x.allDay?'Весь день':clock(x.s)+'–'+clock(x.e);
     const what=p && (x.ours ? x.title.split('·').slice(1).map(s=>s.trim()).filter(s=>!/^\+?[\d\s()-]+$/.test(s)).join(' · ') : x.title);
@@ -305,7 +305,7 @@
     if(!next)return false;
     const key=JSON.stringify([next.cal,next.id,+next.s]);
     if(key===followed)return false;
-    followed=key;selected=next;return true;
+    followed=key;selectPatient(next);return true;
   }
   function paint(){
     if(!root || host.hidden)return;
@@ -320,7 +320,7 @@
     if(message)main.append(el('div',message,'msg error'));
     if(loading)main.append(el('div','Обновление…','msg'));
     const list=filtered.filter(x=>showHidden || !hidden(x));
-    follow(list);
+    if(follow(list))return;
     const detail=root.querySelector('.detail');detail.replaceChildren();
     const active=list.find(x=>selected && x.id===selected.id && x.cal===selected.cal);
     if(active){
@@ -348,7 +348,7 @@
       updateClock(root.querySelector('.agenda'));
       root.querySelector('.patient-tools')?.refresh();
       if(editor || loading)return;
-      if(follow(rows.filter(visibleShift)))paint();
+      if(follow(rows.filter(visibleShift)))return;
       if(Date.now()-tick>90000){tick=Date.now();load(false);}
     },5000);
   }};

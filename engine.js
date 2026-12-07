@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.28.3';
+  const ENGINE_VERSION = '1.28.4';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -875,13 +875,6 @@
         create: (q, saved) => PATV().addNew({ toast, closePanel }, q, saved),
         allowed: key => !DOCS() || DOCS().allowed(key),
         prepCount: id => PREPV()?.patientCount(id),
-        async fetchPrepCount(id) {
-          const res = await fetch('/admin/clientInfo/getJson/id/' + encodeURIComponent(id), {headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'}});
-          if (!res.ok) return null;
-          const json = await res.json();
-          const patient = [json.model,json.data?.model,json.data,json].find(p => p && String(p.id) === String(id) && Array.isArray(p.treatmentPlans));
-          return patient ? PREPV()?.planCount(patient.treatmentPlans) : null;
-        },
         async patientPanel(id, key) {
           if (DOCS() && !DOCS().allowed(key)) return;
           if (!(await PATV().openCard(id, {toast}))) return;

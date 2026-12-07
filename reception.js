@@ -33,21 +33,23 @@
   input[type=checkbox]{appearance:none;flex:none;position:relative;width:40px;height:22px;border-radius:22px;background:#cbd5e1;margin:0;cursor:pointer;transition:background .2s}
   input[type=checkbox]:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:white;transition:left .2s}
   input[type=checkbox]:checked{background:#6366f1}input[type=checkbox]:checked:after{left:21px}
-  main{flex:1;min-height:0;padding:8px 8px 12px}.grid{position:relative;background:white}
-  .hour{position:absolute;inset-inline:0;color:#64748b;font:600 11px/18px system-ui;font-variant-numeric:tabular-nums;border-top:1px solid #cbd5e1;height:120px;padding-left:3px}
-  .hour:after{content:"";position:absolute;left:45px;right:0;top:50%;border-top:1px dashed #e2e8f0}
-  .track{position:absolute;inset:0 0 0 46px}.slot{position:absolute;padding:1px 2px;container-type:inline-size}
-  .event{width:100%;height:100%;display:flex;flex-direction:column;justify-content:flex-start;align-items:start;overflow:hidden;text-align:left;background:color-mix(in srgb,var(--color) 11%,white);border-left:3px solid var(--color);color:#17233b;padding:2px 6px;border-radius:7px;line-height:1.25}
-  .event:hover{background:color-mix(in srgb,var(--color) 21%,white)}.event small{font-size:11px}.event.muted{opacity:.55}
-  .slot:has(.inline) .event{padding-right:var(--tools)}.slot{overflow:hidden}.more{width:24px;height:24px;padding:0}.inline{max-height:100%}.inline{position:absolute;top:4px;right:5px;display:flex;gap:3px}
-  .quick{width:32px;height:32px;padding:0;background:#f1f5f9;color:#334155;border-radius:10px;font-size:17px}.quick:hover{background:#e2e8f0}
-  .now{position:absolute;left:0;right:0;transform:translateY(-50%);pointer-events:none;color:#b91c1c;text-shadow:0 0 3px white}.now:after{background:#ef4444;height:2px}
+  main{flex:1;min-height:0;padding:8px 12px 12px}
+  .hlabel{font-size:11px;font-weight:750;color:#64748b;font-variant-numeric:tabular-nums;margin:10px 0 4px;letter-spacing:.03em}
+  .entry{display:flex;align-items:center;gap:4px;margin:4px 0;--accent:#0f766e;--wash:#fff}
+  .entry[data-state=past]{--accent:#94a3b8;--wash:#f1f5f9}.entry[data-state=current]{--accent:#4f46e5;--wash:#eef2ff}
+  .patient{flex:1;min-width:0;padding:8px 10px;text-align:left;background:var(--wash);color:#182637;border:1px solid #dbe3eb;border-left:4px solid var(--accent);border-radius:11px}
+  .patient:hover{border-color:var(--accent);background:var(--wash)}.entry[data-state=past] .patient{color:#536174}
+  .patient b{display:block;font-size:14px;line-height:1.28;overflow-wrap:anywhere}.patient small{font-weight:500;line-height:1.35;margin-top:3px}
+  .bindtag{display:inline-block;margin-left:6px;color:#865312;background:#fff0ce;border-radius:6px;padding:1px 5px;font-weight:700;font-size:10px}
+  .quick{flex:none;width:34px;height:34px;border:1px solid #dbe3eb;background:white;border-radius:10px;font-size:17px;padding:0}.quick:hover{background:#eef2ff}
+  .more{width:21px;padding:4px 0;color:#64748b;background:transparent}
+  .now{color:#4338ca;margin:6px 0}.now:after{background:#a5b4fc}
   .detail:not(:empty){position:relative;background:white;border-top:1px solid #cbd5e1;padding:8px 32px 12px 12px;max-height:48%;overflow:auto}.dismiss{position:absolute;right:6px;top:6px}
   .grip{height:12px;width:22px;align-self:flex-end;margin-right:5px;cursor:nwse-resize;touch-action:none;background:repeating-linear-gradient(135deg,transparent 0 3px,#94a3b8 3px 4px);clip-path:polygon(100% 0,100% 100%,0 100%)}
   .msg{color:#53647a;font-size:13px;padding:8px}.error{color:#984121}
   `;
   let host, root, api, rows=[], day, doctor, message='', editor, busy=false, loading=false, seq=0, timer, tick=0, showHidden=false, first=true;
-  let shifts=null, selected=null;
+  let clinic=[], shifts=null, selected=null;
   const profiles=new Map();
   let shiftOnly=true;
   function el(tag, text, cls) {
@@ -91,13 +93,13 @@
     if(busy)return;
     reset=reset || !current();
     const token=++seq; doctor=ctx(); day=new Date(); day.setHours(0,0,0,0);
-    if(reset){rows=[];selected=null;shifts=null;editor=null;first=true;showHidden=false;profiles.clear();}
+    if(reset){rows=[];selected=null;shifts=null;clinic=[];editor=null;first=true;showHidden=false;profiles.clear();}
     message='';loading=true;paint();
     try {
       if(!doctor?.eid) throw Error('Выберите врача в SQNS');
       const list=await sched().receptionDay(doctor,day);
       if(token!==seq || !current())return;
-      rows=list.events; shifts=list.shifts;
+      rows=list.events; shifts=list.shifts;clinic=list.clinic;
     } catch(e){if(token===seq){message=e.message;rows=[];}}
     finally{if(token===seq){loading=false;paint();}}
     if(token!==seq || !current())return;
@@ -112,8 +114,8 @@
     if(token===seq && !editor && !busy)paint();
   }
   function visibleShift(x) {
-    if(!shiftOnly || !x.shifts)return true;
-    return x.shifts.some(([a,b])=>{
+    const ranges=shiftOnly && x.shifts ? x.shifts : clinic;
+    return ranges.some(([a,b])=>{
       const start=new Date(day), end=new Date(day);start.setMinutes(a);end.setMinutes(b);return x.s<end && x.e>start;
     });
   }
@@ -199,58 +201,62 @@
     line.append(button('×',()=>edit(x,'hide'),'Скрыть из приёма','cross'));
     if(editor?.x.cal===x.cal && editor.x.id===x.id && main.classList.contains('detail'))main.append(editBox(x));
   }
+  const minuteLabel=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+  function entry(x,parent){
+    const p=record(x).person || profiles.get(x.patientInfo?.id) || x.patientInfo;
+    const name=p?.full || x.title || 'Без названия';
+    const wrap=el('div',null,'entry'), view=()=>{selected=x;editor=null;paint();};
+    wrap.dataset.start=+x.s;wrap.dataset.end=+x.e;
+    const card=button('',()=>hidden(x)?view():p?action(()=>api.card(p.id)):edit(x,'bind'),hidden(x)?'Скрытая запись':p?'Открыть карту':'Привязать пациента','patient');
+    card.append(el('b',name));
+    const time=x.allDay?'Весь день':clock(x.s)+'–'+clock(x.e);
+    const what=p && (x.ours ? x.title.split('·').slice(1).map(s=>s.trim()).filter(s=>!/^\+?[\d\s()-]+$/.test(s)).join(' · ') : x.title);
+    const meta=el('small',[time,birth(p?.birth),what && what!==name && what].filter(Boolean).join(' · '));
+    if(!p && !hidden(x))meta.append(el('span','Привязать','bindtag'));
+    if(hidden(x))meta.append(el('span','Скрыто','bindtag'));
+    card.append(meta);wrap.append(card);
+    if(p && !hidden(x))wrap.append(...quickActions(x,p));
+    wrap.append(!p && !hidden(x)?button('×',()=>edit(x,'hide'),'Скрыть из приёма','more'):button('⋯',view,'Действия с записью','more'));
+    parent.append(wrap);
+  }
   function timeline(list,main){
-    if(!day || loading && !rows.length || message && !rows.length)return;
-    const minute=d=>d.getHours()*60+d.getMinutes();
-    const bounds=d=>d.toDateString()===day.toDateString()?minute(d):d<day?0:1440;
-    const items=list.filter(x=>!x.allDay).map(x=>({x,s0:bounds(x.s),e0:bounds(x.e)})).filter(item=>item.e0>item.s0);
-    for(const x of list.filter(x=>x.allDay)){if(!selected || x.id!==selected.id || x.cal!==selected.cal)row(x,main);}
-    if(shiftOnly && shifts && !shifts.length && !items.length)return;
-    const ranges=shiftOnly && shifts ? shifts : [[0,1440]];
-    const from=Math.floor(Math.min(...ranges.map(r=>r[0]),...items.map(r=>r.s0))/60)*60;
-    const to=Math.ceil(Math.max(...ranges.map(r=>r[1]),...items.map(r=>r.e0))/60)*60;
-    if(!(to>from))return;
-    const grid=el('div',null,'grid');main.append(grid);
-    const scale=2;grid.style.height=(to-from)*scale+'px';
-    for(let m=from;m<to;m+=60){
-      const hour=el('div',String(m/60).padStart(2,'0')+':00','hour');hour.style.top=(m-from)*scale+'px';grid.append(hour);
+    const ranges=shiftOnly && shifts ? shifts : clinic;
+    if(!day || !ranges.length)return;
+    const grid=el('div',null,'agenda');main.append(grid);
+    for(const x of list.filter(x=>x.allDay))entry(x,grid);
+    const groups=new Map();
+    for(const x of list.filter(x=>!x.allDay)){
+      const range=ranges.filter(([a,b])=>{const s=new Date(day),e=new Date(day);s.setMinutes(a);e.setMinutes(b);return x.s<e && x.e>s;});
+      if(!range.length)continue;
+      const start=Math.max(x.s<day?0:x.s.getHours()*60+x.s.getMinutes(),Math.min(...range.map(r=>r[0])));
+      const hour=Math.floor(start/60);
+      if(!groups.has(hour))groups.set(hour,[]);
+      groups.get(hour).push(x);
     }
-    const track=el('div',null,'track');grid.append(track);
-    for(const item of sched().layoutDay(items)){
-      const {x,s0,e0,n,col}=item;
-      const slot=el('div',null,'slot');
-      Object.assign(slot.style,{top:(s0-from)*scale+'px',height:(e0-s0)*scale+'px',left:col/n*100+'%',width:100/n+'%'});
-      const p=record(x).person || profiles.get(x.patientInfo?.id) || x.patientInfo;
-      const name=p?.full || x.title || 'Без названия';
-      const span=clock(x.s)+'–'+clock(x.e);
-      const view=()=>{selected=x;editor=null;paint();};
-      const card=button(name,()=>hidden(x)?view():p?action(()=>api.card(p.id)):edit(x,'bind'),span+' · '+name,'event');
-      card.style.setProperty('--color',x.color || (p?'#6366f1':'#0f9690'));
-      if(hidden(x))card.classList.add('muted');
-      card.append(el('small',span));slot.append(card);track.append(slot);
-      const tools=el('div',null,'inline');
-      if(p && !hidden(x) && e0-s0>=25 && n===1) tools.append(...quickActions(x,p));
-      if(!p && !hidden(x))tools.append(button('×',()=>edit(x,'hide'),'Скрыть из приёма','more'));
-      else tools.append(button('⋯',view,'Действия с записью','more'));
-      slot.append(tools);
-      slot.style.setProperty('--tools',tools.children.length>1?'104px':'30px');
-      if(p && !hidden(x) && e0-s0>=25){
-        const what=x.ours ? x.title.split('·').slice(1).map(s=>s.trim()).filter(s=>!/^\+?[\d\s()-]+$/.test(s)).join(' · ') : x.title;
-        card.append(el('small',[birth(p.birth),what].filter(Boolean).join(' · ')));
-      }
+    for(let hour=0;hour<24;hour++){
+      const minutes=hour*60, spans=ranges.filter(([a,b])=>a<minutes+60 && b>minutes);
+      if(!spans.length)continue;
+      const block=el('div',null,'period');block.dataset.hour=hour;
+      block.append(el('div',minuteLabel(Math.max(minutes,Math.min(...spans.map(r=>r[0])))), 'hlabel'));
+      for(const x of groups.get(hour) || [])entry(x,block);
+      grid.append(block);
     }
-    grid.dataset.from=from;grid.dataset.to=to;grid.dataset.scale=scale;
-    updateClock(grid);
-    return grid;
+    updateClock(grid);return grid;
   }
   function updateClock(grid){
     if(!grid)return;
-    const now=new Date(), minute=now.getHours()*60+now.getMinutes();
+    const now=new Date(),ms=+now,minute=now.getHours()*60+now.getMinutes();
+    for(const node of grid.querySelectorAll('.entry')){
+      node.dataset.state=ms>=Number(node.dataset.end)?'past':ms>=Number(node.dataset.start)?'current':'future';
+    }
+    const ranges=shiftOnly && shifts ? shifts : clinic;
+    const block=grid.querySelector('[data-hour="'+now.getHours()+'"]');
     let marker=grid.querySelector('.now');
-    if(minute<Number(grid.dataset.from) || minute>=Number(grid.dataset.to)){marker?.remove();return;}
-    if(!marker){marker=el('div',null,'now');grid.append(marker);}
+    if(!block || !ranges.some(([a,b])=>minute>=a && minute<b)){marker?.remove();return;}
+    if(!marker)marker=el('div',null,'now');
     marker.textContent='Сейчас '+clock(now);
-    marker.style.top=(minute-Number(grid.dataset.from))*Number(grid.dataset.scale)+'px';
+    const next=[...block.querySelectorAll('.entry')].find(e=>Number(e.dataset.start)>ms);
+    block.insertBefore(marker,next || null);
   }
   function paint(){
     if(!root || host.hidden)return;
@@ -275,7 +281,7 @@
     if(!list.length && !loading && !message)main.prepend(el('div',shiftOnly?'В пределах смены записей нет':'На сегодня записей нет','msg'));
     main.scrollTop=scroll;
     if(first && grid && !loading){
-      const anchor=grid.querySelector('.now') || grid.querySelector('.slot');
+      const anchor=grid.querySelector('.now') || grid.querySelector('.entry');
       if(anchor)main.scrollTop+=anchor.getBoundingClientRect().top-main.getBoundingClientRect().top-main.clientHeight/3;
       first=false;
     }
@@ -289,7 +295,7 @@
       if(busy)return;
       if(!current()){load(true);return;}
       if(editor?.created && patients().ident()?.id!==editor.active){editor.active=patients().ident()?.id;paint();}
-      updateClock(root.querySelector('.grid'));
+      updateClock(root.querySelector('.agenda'));
       if(editor || loading)return;
       if(Date.now()-tick>90000){tick=Date.now();load(false);}
     },5000);

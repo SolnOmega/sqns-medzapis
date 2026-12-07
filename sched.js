@@ -1226,7 +1226,6 @@
     open, close, isOpen: () => UI.open,
     status: () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v }),
     receptionDoctor: () => API.doctor(),
-    layoutDay: layout,
     async receptionDay(doctor, day) {
       const provider = PRV();
       if (!(await provider.status()).configured) throw Error('Настройте мост Google Календаря в модуле «Запись»');
@@ -1242,7 +1241,7 @@
         patientInfo: x.patient ? patOf(x) || { id: x.patient, full: x.title } : null,
       }))).sort((a,b) => a.s - b.s || a.title.localeCompare(b.title, 'ru'));
       const shifts = calendars.map(c => shiftsOf(c.id, day, cfg));
-      return {events, shifts: shifts.includes(null) ? null : shifts.flat()};
+      return {events, shifts: shifts.includes(null) ? null : shifts.flat(), clinic: cfg.shifts.map(s => [toMin(s.from), toMin(s.to)])};
     },
     async receptionEdit(cal, change) {
       const provider = PRV();

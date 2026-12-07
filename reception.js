@@ -59,19 +59,31 @@
   let clinic=[], shifts=null, selected=null;
   const profiles=new Map(), lookups=new Map();
   const fold=s=>String(s || '').toLocaleLowerCase('ru').replace(/ё/g,'е');
-  const service=/^(?:контроль|консультация|приём|прием|осмотр|лечение|снятие|установка|примерка|гигиена|пломба|удаление|коронка|чистка|имплантация|починка|ремонт|коррекция|фиксация|перебазировка|протезирование|реставрация)$/iu;
   function namePrefix(title){
-    const words=String(title).trim().replace(/,\s*(?=[а-яё])/giu,' ').match(/^([а-яё]+(?:-[а-яё]+)*)(?![а-яё-])(?:\s+([а-яё]+(?:-[а-яё]+)*))?(?:\s+([а-яё]+(?:-[а-яё]+)*))?/iu);
-    if(!words || words[1].length<2 || /^(обед|перерыв|блок|отпуск|не|занято|выходной|окно|совещание)$/iu.test(words[1]) || service.test(words[1]))return [];
-    const names=[words[1]];
-    for(const word of words.slice(2)){if(!word || service.test(word))break;names.push(word);}
-    return names.map(fold);
+    const first=String(title || '').trim().match(/^([а-яё]+(?:-[а-яё]+)*)(?=$|[\s,.;:()–—])/iu);
+    if(!first)return [];
+    const tail=String(title).trim().slice(first[0].length).replace(/^[\s,]+/u,'');
+    const words=tail.match(/^([а-яё]+(?:-[а-яё]+)*)(?=$|[\s.,;:()–—])(?:[\s.,]+([а-яё]+(?:-[а-яё]+)*)(?=$|[\s.,;:()–—]))?/iu);
+    if(!words)return [fold(first[1])];
+    return [fold(first[1]),fold(words[1]),fold(words[2])];
   }
   function candidates(names,page){
-    const family=page.list.filter(p=>p.id && fold(p.ln)===names[0]);
-    const exact=family.filter(p=>(names.length<2 || fold(p.fn)===names[1]) && (names.length<3 || fold(p.pn)===names[2]));
-    const hits=Array.from(new Map((exact.length?exact:family).map(p=>[String(p.id),person(p)])).values());
-    return {hits, single:page.complete && exact.length===1 ? hits[0] : null};
+    const family=Array.from(new Map(page.list.filter(p=>p.id && fold(p.ln)===names[0]).map(p=>[String(p.id),p])).values());
+    let chosen=family.length===1 ? family[0] : null;
+    if(!chosen && names[1]){
+      let given=names[1], middle=names[2];
+      // Короткое полное имя учитываем прежде, чем разбирать две буквы как инициалы.
+      if(given.length===2 && !family.some(p=>fold(p.fn)===given)){
+        middle=given[1];given=given[0];
+      }
+      const matches=(value,part)=>part.length===1 ? fold(value).startsWith(part) : fold(value)===part;
+      const byName=family.filter(p=>matches(p.fn,given));
+      const byBoth=middle ? byName.filter(p=>matches(p.pn,middle)) : [];
+      if(byBoth.length===1)chosen=byBoth[0];
+      else if(byName.length===1 && (!middle || middle.length>1 && given.length>1))chosen=byName[0];
+    }
+    const single=page.complete && chosen ? person(chosen) : null;
+    return {hits:single ? [single] : family.map(person), single};
   }
   function surnamePage(name){
     const cached=lookups.get(name);

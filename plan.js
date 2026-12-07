@@ -825,9 +825,18 @@
     if (ACT && PS && PS.view === 'build') V.bind(P, Object.assign({}, API, { marks: () => marksOf(E.inPlan() ? formulaAt(ACT.si, ACT.bi) : null) }));
   }
   // выход из вкладки: состояние «Услуг» возвращается
+  function beginDraft(API, client){
+    if (!client || String(clientOf(tabScope())) !== String(client)) return false;
+    if (PS?.busy) return false;
+    if (!(String(PS?.client) === String(client) && PS.view === 'build')) {
+      PS = Object.assign(blank(), {view:'build', client:clientOf(tabScope()), base:baseFormula(API)});
+      ACT = null;
+    }
+    return true;
+  }
   function leave() { E.leave(); }
 
   // для печати (print.js): план и карточка пациента на странице
   const sq = { freshProv, tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, joinComment, cutPrep, fpItems, perTooth, isSvc, planFormulas, addPlanItem, savePlan, showPlanTab };
-  globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, perTooth, provOf, MARK, reset: () => { PS = null; ACT = null; } } };
+  globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, beginDraft, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, perTooth, provOf, MARK, reset: () => { PS = null; ACT = null; } } };
 })();

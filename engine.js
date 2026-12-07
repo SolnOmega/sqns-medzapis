@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.28.2';
+  const ENGINE_VERSION = '1.28.3';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -873,6 +873,29 @@
       globalThis.SQNSMZ_RECEPTION.toggle({
         card: id => PATV().openCard(id, { toast }),
         create: (q, saved) => PATV().addNew({ toast, closePanel }, q, saved),
+        allowed: key => !DOCS() || DOCS().allowed(key),
+        prepCount: id => PREPV()?.patientCount(id),
+        async fetchPrepCount(id) {
+          const res = await fetch('/admin/clientInfo/getJson/id/' + encodeURIComponent(id), {headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'}});
+          if (!res.ok) return null;
+          const json = await res.json();
+          const patient = [json.model,json.data?.model,json.data,json].find(p => p && String(p.id) === String(id) && Array.isArray(p.treatmentPlans));
+          return patient ? PREPV()?.planCount(patient.treatmentPlans) : null;
+        },
+        async patientPanel(id, key) {
+          if (DOCS() && !DOCS().allowed(key)) return;
+          if (!(await PATV().openCard(id, {toast}))) return;
+          const tab = document.querySelector('a[href="#treatmentPlan"]');
+          if (!tab) throw Error('Вкладка планов пациента недоступна');
+          if (!tab.parentElement?.classList.contains('ui-state-active')) {
+            if (key === 'plan') PLAN_FROM = tabsApi()?.now();
+            tab.click();
+          }
+          for (let i=0; i<50 && PREPV()?.patientCount(id)==null; i++) await sleep(100);
+          if (String(patId()) !== String(id) || PREPV()?.patientCount(id)==null) throw Error('Планы выбранного пациента ещё не загрузились');
+          if (key === 'plan' && !PLANV()?.beginDraft(SVC_API,id)) throw Error('Не удалось открыть новый план лечения');
+          openPanel(key);
+        },
         async visit(id, existing) {
           if (!(await PATV().openCard(id, { toast }))) return null;
           document.querySelector('a[href="#caseHistory"]')?.click();

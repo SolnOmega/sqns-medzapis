@@ -365,6 +365,15 @@
   // где хранится подготовка пациента: { id, sys, title } или null
   function where() { try { const tab = tabQuick() || tabScope(), cur = tab && latest(tab); return cur ? { id: cur.plan.id, sys: isSys(cur.plan), title: cur.plan.title } : null; } catch (e) { return null; } }
   function progress() { try { const tab = tabQuick() || tabScope(), cur = tab && latest(tab); if (!cur) return null; const L = cur.R.items.filter((it) => it.st !== 'skip'); return { done: L.filter((it) => it.st === 'done').length, total: L.length }; } catch (e) { return null; } }
+  function patientCount(id) {
+    const tab = tabQuick();
+    if (clientOf(tab) !== String(id) || !Array.isArray(tab?.treatmentPlans)) return null;
+    return planCount(tab.treatmentPlans);
+  }
+  function planCount(plans) {
+    const cur = latest({treatmentPlans:plans});
+    return cur ? cur.R.items.filter(isOpen).length : 0;
+  }
   function count() { try { const tab = tabQuick(), cur = tab && latest(tab); return cur ? cur.R.items.filter(isOpen).length : 0; } catch (e) { return 0; } }
 
   /* ---------------- формула пациента (подсказки и метки) ---------------- */
@@ -896,6 +905,6 @@
     return out;
   }
 
-  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, progress, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, itemsFor, mem, memSet, memPending, memAutoFlush, unfinished, sysPlan: () => { const t = tabQuick() || tabScope(); return t ? sysPlan(t) : null; }, todayIso, isoOf, prepOf: (p) => { const R = PCget(p); return R && !R.closed ? R : null; },
+  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, patientCount, planCount, progress, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, itemsFor, mem, memSet, memPending, memAutoFlush, unfinished, sysPlan: () => { const t = tabQuick() || tabScope(); return t ? sysPlan(t) : null; }, todayIso, isoOf, prepOf: (p) => { const R = PCget(p); return R && !R.closed ? R : null; },
     _test: { svcKind, flagsOf, mpend, parse, latest: () => { const t = tabScope(); return t && latest(t); }, state: () => PP, reset: () => { PP = null; }, mergeEdit, pend, write } };
 })();

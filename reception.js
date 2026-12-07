@@ -10,7 +10,7 @@
   const eventKey = x => 'event:' + x.id;
   const ruleKey = x => 'rule:' + JSON.stringify([x.title.trim().toLocaleLowerCase('ru'), x.allDay ? 'day' : clock(x.s)]);
   const record = x => x.notes[eventKey(x)] || {};
-  const linked = x => record(x).person || x.patientInfo;
+  const linked = x => record(x).person || x.patientInfo || x.autoPerson;
   const hidden = x => record(x).hidden || (!linked(x) && x.notes[ruleKey(x)]);
   const expires = x => x.e.getTime() + 86400000 * 7;
   const theme = `
@@ -57,7 +57,28 @@
   `;
   let host, root, api, rows=[], day, doctor, message='', editor, busy=false, loading=false, seq=0, timer, tick=0, showHidden=false, first=true;
   let clinic=[], shifts=null, selected=null;
-  const profiles=new Map();
+  const profiles=new Map(), lookups=new Map();
+  const fold=s=>String(s || '').toLocaleLowerCase('ru').replace(/ё/g,'е');
+  const service=/^(?:контроль|консультация|приём|прием|осмотр|лечение|снятие|установка|примерка|гигиена|пломба|удаление|коронка|чистка|имплантация)$/iu;
+  function namePrefix(title){
+    const words=String(title).trim().replace(/,\s*(?=[а-яё])/giu,' ').match(/^([а-яё]+(?:-[а-яё]+)*)(?![а-яё-])(?:\s+([а-яё]+(?:-[а-яё]+)*))?(?:\s+([а-яё]+(?:-[а-яё]+)*))?/iu);
+    if(!words || words[1].length<2 || /^(обед|перерыв|блок|отпуск|не|занято|выходной|окно|совещание)$/iu.test(words[1]) || service.test(words[1]))return [];
+    const names=[words[1]];
+    for(const word of words.slice(2)){if(!word || service.test(word))break;names.push(word);}
+    return names.map(fold);
+  }
+  function candidates(names,page){
+    const family=page.list.filter(p=>p.id && fold(p.ln)===names[0]);
+    const exact=family.filter(p=>(names.length<2 || fold(p.fn)===names[1]) && (names.length<3 || fold(p.pn)===names[2]));
+    const hits=Array.from(new Map((exact.length?exact:family).map(p=>[String(p.id),person(p)])).values());
+    return {hits, single:page.complete && exact.length===1 ? hits[0] : null};
+  }
+  function surnamePage(name){
+    const cached=lookups.get(name);
+    if(cached && Date.now()-cached.at<300000)return cached.task;
+    const task=patients().surnamePage(name).catch(e=>{lookups.delete(name);throw e;});
+    lookups.set(name,{task,at:Date.now()});return task;
+  }
   let followed=null;
   let shiftOnly=true;
   function el(tag, text, cls) {
@@ -101,7 +122,7 @@
     if(busy)return;
     reset=reset || !current();
     const token=++seq; doctor=ctx(); day=new Date(); day.setHours(0,0,0,0);
-    if(reset){followed=null;rows=[];selected=null;shifts=null;clinic=[];editor=null;first=true;showHidden=false;profiles.clear();}
+    if(reset){followed=null;rows=[];selected=null;shifts=null;clinic=[];editor=null;first=true;showHidden=false;profiles.clear();lookups.clear();}
     message='';loading=true;paint();
     try {
       if(!doctor?.eid) throw Error('Выберите врача в SQNS');
@@ -111,14 +132,26 @@
     } catch(e){if(token===seq){message=e.message;rows=[];}}
     finally{if(token===seq){loading=false;paint();}}
     if(token!==seq || !current())return;
-    for(const x of rows){
-      const p=x.patientInfo;
-      if(!p?.id || !p.full || profiles.has(p.id))continue;
-      try{const found=(await patients().find(p.full)).find(v=>String(v.id)===String(p.id));
-        if(token!==seq || !current())return;
-        if(found)profiles.set(p.id,person(found));
-      }catch{}
+    const queue=rows.slice().sort((a,b)=>Number(visibleShift(b))-Number(visibleShift(a)));
+    async function enrich(){
+      while(queue.length && token===seq && current()){
+        const x=queue.shift(), p=x.patientInfo;
+        try{
+          if(p?.id && p.full && !profiles.has(p.id)){
+            const found=(await patients().find(p.full)).find(v=>String(v.id)===String(p.id));
+            if(found && token===seq)profiles.set(p.id,person(found));
+          }else if(!p && !record(x).person && !hidden(x) && !x.allDay){
+            const names=namePrefix(x.title);
+            if(!names.length)continue;
+            const result=candidates(names,await surnamePage(names[0]));
+            if(token!==seq || !current())return;
+            x.autoPerson=result.single;x.matches=result.hits;
+            if(editor?.x===x && editor.mode==='bind')root.querySelector('.suggestions')?.replaceChildren(...suggestions(x));
+          }
+        }catch{/* Ручной поиск доступен при сбое фонового запроса. */}
+      }
     }
+    await Promise.all([enrich(),enrich()]);
     if(token===seq && !editor && !busy)paint();
   }
   function visibleShift(x) {
@@ -141,10 +174,13 @@
     await save(x,n=>{const key=eventKey(x), old=n[key] || {};
       if(old.lock>Date.now()-120000)throw Error('Для этой записи открывается визит');
       if(old.visit && String((old.person || x.patientInfo)?.id)!==String(p.id)) throw Error('У записи уже есть визит другого пациента');
-      n[key]={...old,person:p,until:expires(x)};
+      n[key]={...old,person:p,automatic:false,until:expires(x)};
     });editor=null;
     if(!(await api.card(p.id)))selected=null;
   });}
+  function suggestions(x){
+    return (x.matches || []).map(p=>button([p.full,p.birth].filter(Boolean).join(' · '),()=>bind(x,p),null,'result'));
+  }
   function editBox(x){
     const box=el('aside'), ed=editor;
     if(ed.mode==='hide'){
@@ -157,7 +193,7 @@
       })),button('Отмена',()=>{editor=null;paint();}));return box;
     }
     const input=el('input');input.type='search';input.placeholder='ФИО или телефон';input.value=ed.q || '';
-    const results=el('div');box.append(input,results);
+    const results=el('div'),choices=el('div',null,'suggestions');choices.append(...suggestions(x));box.append(input,choices,results);
     const search=async()=>{
       const q=input.value.trim();ed.q=q;results.replaceChildren();if(q.length<2)return;
       try{const list=await patients().find(q);if(ed!==editor || input.value.trim()!==q)return;
@@ -165,13 +201,13 @@
         list.forEach(raw=>{const p=person(raw);results.append(button([p.full,p.birth].filter(Boolean).join(' · '),()=>bind(x,p),null,'result'));});
       }catch(e){if(ed===editor && input.value.trim()===q)results.textContent=e.message;}
     };
-    let debounce; input.oninput=()=>{clearTimeout(debounce);ed.q=input.value;results.replaceChildren();debounce=setTimeout(search,220);};
+    let debounce; input.oninput=()=>{choices.hidden=!!input.value.trim();clearTimeout(debounce);ed.q=input.value;results.replaceChildren();debounce=setTimeout(search,220);};
     box.append(button('Создать пациента',async()=>{await api.create(input.value.trim(),async raw=>{
       try{
         const p=person(raw);
         await save(x,n=>{const key=eventKey(x), old=n[key] || {};
           if(old.person || old.visit || old.lock>Date.now()-120000 || x.patientInfo)throw Error('Сначала подтвердите смену привязки');
-          n[key]={...old,person:p,until:expires(x)};
+          n[key]={...old,person:p,automatic:false,until:expires(x)};
         });
         if(editor===ed)editor=null;
       }catch(e){message=e.message;}paint();
@@ -186,7 +222,7 @@
     return button('🧾',()=>action(async()=>{
         if(rec.visit){await api.visit(p.id,rec.visit);return;}
         const key=eventKey(x), lock=Date.now();
-        await save(x,n=>{const v=n[key] || {};if(v.visit || v.lock>Date.now()-120000 || String((v.person || x.patientInfo)?.id)!==String(p.id))throw Error('Запись изменилась. Обновите список.');n[key]={...v,lock,until:expires(x)};});
+        await save(x,n=>{const v=n[key] || {};if(v.visit || v.lock>Date.now()-120000 || String((v.person || x.patientInfo || x.autoPerson)?.id)!==String(p.id))throw Error('Запись изменилась. Обновите список.');n[key]={...v,...(x.autoPerson && !v.person ? {person:p,automatic:true}:{}),lock,until:expires(x)};});
         let id;
         try{id=await api.visit(p.id);}finally{await save(x,n=>{const v=n[key];if(v?.lock===lock){delete v.lock;if(id)v.visit=id;}});}
         if(!id)message='Номер визита не получен. Проверьте историю пациента перед повтором.';
@@ -212,7 +248,7 @@
     bar.refresh();
   }
   function row(x,main){
-    const line=el('div',null,'row'), info=el('div',null,'details'), rec=record(x), p=rec.person || profiles.get(x.patientInfo?.id) || x.patientInfo;
+    const line=el('div',null,'row'), info=el('div',null,'details'), rec=record(x), p=rec.person || profiles.get(x.patientInfo?.id) || x.patientInfo || x.autoPerson;
     line.append(el('time',x.allDay?'День':clock(x.s)),info);main.append(line);
     if(hidden(x)){
       info.append(el('small',x.title),button('Вернуть',()=>action(async()=>{await save(x,n=>{
@@ -243,7 +279,7 @@
     finally{busy=false;paint();}
   }
   function entry(x,parent){
-    const p=record(x).person || profiles.get(x.patientInfo?.id) || x.patientInfo;
+    const p=record(x).person || profiles.get(x.patientInfo?.id) || x.patientInfo || x.autoPerson;
     const name=p?.full || x.title || 'Без названия';
     const wrap=el('div',null,'entry'), view=()=>{selected=x;editor=null;paint();};
     wrap.dataset.start=+x.s;wrap.dataset.end=+x.e;
@@ -254,7 +290,10 @@
     const meta=el('small',[time,birth(p?.birth),what && what!==name && what].filter(Boolean).join(' · '));
     if(!p && !hidden(x))meta.append(el('span','Привязать','bindtag'));
     if(hidden(x))meta.append(el('span','Скрыто','bindtag'));
+    const automatic=record(x).automatic || (!record(x).person && x.autoPerson);
+    if(automatic && !hidden(x))meta.append(el('span','Не из SQNS','bindtag'));
     card.append(meta);wrap.append(card);
+    if(automatic && !hidden(x))wrap.append(button('Заменить',()=>edit(x,'bind'),'Заменить пациента'));
     if(selected?.id===x.id && selected.cal===x.cal)card.setAttribute('aria-pressed','true');
     parent.append(wrap);
   }

@@ -58,7 +58,7 @@
         const j = await r.json().catch(() => null);
         if (!j || !Array.isArray(j.models)) { lastErr = 'неожиданный ответ'; continue; }
         URL_OK = u;
-        return { list: j.models.map(lean), more: (+j.pageCount || 1) > 1 };
+        return { complete: Number(j.pageCount) === 1 || (j.pageCount == null && j.models.length < 20), list: j.models.map(lean), more: (+j.pageCount || 1) > 1 };
       } catch (e) { if (e && e.name === 'AbortError') throw e; lastErr = String((e && e.message) || e); }
     }
     throw new Error('список пациентов не ответил (' + lastErr + '). Откройте один раз штатный список пациентов SQNS и попробуйте снова.');
@@ -404,5 +404,5 @@
     if (/^[\d\s()+-]+$/.test(q)) { const d = telDigits(q); return d.length < 3 ? [] : (await query({ telephoneWidthAdditional: d }, signal)).list; }
     return q.length < 2 ? [] : (await query({ nameLike: q }, signal)).list;
   }
-  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, find, dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, addNew, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
+  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, find, surnamePage: name => query({nameLike:name}), dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, addNew, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
 })();

@@ -1229,13 +1229,19 @@
     async receptionDay(doctor, day) {
       const provider = PRV();
       if (!(await provider.status()).configured) throw Error('Настройте мост Google Календаря в модуле «Запись»');
+      const end = new Date(day); end.setDate(end.getDate() + 1);
+      const cacheKey = 'receptionCalendars.' + doctor.eid;
+      const previous = ls.get(cacheKey,null);
+      const early = Array.isArray(previous) && previous.length ? provider.list(previous,day,end,true).catch(()=>null) : null;
       const boot = await provider.boot();
       if (!boot.cfg.ok) throw Error('Не удалось получить общие настройки смен');
       const cfg = normCfg(boot.cfg.data);
       const calendars = resources(boot.cals, cfg).filter(c => c.emp && String(c.emp) === String(doctor.eid));
       if (!calendars.length) throw Error('В настройках «Записи» укажите календарь этого врача');
-      const end = new Date(day); end.setDate(end.getDate() + 1);
-      const data = await provider.list(calendars.map(c => c.id), day, end, true);
+      const ids = calendars.map(c=>c.id).sort();
+      ls.set(cacheKey,ids);
+      const reusable = JSON.stringify(previous) === JSON.stringify(ids) && await early;
+      const data = reusable || await provider.list(ids,day,end,true);
       const events = calendars.flatMap(c => (data[c.id] || []).map(x => ({
         ...x, shifts: shiftsOf(c.id, day, cfg), notes: cfg.cals[c.id].reception || {},
         patientInfo: x.patient ? patOf(x) || { id: x.patient, full: x.title } : null,

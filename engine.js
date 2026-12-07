@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = '1.28.0';
+  const ENGINE_VERSION = '1.28.1';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -1874,7 +1874,7 @@
     }
   }, true);
   console.log('%c[Медзапись] скрипт загружен', 'color:#6366f1;font-weight:bold');
-  let booted = false;
+  let booted = false, receptionDoctorId = null;
   document.addEventListener('click', (e) => {
     if (popOpen && !e.composedPath().includes(root.getElementById('dpop'))) togglePop(false);
     if (dockExpanded && !e.composedPath().includes(root.getElementById('dock'))) expandDock(false);
@@ -1888,6 +1888,12 @@
       phInit();
       globalThis.SQNSMZ_TICKET?.init(() => openPanel('ticket'), closePanel);
       schedInit();
+      const session = DOCS()?.current();
+      if (session?.mode === 'doc' && receptionDoctorId !== session.doc.id) {
+        if (receptionDoctorId !== null) globalThis.SQNSMZ_RECEPTION?.close();
+        receptionDoctorId = session.doc.id;
+        if (session.doc.receptionAuto && globalThis.SQNSMZ_RECEPTION && !globalThis.SQNSMZ_RECEPTION.isOpen()) dockAction('reception');
+      }
       renderDock();
       checkPage();
       preloadPlans();

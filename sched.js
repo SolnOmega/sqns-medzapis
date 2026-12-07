@@ -1226,6 +1226,7 @@
     open, close, isOpen: () => UI.open,
     status: () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v }),
     receptionDoctor: () => API.doctor(),
+    layoutDay: layout,
     async receptionDay(doctor, day) {
       const provider = PRV();
       if (!(await provider.status()).configured) throw Error('Настройте мост Google Календаря в модуле «Запись»');
@@ -1236,10 +1237,12 @@
       if (!calendars.length) throw Error('В настройках «Записи» укажите календарь этого врача');
       const end = new Date(day); end.setDate(end.getDate() + 1);
       const data = await provider.list(calendars.map(c => c.id), day, end, true);
-      return calendars.flatMap(c => (data[c.id] || []).map(x => ({
+      const events = calendars.flatMap(c => (data[c.id] || []).map(x => ({
         ...x, shifts: shiftsOf(c.id, day, cfg), notes: cfg.cals[c.id].reception || {},
         patientInfo: x.patient ? patOf(x) || { id: x.patient, full: x.title } : null,
       }))).sort((a,b) => a.s - b.s || a.title.localeCompare(b.title, 'ru'));
+      const shifts = calendars.map(c => shiftsOf(c.id, day, cfg));
+      return {events, shifts: shifts.includes(null) ? null : shifts.flat()};
     },
     async receptionEdit(cal, change) {
       const provider = PRV();

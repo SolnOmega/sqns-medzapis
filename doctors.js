@@ -246,6 +246,10 @@
   .dp-cl{display:flex;gap:6px;flex-wrap:wrap}
   .dp-c{width:26px;height:26px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #cbd5e1;cursor:pointer;padding:0}
   .dp-c.on{box-shadow:0 0 0 2px #0f172a}
+  .dp-auto{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer}
+  .dp-auto input{appearance:none;position:relative;width:40px;height:22px;border-radius:22px;background:#cbd5e1;cursor:pointer;margin:0}
+  .dp-auto input:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:white;transition:left .2s}
+  .dp-auto input:checked{background:#6366f1}.dp-auto input:checked:after{left:21px}
   .dp-fe{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}
   .dp-fe label{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:#334155;cursor:pointer;padding:3px 0}
   .dp-fe input{width:16px;height:16px;accent-color:#4f46e5;cursor:pointer}
@@ -275,6 +279,7 @@
       '<div class="dp-l">Цвет</div>' + colorsH(d.color) +
       '<label class="dp-l" for="sqnsmz-dlayout" style="display:block">Расположение панели</label><select id="sqnsmz-dlayout" data-dlayout>' +
       DOCK_LAYOUTS.map(([key, title]) => '<option value="' + key + '"' + (dockLayout(d.dockLayout) === key ? ' selected' : '') + '>' + title + '</option>').join('') + '</select>' +
+      '<div class="dp-l">Приём</div><label class="dp-auto"><input type="checkbox" data-dauto' + (d.receptionAuto ? ' checked' : '') + '>Открывать при входе в SQNS</label>' +
       '<div class="dp-l">Что показывать</div><div class="dp-fe">' + FEATURES.map(([k, t]) => '<label><input type="checkbox" data-dfeat="' + k + '"' + (F[k] === false ? '' : ' checked') + '>' + t + '</label>').join('') + '</div>' +
       '<div class="dp-b"><button class="dp-re" data-dre="' + esc(id) + '">Войти заново</button><span class="sp"></span><button class="dp-del" data-ddel="' + esc(id) + '">Убрать из списка</button></div>' +
       '<div class="dp-b" style="margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0"><span class="sp"></span><button class="dp-no" data-dcancel>Отмена</button><button class="dp-ok" data-dsave>Сохранить</button></div></div>';
@@ -316,7 +321,7 @@
       if (id === 'new' || id === 'unknown') { addDoctor(color); return; }
       const nm = f.querySelector('[data-dname]'), ps = f.querySelector('[data-dpos]'), feats = {};
       f.querySelectorAll('[data-dfeat]').forEach((cb) => { feats[cb.dataset.dfeat] = cb.checked; });
-      editDoctor(id, { color, dockLayout: dockLayout(f.querySelector('[data-dlayout]').value), label: nm ? nm.value.trim() : '', pos: ps ? ps.value.trim() : '', features: feats });
+      editDoctor(id, { color, receptionAuto: f.querySelector('[data-dauto]').checked, dockLayout: dockLayout(f.querySelector('[data-dlayout]').value), label: nm ? nm.value.trim() : '', pos: ps ? ps.value.trim() : '', features: feats });
     });
     P.querySelectorAll('[data-dname],[data-dpos]').forEach((inp) => inp.addEventListener('keydown', (e) => e.stopPropagation()));
     P.addEventListener('click', (e) => e.stopPropagation());

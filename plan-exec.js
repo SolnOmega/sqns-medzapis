@@ -280,16 +280,17 @@
     if (X.busy || !C0.length || C0.some((c) => c.bad)) return;
     X.busy = true; X.error = ''; API.rerender();
     const created = [], VA = V().visit, fx = V().fx;
-    let vf = null;
+    let vf = VA.visitForm();
     try {
-      if (!VA.visitForm()) throw new Error('Визит не открыт: откройте визит пациента на вкладке «История болезни»');
+      if (!vf) throw new Error('Визит не открыт: откройте визит пациента на вкладке «История болезни»');
       const C = C0.some((c) => c.split) ? await splitAndRemap(C0) : C0;
       await VA.showVisitTab();
-      vf = VA.visitForm(); if (!vf) throw new Error('Визит не открыт');
+      if (VA.visitForm() !== vf) throw new Error('Визит сменился');
       const PM = X.pon ? prepM(C) : [];
       const F = X.fon ? fPlan(C) : null;
       let priceWarn = 0;
       for (const c of C) {
+        if (VA.visitForm() !== vf) throw new Error('Визит сменился');
         if (!c.it.service) throw new Error('В строке плана нет услуги: ' + c.it.name);
         const NEW = await VA.addOne(vf, { teeth: c.teeth, qty: c.qty }, c.it.service);
         created.push(NEW);
@@ -303,11 +304,19 @@
       let fMsg = '';
       if (F && F.ok && F.ch.length) {
         try { fx.applyChanges(F.comp, F.ch); d.fch = F.ch; d.fComp = F.comp; d.fText = fx.changesText(F.j, F.ch, API); fMsg = ', зубная формула обновлена';
-          d.omaps = orthoMaps(C); if (V().tableSync) V().tableSync(API, d, d.omaps); }
+          d.omaps = orthoMaps(C); }
         catch (e) { fMsg = '. Формулу обновить не удалось'; }
       }
-      API.toast('Добавлено из плана: ' + created.length + fMsg + '. Проверьте и сохраните визит.', 'ok');
-      if (PM.length && prepOk()) {
+      if (priceWarn) {
+        X.error = 'Проверьте цены из плана и сохраните визит в SQNS.';
+      } else {
+        X.saving = true; d.saveAttempted = true; API.rerender();
+        const result = await VA.saveAdded(vf, created);
+        d.rows = result.rows; d.vf = result.vf; X.error = result.warning;
+        if (!X.error && d.fch) V().tableSync(API, d, d.omaps);
+      }
+      API.toast(X.error || ('Визит сохранён. Добавлено из плана: ' + created.length + fMsg), X.error ? 'warn' : 'ok');
+      if (!X.error && PM.length && prepOk()) {
         d.pmark = { busy: true };
         PREP().mark(PM, API).then((r) => { d.pmark = r; if (X && X.done === d) API.rerender(); });
       }
@@ -316,22 +325,27 @@
       if (created.length) X.done = { rows: created, vf: vf || VA.visitForm(), n: created.length, partial: true, plan: X.plan && X.plan.title };
       API.toast('Ошибка: ' + X.error, 'bad');
     }
-    X.busy = false; API.rebuild(); API.rerender();
+    X.saving = false; X.busy = false; API.rebuild(); API.rerender();
   }
-  function doUndo(API) {
-    const d = X.done; if (!d) return;
-    const vf = d.vf || V().visit.visitForm(), fx = V().fx;
-    if (vf) { d.rows.forEach((it) => { try { vf.removeRow(it); } catch (e) { /* */ } }); applyRoot(vf); }
+  async function doUndo(API) {
+    const d = X.done; if (X.busy || !d || !d.rows.length) return;
+    const VA = V().visit, vf = d.vf, fx = V().fx;
+    try { VA.removeAdded(vf, d.rows); }
+    catch (e) { X.error = msg(e); API.rerender(); return; }
+    X.busy = true; X.saving = true; API.rerender();
     let fMsg = '';
     if (d.fch && d.fch.length) {
       const comp = d.fComp && !d.fComp.$$destroyed ? d.fComp : fx.fComp();
       try { if (!comp) throw new Error('нет формулы'); fx.applyChanges(comp, fx.invert(d.fch)); fMsg = ', изменения формулы отменены';
-        const FM = globalThis.SQNSMZ_FORMULA; if (FM && FM.forget) FM.forget(d.omaps); if (V().tableSync) V().tableSync(API, null, []); }
+        const FM = globalThis.SQNSMZ_FORMULA; if (FM && FM.forget) FM.forget(d.omaps); }
       catch (e) { fMsg = '. Формулу вернуть не удалось — проверьте её вручную'; }
     }
     if (d.pmark && d.pmark.marks && prepOk()) PREP().unmark(d.pmark).then(() => API.toast('Отметки плана подготовки сняты', 'ok')).catch((e) => API.toast('План подготовки: снимите отметки вручную (' + msg(e) + ')', 'warn'));
-    X.done = null; resnap(); API.rebuild(); API.rerender();
-    API.toast('Добавленные строки удалены' + fMsg + (d.split ? '. Деление строк плана по зубам остаётся' : ''), 'ok');
+    const saved = !d.saveAttempted || await VA.saveVisit(vf);
+    if (saved && d.fch) V().tableSync(API, null, []);
+    X.error = saved ? '' : VA.saveWarning;
+    X.saving = false; X.busy = false; X.done = null; resnap(); API.rebuild(); API.rerender();
+    API.toast(saved ? (d.saveAttempted ? 'Отмена сохранена в визите' : 'Добавленные строки удалены из формы визита') + fMsg + (d.split ? '. Деление строк плана по зубам остаётся' : '') : VA.saveWarning, saved ? 'ok' : 'warn');
   }
 
   /* ---------------- блок плана «частично» (через сценарий «Услуг») ---------------- */
@@ -527,8 +541,9 @@
   // строка визита из блока → ссылка на строку плана (+ цена из плана, если включено)
   function linkLine(NEW, it, LK) {
     link(NEW, it, LK && LK.raw);
-    if (LK && LK.fixed && Math.abs((+NEW.sellPrice || 0) - it.price) > 0.004) setPrice(NEW, it.price);
+    if (LK && LK.fixed && Math.abs((+NEW.sellPrice || 0) - it.price) > 0.004 && !setPrice(NEW, it.price)) return false;
     if (typeof NEW.sync === 'function') { try { NEW.sync(); } catch (e) { /* */ } }
+    return true;
   }
   function banner(LK, API) {
     return '<div class="px-bn"><div class="px-bh"><span class="px-bt">🧩 Из плана «<b>' + esc(LK.planTitle) + '</b>»</span><button class="link" data-pxlk="back">К плану</button><button class="link" data-pxlk="off">Без привязки</button></div>' +
@@ -722,9 +737,9 @@
     if (d.tbl === 'ok') h += '<div class="hint" style="margin:8px 0 0">Таблица формулы в «Анамнезе» обновлена.</div>';
     else if (d.tbl === 'wait') h += '<div style="margin-top:8px">' + badge('warn', 'Материал коронок ещё не в «Анамнезе»: карточка не открыта. Запишется кнопкой «Записать» во вкладке «Зубная формула» или при следующем добавлении услуг') + '</div>';
     if (d.priceWarn) h += '<div style="margin-top:8px">' + badge('warn', 'цену из плана поставить не удалось у ' + d.priceWarn + ' ' + plural(d.priceWarn, 'строки', 'строк', 'строк') + ' — стоит цена прайса, проверьте') + '</div>';
-    h += '<div class="hint" style="margin:8px 0 0">Проверьте строки и нажмите «Сохранить» в визите — после этого SQNS отметит их в плане как оказанные. Дневник можно заполнить по этим услугам.</div></div></div>';
+    h += '<div class="hint" style="margin:8px 0 0">' + (X.saving ? 'Сохраняю визит…' : X.error ? 'Проверьте строки и итог в SQNS' : 'Визит сохранён в SQNS') + '</div></div></div>';
     if (X.error) h += '<div class="sec"><div class="iss"><div class="bad">⛔ ' + esc(X.error) + '</div></div></div>';
-    const foot = '<button class="btn sec2" data-px="undo"' + (X.busy ? ' disabled' : '') + '>↶ Отменить</button><button class="btn sec2" data-px="again">＋ Ещё из плана</button>' +
+    const foot = X.busy ? '' : (d.rows.length ? '<button class="btn sec2" data-px="undo">↶ Отменить</button>' : '') + '<button class="btn sec2" data-px="again">＋ Ещё из плана</button>' +
       '<button class="btn sec2" data-px="back">К услугам</button><button class="btn pri" data-px="diary">📝 Заполнить дневник →</button>';
     return { body: h, foot };
   }
@@ -751,6 +766,7 @@
     if (act.length === 1) load(API, act[0]);
   }
   function bind(P, API) {
+    if (X.busy) return;
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     const rr = () => API.rerender();
     on('[data-pxp]', 'click', (e) => { const id = e.currentTarget.dataset.pxp; const p = plansOf(tabQuick()).find((x) => String(x.__id__) === id); if (p) load(API, p); });

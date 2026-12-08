@@ -133,15 +133,54 @@
   // Сохранить визит — как кнопка «Сохранить» SQNS (CaseHistory.saveAll: формула, дневники, сам визит). С пробитым чеком,
   // который изменили, SQNS не сохраняет (alert) — тогда не трогаем. Результат: true / false (ошибка) / null (нет ответа)
   function chScopeS() { const el = document.querySelector('[ng-controller="CaseHistory"]'); for (let sc = el && scopeOf(el); sc; sc = sc.$parent) if (typeof sc.saveAll === 'function') return sc; return null; }
-  function saveVisit() {
-    return new Promise((res) => {
+  let visitSave = null;
+  function saveVisit(expected) {
+    if (expected && visitForm() !== expected) return Promise.resolve(false);
+    if (visitSave) return Promise.resolve(false);
+    visitSave = new Promise((res) => {
       const ch = chScopeS(), el = document.querySelector('[ng-controller="VisitFormController"]'), vs = el && scopeOf(el);
       if (!ch || !vs) { res(false); return; }
-      try { if (vs.isReceipted && vs.isReceipted() && vs.cashReceiptIsChanged && vs.cashReceiptIsChanged()) { res(false); return; } } catch (e) { /* */ }
-      let done = false; const fin = (ok) => { if (!done) { done = true; res(ok); } };
-      try { const r = ch.$root || ch; const run = () => ch.saveAll(undefined, () => fin(true), () => fin(false)); if (r.$$phase) run(); else ch.$apply(run); } catch (e) { fin(false); }
-      setTimeout(() => fin(null), 25000);
-    });
+      const timer = setTimeout(() => res(null), 25000);
+      const fin = (ok) => { clearTimeout(timer); res(ok); };
+      try {
+        if (vs.isReceipted && vs.isReceipted() && vs.cashReceiptIsChanged && vs.cashReceiptIsChanged()) { fin(false); return; }
+        const run = () => ch.saveAll(undefined, () => fin(true), () => fin(false));
+        if ((ch.$root || ch).$$phase) run(); else ch.$apply(run);
+      } catch (e) { fin(false); }
+    }).finally(() => { visitSave = null; });
+    return visitSave;
+  }
+  const saveWarning = 'Сохранение не подтверждено. Проверьте строки и сохранённый итог визита в SQNS перед оплатой.';
+  const visitRowKey = (it) => JSON.stringify([String(it.serviceID ?? it.service?.id ?? it.name), (it.teeth || []).map(String).sort(), Number(it.qty), String(it.treatmentPlanItemID ?? '')]);
+  // SQNS пересоздаёт объекты строк при сохранении. Для отмены ищем только однозначно опознанные строки.
+  async function saveAdded(vf, added) {
+    const before = visitItems(vf).slice(), cl = clientNow(), ch = chScopeS();
+    if (!added.length || added.some((it) => !before.includes(it)) || visitForm() !== vf) {
+      return { vf, rows: added, warning: saveWarning };
+    }
+    const form = vf.getForm ? vf.getForm() : vf.form, id = form.id;
+    const keys = new Set(added.map(visitRowKey));
+    const counts = new Map([...keys].map((key) => [key, before.filter((it) => visitRowKey(it) === key).length]));
+    const others = new Set(before.filter((it) => !added.includes(it)).map(visitRowKey));
+    const saved = await saveVisit(vf);
+    const current = visitForm(), currentForm = current && (current.getForm ? current.getForm() : current.form);
+    const sameVisit = currentForm && (form === currentForm || ((id || form.id) && String(id || form.id) === String(currentForm.id)));
+    if (!sameVisit || ch !== chScopeS() || cl !== clientNow()) {
+      return { vf: null, rows: [], warning: saveWarning };
+    }
+    const live = visitItems(current);
+    const matches = live.filter((it) => keys.has(visitRowKey(it)));
+    const confirmed = saved && [...counts].every(([key, count]) => matches.filter((it) => visitRowKey(it) === key).length === count);
+    let rows = added.every((it) => live.includes(it)) ? added : [];
+    if (!rows.length && confirmed && [...keys].every((key) => !others.has(key))) rows = matches;
+    return { vf: current, rows, warning: confirmed ? '' : saveWarning };
+  }
+  function removeAdded(vf, rows) {
+    if (!vf || visitForm() !== vf || !rows.length || rows.some((it) => !visitItems(vf).includes(it))) {
+      throw new Error('Проверьте добавленные строки в SQNS и удалите их из визита вручную.');
+    }
+    rows.forEach((it) => vf.removeRow(it));
+    applyRoot(vf);
   }
   TABS.saveVisit = saveVisit;
   async function addOne(vf, line, rec) {
@@ -785,11 +824,11 @@
     }
     h += '</div></div>';
     if (SS.done && !PL) {
-      h += '<div class="sec"><div class="card done"><b>Добавлено в визит: ' + SS.done.length + '</b>' +
-        (SS.lk ? '<div class="hint" style="margin:4px 0 0">Привязано к плану «' + esc(SS.lk.plan || '') + '»: ' + SS.lk.n + (SS.lk.extra ? (SS.lk.prep ? ' · вне плана лечения: ' : ' · сверх плана: ') + SS.lk.extra : '') + '. Отметка «оказано» появится в плане после сохранения визита.</div>' : '') +
+      h += '<div class="sec"><div class="card done"><b>Добавлено в визит: ' + SS.addedCount + '</b>' +
+        (SS.lk ? '<div class="hint" style="margin:4px 0 0">Привязано к плану «' + esc(SS.lk.plan || '') + '»: ' + SS.lk.n + (SS.lk.extra ? (SS.lk.prep ? ' · вне плана лечения: ' : ' · сверх плана: ') + SS.lk.extra : '') + '</div>' : '') +
         (SS.fText && SS.fText.length ? '<div class="fdiff" style="margin-top:8px"><div class="flbl">Внесено в зубную формулу</div>' + fDiffH(SS.fText) + '</div>' : '') + tblNote(SS) + prepDoneH() +
         (SS.np && SS.np.length ? '<div class="hint" style="margin:6px 0 0">Без постоянной пломбы: ' + esc(SS.np.map(API.fmtTooth).join(', ')) + ' — в «Не закончено» не появится.</div>' : '') +
-        '<div class="hint" style="margin:6px 0 0">Проверьте строки услуг' + (SS.fText && SS.fText.length ? ' и формулу' : '') + ' и нажмите «Сохранить» в визите. Дневник теперь можно заполнить по этим услугам.</div>' +
+        '<div class="hint" style="margin:6px 0 0">' + (SS.saving ? 'Сохраняю визит…' : SS.error ? 'Проверьте строки и итог в SQNS' : 'Визит сохранён в SQNS') + '</div>' +
         '</div></div>';
     }
     if (sc) {
@@ -805,7 +844,7 @@
           (LS && LS.get(l) ? ' ' + (LS.get(l) === 'plan' ? badge('ok', 'из плана') : LS.get(l) === 'repl' ? '<span class="px-chg">' + esc((LS.info && LS.info.get(l)) || 'изменит строку плана') + '</span>'
             : LK.prep ? '<span class="pp-out">' + (LS.get(l) === 'part' ? 'частично вне плана лечения' : 'вне плана лечения') + '</span>'
             : LS.get(l) === 'part' ? badge('warn', 'частично сверх плана') : badge('warn', 'сверх плана')) : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
-      }).join('') + '<div class="tot"><span>Итого</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') +
+      }).join('') + '<div class="tot"><span>' + (PL ? 'Итого' : 'По прайсу') + '</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') +
         (LS && Array.from(LS.values()).includes('repl') ? '<div class="hint" style="margin:6px 0 0">Жёлтое — сделано не так, как в плане: строка плана заменится на сделанную услугу, этап закроется; в плане она будет отмечена «изменено при выполнении».</div>' : '') +
         (LS && LS.rest && LS.rest.length ? '<div class="px-rest">В плане по этим зубам остаётся невыполненным: ' + esc(LS.rest.map((it) => it.name + (it.teeth.length ? ' ' + it.teeth.map(API.fmtTooth).join(', ') : '')).join('; ')) +
           '<div class="px-fx"><button class="tg ' + (LK.dropRest ? 'on' : '') + '" data-pxlk="drop" id="pxdrop"></button><label for="pxdrop">Убрать из плана — делать не будем</label></div></div>' : '') + '</div></div>';
@@ -829,19 +868,20 @@
       if (iss.length) h += '<div class="sec"><h2>Проверка</h2><div class="iss">' + iss.map((i) => '<div class="' + i.lvl + '">' + (i.lvl === 'bad' ? '⛔' : '⚠️') + ' ' + esc(i.text) + '</div>').join('') + '</div></div>';
       SS._bad = iss.some((i) => i.lvl === 'bad' && i.text !== SS.error) || !L.some((l) => !l.skip);
     }
-    if (!PL) h += discCard();
+    if (!PL && !SS.busy) h += discCard();
     if (PL) return { body: h, foot: '', bad: !sc || !!SS._bad };
     // после добавления следующий шаг — дневник: он становится главной кнопкой
     const foot = SS.done && !SS.busy
-      ? (globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2 ic" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨</button>' : '') + '<button class="btn sec2 ic" id="svcundo" title="Отменить добавление услуг">↶</button>' +
-        '<span class="ftsp"></span><button class="btn sec2" id="svcadd"' + (SS._bad ? ' disabled' : '') + '>＋ Ещё</button><button class="btn pri" id="svcdiary">📝 Заполнить дневник →</button>'
+      ? (globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2 ic" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨</button>' : '') + (SS.done.length ? '<button class="btn sec2 ic" id="svcundo" title="Отменить добавление услуг">↶</button>' : '') +
+        '<span class="ftsp"></span><button class="btn sec2" id="svcadd"' + (SS._bad || SS.error ? ' disabled' : '') + '>＋ Ещё</button><button class="btn pri" id="svcdiary">📝 Заполнить дневник →</button>'
       : '<span class="ftsp"></span>' + (hasItems() && !SS.busy ? '<button class="btn sec2" id="svcdiary" title="Заполнить дневник по услугам визита">📝 Дневник →</button>' : '') +
-        '<button class="btn pri" id="svcadd"' + (SS._bad || SS.busy ? ' disabled' : '') + '>' + (SS.busy ? 'Добавляю…' : 'Добавить в визит') + '</button>';
+        '<button class="btn pri" id="svcadd"' + (SS._bad || SS.busy ? ' disabled' : '') + '>' + (SS.saving ? 'Сохраняю визит…' : SS.busy ? 'Добавляю…' : 'Добавить в визит') + '</button>';
     return { body: h, foot };
   }
 
   function bind(P, API) {
     if (!CTX.plan && PX() && PX().active()) { PX().bind(P, API); return; }
+    if (SS && SS.busy) return;
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     // поле с resetOn: ['k'] снова считается само, когда врач меняет поле k (балка — по количеству имплантатов)
     const touch = (k) => { SS.touched[k] = 1; const sc = scnById(SS.scn); if (sc) sc.params.forEach((pr) => { if ((pr.resetOn || []).includes(k)) delete SS.touched[pr.key]; }); };
@@ -1002,8 +1042,10 @@
     : '<div style="margin:6px 0 0">' + badge('warn', 'Материал коронок ещё не в «Анамнезе»: карточка не открыта. Запишется кнопкой «Записать» во вкладке «Зубная формула» или при следующем добавлении услуг') + '</div>');
   async function doAdd(API) {
     if (SS.busy) return;
-    SS.busy = true; SS.error = ''; API.rerender();
+    SS.busy = true; SS.error = ''; SS.saveAttempted = false; SS.fch = null; SS.fText = null; SS.pmark = null; SS.np = null; API.rerender();
     const created = [];
+    let vf = visitForm();
+    const patient = clientNow();
     try {
       const LK = linked();
       const PM = SS.pon ? prepMatches() : [];
@@ -1011,19 +1053,20 @@
       // блок плана «частично»: строки → строки плана (может поделить строки плана по зубам и сохранить план)
       const AL = LK ? await PX().allocate(LK, L, API) : L.map((l) => ({ line: l, item: null }));
       await showVisitTab();
-      const vf = visitForm(); if (!vf) throw new Error('Визит не открыт');
+      if (patient !== clientNow() || (vf && vf !== visitForm())) throw new Error('Визит сменился');
+      vf = visitForm(); if (!vf) throw new Error('Визит не открыт');
       let nLink = 0, nExtra = 0;
       for (const a of AL) {
         const l = a.line, rec = await loadCard(l.id);
         if (!rec) throw new Error('Не нашёл в SQNS услугу ' + l.code + ' (id ' + l.id + ')');
+        if (visitForm() !== vf) throw new Error('Визит сменился');
         const NEW = await addOne(vf, l, rec);
         created.push(NEW); tagScn(NEW, SS.scn);
-        if (a.item) { PX().link(NEW, a.item, LK); nLink++; } else if (LK) nExtra++;
+        if (a.item) { if (!PX().link(NEW, a.item, LK)) throw new Error('Проверьте цену услуги из плана перед сохранением визита'); nLink++; } else if (LK) nExtra++;
       }
-      SS.done = created; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null; SS.tbl = null;
+      SS.done = created; SS.addedCount = created.length; SS.vf = vf; SS.lk = LK ? { n: nLink, extra: nExtra, plan: LK.planTitle, prep: !!LK.prep } : null; SS.tbl = null;
       // «Без постоянной пломбы»: эти зубы не появятся в «Не закончено» (отметка — в служебном плане, для всех ПК)
-      SS.np = noPermTeeth();
-      if (SS.np.length && PREP() && PREP().memSet) { const vid = visitIdNow(); PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: PREP().todayIso() + '#' + (vid && /^\d+$/.test(vid) ? vid : '=') })), true).then(() => API.rerender()); }
+      const noPerm = noPermTeeth();
       // зубная формула — только если все услуги добавились
       let fMsg = '';
       SS.fch = null; SS.fText = null;
@@ -1031,37 +1074,53 @@
         const F = formulaPlan();
         if (F.ok && F.ch.length) {
           try { applyChanges(F.comp, F.ch); SS.fch = F.ch; SS.fComp = F.comp; SS.fText = changesText(F.j, F.ch, API); fMsg = ', зубная формула обновлена';
-            SS.omaps = SS.scn === 'ortho' && SS.params && SS.params.omap ? [SS.params.omap] : []; tableSync(API, SS, SS.omaps); }
+            SS.omaps = SS.scn === 'ortho' && SS.params && SS.params.omap ? [SS.params.omap] : []; }
           catch (e) { console.warn('[Медзапись] запись формулы', e); fMsg = '. Формулу обновить не удалось'; }
         } else if (!F.ok && F.why) fMsg = '. Формула на странице не найдена — не обновлена';
       }
-      API.toast('Добавлено услуг: ' + created.length + fMsg + '. Проверьте и сохраните визит.', 'ok');
+      SS.saving = true; SS.saveAttempted = true; API.rerender();
+      const result = await saveAdded(vf, created);
+      SS.error = result.warning; SS.done = result.rows; SS.vf = result.vf; SS._vid = visitIdNow();
+      if (!result.warning && noPerm.length && PREP() && PREP().memSet) {
+        SS.np = noPerm;
+        const vid = visitIdNow();
+        PREP().memSet(noPerm.map((t) => ({ k: 'rest|' + t, d: PREP().todayIso() + '#' + (vid && /^\d+$/.test(vid) ? vid : '=') })), true).then(() => API.rerender());
+      }
+      if (!result.warning && SS.fch) tableSync(API, SS, SS.omaps);
+      API.toast(result.warning || ('Визит сохранён. Добавлено услуг: ' + created.length + fMsg), result.warning ? 'warn' : 'ok');
       // план подготовки — после услуг, в фоне (запись плана SQNS идёт без смены вкладки)
-      if (PM.length && prepOk()) {
+      if (!result.warning && PM.length && prepOk()) {
         const st = SS; st.pmark = { busy: true };
         PREP().mark(PM, API).then((r) => { st.pmark = r; if (SS === st) API.rerender();
           API.toast(r.ok ? 'План подготовки: отмечено ' + r.marks.length : 'План подготовки: отметки не записаны — запишите в «Подготовке»', r.ok ? 'ok' : 'warn'); });
       }
     } catch (e) {
-      SS.error = String(e && e.message || e); SS.done = created.length ? created : null; SS.vf = visitForm();
+      SS.error = String(e && e.message || e); SS.done = created.length ? created : null; SS.addedCount = created.length; SS.vf = vf;
       API.toast('Ошибка: ' + SS.error, 'bad');
     }
-    SS.busy = false; API.rebuild(); API.rerender();
+    SS.saving = false; SS.busy = false; API.rebuild(); API.rerender();
   }
-  function doUndo(API) {
-    const vf = SS.vf || visitForm(); if (!vf || !SS.done) return;
-    SS.done.forEach((it) => { try { vf.removeRow(it); } catch (e) { /* */ } });
-    applyRoot(vf);
+  async function doUndo(API) {
+    if (SS.busy || !SS.done || !SS.done.length) return;
+    const vf = SS.vf;
+    try { removeAdded(vf, SS.done); }
+    catch (e) { SS.error = e.message; API.rerender(); return; }
+    SS.busy = true; SS.saving = true; API.rerender();
     let fMsg = '';
     if (SS.fch && SS.fch.length) {
       const comp = (SS.fComp && !SS.fComp.$$destroyed) ? SS.fComp : fComp();
       try { if (!comp) throw new Error('нет формулы'); applyChanges(comp, invert(SS.fch)); fMsg = ', изменения формулы отменены';
-        const FM = globalThis.SQNSMZ_FORMULA; if (FM && FM.forget) FM.forget(SS.omaps); tableSync(API, null, []); }
+        const FM = globalThis.SQNSMZ_FORMULA; if (FM && FM.forget) FM.forget(SS.omaps); }
       catch (e) { fMsg = '. Формулу вернуть не удалось — проверьте её вручную'; }
     }
     if (SS.pmark && SS.pmark.marks && prepOk()) { const pm = SS.pmark; PREP().unmark(pm).then(() => API.toast('Отметки плана подготовки сняты', 'ok')).catch((e) => API.toast('План подготовки: снимите отметки вручную (' + ((e && e.message) || e) + ')', 'warn')); }
     if (SS.np && SS.np.length && PREP() && PREP().memSet) PREP().memSet(SS.np.map((t) => ({ k: 'rest|' + t, d: null })), true);
-    SS.done = null; SS.fch = null; SS.fText = null; SS.pmark = null; SS.np = null; API.rebuild(); API.rerender(); API.toast('Добавленные строки удалены' + fMsg, 'ok');
+    const saved = !SS.saveAttempted || await saveVisit(vf);
+    if (saved && SS.fch) tableSync(API, null, []);
+    SS.error = saved ? '' : saveWarning;
+    SS.done = null; SS.fch = null; SS.fText = null; SS.pmark = null; SS.np = null;
+    SS.saving = false; SS.busy = false; API.rebuild(); API.rerender();
+    API.toast(saved ? (SS.saveAttempted ? 'Отмена сохранена в визите' : 'Добавленные строки удалены из формы визита') + fMsg : saveWarning, saved ? 'ok' : 'warn');
   }
 
   /* ---------------- для вкладки «План» (plan.js) ---------------- */
@@ -1104,7 +1163,7 @@
   const FX = { fComp, fJson, formulaChanges, applyChanges, invert, changesText, fDiffH, toothOf };
   // строки визита — для plan-exec.js (вставка из плана лечения)
   const hasItems = () => { const vf = visitForm(); return !!vf && visitItems(vf).some((it) => it && it.name); };
-  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up, tagScn, saveVisit,
+  const VISIT_API = { visitForm, visitItems, addOne, showVisitTab, applyRoot, scopeOf, up, tagScn, saveVisit, saveAdded, removeAdded, saveWarning,
     // открыть блок плана в «Услугах» с привязкой к плану
     enterLinked: (st, info) => { SS = st; OPEN_CAT = (scnById(st.scn) || {}).cat || null; LINK = Object.assign({}, info, { st }); },
     unlink: () => { LINK = null; }, refresh: (st) => autoParams(st), lines: (st) => withState(st, () => lines()) };

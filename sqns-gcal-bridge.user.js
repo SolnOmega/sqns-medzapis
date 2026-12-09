@@ -1,30 +1,45 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.4.2
-// @description  Мост между скриптом «Медзапись» и Google Календарём клиники (веб-приложение Apps Script): календари врачей, записи, новая запись. Адрес и ключ хранятся только в Tampermonkey.
+// @version      1.5.0
+// @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
+// @match        https://solnomega.github.io/sqns-medzapis/google-oauth.html
 // @noframes
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_openInTab
+// @grant        GM_getTab
+// @grant        GM_saveTab
+// @grant        GM_addValueChangeListener
+// @grant        GM_removeValueChangeListener
+// @grant        GM_deleteValue
+// @connect      www.googleapis.com
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/google-calendar-oauth-pilot/gcal-direct.js?v=1.5.0
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
-// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js
-// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js
+// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/google-calendar-oauth-pilot/sqns-gcal-bridge.user.js
+// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/google-calendar-oauth-pilot/sqns-gcal-bridge.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const V = '1.4.2';
+  const V = '1.5.0';
+  const direct = SQNS_GCAL_DIRECT;
+  if (direct.authPage) return;
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.
   // Операции страницы: hello, settings, calendars, list, create, update, remove, config, setConfig, boot. Ключ странице не виден.
   const OPS = { calendars: 1, list: 1, create: 1, update: 1, remove: 1, config: 1, setConfig: 1, boot: 1 };
   const URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]+|macros)\/s\/[A-Za-z0-9_-]+\/exec$/;
   const cfg = () => ({ url: GM_getValue('url', ''), key: GM_getValue('key', '') });
-  const configured = () => { const c = cfg(); return !!(c.url && c.key); };
+  const scriptConfigured = () => { const c = cfg(); return !!(c.url && c.key); };
+  const status = () => {
+    const d = direct.status();
+    return { v: V, ...d, configured: d.mode === 'script' ? scriptConfigured() : d.connected };
+  };
 
   const ERR = {
     bad_key: 'Неверный ключ — проверьте настройки моста',
@@ -141,10 +156,12 @@
 
   async function handle(m) {
     const op = m.op;
-    if (op === 'hello') return { ok: true, data: { v: V, configured: configured() } };
+    if (op === 'hello') return { ok: true, data: status() };
     if (op === 'settings') { openSettings(); return { ok: true }; }
-    if (!OPS[op]) return { ok: false, code: 'bad_op', error: 'Неизвестная операция' };
-    if (!configured()) return { ok: false, code: 'not_configured', error: 'Google Календарь не настроен' };
+    if (!Object.hasOwn(OPS, op)) return { ok: false, code: 'bad_op', error: 'Неизвестная операция' };
+    if (m.mode && m.mode !== status().mode) return { ok: false, code: 'mode_changed', error: 'Подключение изменилось. Обновите расписание.' };
+    if (direct.isDirect()) return direct.handle(m);
+    if (!scriptConfigured()) return { ok: false, code: 'not_configured', error: 'Google Календарь не настроен' };
     const body = { op };
     if (op === 'list') { body.cals = m.cals; body.from = m.from; body.to = m.to; }
     if (op === 'setConfig') { body.config = m.config; body.rev = m.rev; }
@@ -163,8 +180,8 @@
     try { r = await handle(m); } catch (err) { r = { ok: false, code: 'bridge', error: String((err && err.message) || err) }; }
     window.postMessage(Object.assign({}, r, { sqnsgc: 'a', id: m.id }), location.origin);
   });
-  const announce = () => window.postMessage({ sqnsgc: 'ready', v: V, configured: configured() }, location.origin);
-  announce();
+  const announce = () => window.postMessage({ sqnsgc: 'ready', ...status() }, location.origin);
+  direct.initialize(announce);
 
   /* ---------------- настройки (окно поверх страницы) ---------------- */
   let host = null;
@@ -176,37 +193,131 @@
     document.body.appendChild(host);
     const R = host.attachShadow({ mode: 'closed' });
     const c = cfg();
+    const active = direct.status().mode;
     R.innerHTML = '<style>*{box-sizing:border-box;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}' +
       '.sh{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center}' +
-      '.bx{background:#fff;color:#0f172a;border-radius:18px;padding:20px 22px;width:min(520px,92vw);box-shadow:0 24px 64px rgba(15,23,42,.35);font-size:13.5px}' +
+      '.bx{background:#fff;color:#0f172a;border-radius:18px;padding:20px 22px;width:min(520px,92vw);max-height:92vh;overflow:auto;box-shadow:0 24px 64px rgba(15,23,42,.35);font-size:13.5px}' +
       'h3{margin:0 0 4px;font-size:17px} p{margin:0 0 12px;color:#475569;font-size:12.5px;line-height:1.45}' +
-      'label{display:block;font-size:12px;font-weight:700;color:#475569;margin:10px 0 4px} input{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px}' +
-      '.ft{display:flex;gap:8px;margin-top:16px;align-items:center} .sp{flex:1} button{border:0;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:700;cursor:pointer}' +
+      'label{display:block;font-size:12px;font-weight:700;color:#475569;margin:10px 0 4px} input,select{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px}' +
+      '.ft{display:flex;gap:8px;margin-top:16px;align-items:center;flex-wrap:wrap} .sp{flex:1} button{border:0;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:700;cursor:pointer}' +
       '.pri{background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff} .sec{background:#f1f5f9;color:#334155} button:disabled{opacity:.5}' +
       '.st{margin-top:12px;font-size:12.5px;font-weight:600;border-radius:10px;padding:8px 10px;display:none;white-space:pre-line} .st.ok{display:block;background:#dcfce7;color:#166534} .st.bad{display:block;background:#fee2e2;color:#991b1b} .st.wait{display:block;background:#f1f5f9;color:#334155}</style>' +
-      '<div class="sh"><div class="bx"><h3>📅 Google Календарь клиники</h3><p>Веб-приложение «SQNS Календарь» в клиническом Google-аккаунте. Настраивается один раз на этом компьютере; ключ хранится только в Tampermonkey и странице SQNS не виден. Мост v' + V + '.</p>' +
-      '<label>URL веб-приложения (…/exec)</label><input id="u" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(c.url) + '">' +
-      '<label>Ключ</label><input id="k" type="password" placeholder="' + (c.key ? 'сохранён — оставьте пустым, чтобы не менять' : 'из журнала функции setup') + '">' +
-      '<div class="st" id="st"></div>' +
-      '<div class="ft"><span class="sp"></span><button class="sec" id="cx">Закрыть</button><button class="pri" id="sv">Проверить и сохранить</button></div></div></div>';
-    const $ = (id) => R.getElementById(id), st = (cls, t) => { $('st').className = 'st ' + cls; $('st').textContent = t; };
+      '<div class="sh"><div class="bx"><h3>📅 Подключение к Google</h3>' +
+      '<label for="mode">Подключение</label><select id="mode"><option value="clinic">Прямой API · клиника</option><option value="home">Прямой API · личный аккаунт</option><option value="script">Apps Script · ручной резерв</option></select>' +
+      '<div id="oauth"><label for="client">OAuth Client ID</label><input id="client" autocomplete="off" spellcheck="false">' +
+      '<label for="email">Адрес Google-аккаунта</label><input id="email" type="email" autocomplete="off">' +
+      '<div id="home"><label for="cal">Точный ID рабочего календаря</label><input id="cal" autocomplete="off" spellcheck="false"></div>' +
+      '<label for="file">Настройки врачей и смен (JSON)</label><input id="file" type="file" accept=".json,application/json">' +
+      '<div class="ft"><button class="sec" id="import">Импортировать настройки</button><button class="sec" id="sync">Скопировать из Apps Script</button></div></div>' +
+      '<div id="script"><label for="u">URL веб-приложения (…/exec)</label><input id="u" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(c.url) + '">' +
+      '<label for="k">Ключ</label><input id="k" type="password" placeholder="' + (c.key ? 'сохранён — оставьте пустым, чтобы не менять' : 'из журнала функции setup') + '"></div>' +
+      '<div class="st" id="st" role="status"></div>' +
+      '<div class="ft"><span class="sp"></span><button class="sec" id="cx">Закрыть</button><button class="pri" id="sv"></button></div></div></div>';
+    const $ = id => R.getElementById(id);
+    const st = (cls, t) => { $('st').className = 'st ' + cls; $('st').textContent = t; };
+    const mode = () => $('mode').value;
+    const values = () => ({ client: $('client').value.trim(), email: $('email').value.trim().toLowerCase(), cal: mode() === 'home' ? $('cal').value.trim() : '' });
+    let generation = 0;
+    function fields() {
+      generation++;
+      const name = mode(), p = direct.profile(name);
+      $('oauth').hidden = name === 'script';
+      $('script').hidden = name !== 'script';
+      $('home').hidden = name !== 'home';
+      $('sync').hidden = name === 'script' || !scriptConfigured();
+      $('client').value = p.client || '';
+      $('email').value = p.email || '';
+      $('cal').value = p.cal || '';
+      $('file').value = '';
+      $('sv').textContent = name === 'script' ? 'Проверить и включить резерв' : 'Войти через Google';
+      $('sv').disabled = $('import').disabled = $('sync').disabled = false;
+      st('', '');
+    }
+    $('mode').value = active === 'script' && !scriptConfigured() ? 'clinic' : active;
+    $('mode').onchange = fields;
+    fields();
     $('cx').onclick = close;
-    R.querySelector('.sh').addEventListener('click', (e) => { if (e.target.classList.contains('sh')) close(); });
-    R.addEventListener('keydown', (e) => e.stopPropagation(), true);
+    R.querySelector('.sh').addEventListener('click', e => { if (e.target.classList.contains('sh')) close(); });
+    R.addEventListener('keydown', e => e.stopPropagation(), true);
+
+    function validateCalendar(name, p) {
+      if (name === 'home' && (!p.cal || p.cal.toLowerCase() === 'primary' || /[\s\u0000-\u001f]/.test(p.cal))) {
+        throw Error('Введите точный ID рабочего календаря из настроек Google Календаря.');
+      }
+    }
+    async function importSettings(read) {
+      const current = generation, name = mode(), p = values();
+      try {
+        validateCalendar(name, p);
+        $('import').disabled = $('sync').disabled = true;
+        st('wait', 'Загружаю настройки…');
+        const data = await read();
+        if (current !== generation) return;
+        const clean = direct.parseConfig(data, name, p, true);
+        direct.saveConfig(name, p, clean);
+        st('ok', 'Настройки смен и врачей сохранены в этом профиле браузера.');
+        announce();
+      } catch (err) {
+        if (current === generation) st('bad', err.message);
+      } finally {
+        if (current === generation) $('import').disabled = $('sync').disabled = false;
+      }
+    }
+    $('import').onclick = () => importSettings(async () => {
+      const file = $('file').files[0];
+      if (!file || file.size > 1024 * 1024) throw Error('Выберите JSON-файл настроек записи размером до 1 МБ.');
+      try { return JSON.parse(await file.text()); } catch { throw Error('Файл не удалось прочитать как JSON.'); }
+    });
+    $('sync').onclick = () => importSettings(async () => {
+      const r = await call(cfg(), { op: 'config' });
+      if (!r.ok) throw Error(r.error);
+      return r.data;
+    });
     $('sv').onclick = async () => {
+      const current = generation, name = mode(), p = values();
+      if (name !== 'script') {
+        try {
+          validateCalendar(name, p);
+          if (!direct.clientPattern.test(p.client) || !/^[^\s@]+@[^\s@]+$/.test(p.email)) throw Error('Введите OAuth Client ID и адрес Google-аккаунта.');
+          $('sv').disabled = true;
+          st('wait', 'Завершите вход в открывшейся вкладке Google и вернитесь сюда.');
+          direct.openGrant(name, p, (err, grant) => {
+            if (current !== generation || !R.host.isConnected) return;
+            $('sv').disabled = false;
+            if (err) { st('bad', err.message); return; }
+            direct.useGrant(name, p, grant);
+            announce();
+            const all = grant.calendars;
+            const configured = direct.getConfig(name, p).ok;
+            st('ok', '✓ Прямой API подключён. Календарей видно: ' + all.length + ', с правом записи: ' +
+              all.filter(x => x.write).length + '.' + (configured ? '' : '\nИмпортируйте настройки смен и привязок.'));
+          });
+        } catch (err) { $('sv').disabled = false; st('bad', err.message); }
+        return;
+      }
+
       const n = { url: $('u').value.trim().replace(/[?#].*$/, ''), key: $('k').value.trim() || c.key };
       if (!URL_RE.test(n.url)) { st('bad', 'Адрес должен быть вида https://script.google.com/macros/s/…/exec'); return; }
       if (!/^[A-Za-z0-9]{32,128}$/.test(n.key)) { st('bad', 'Вставьте ключ из журнала функции setup'); return; }
       $('sv').disabled = true; st('wait', 'Проверяю связь с Google…');
-      const h = await call(n, { op: 'hello' });
-      if (!h.ok) { $('sv').disabled = false; st('bad', h.error); return; }
-      const cl = await call(n, { op: 'calendars' });
-      $('sv').disabled = false;
-      if (!cl.ok) { st('bad', cl.error); return; }
-      GM_setValue('url', n.url); GM_setValue('key', n.key);
-      const all = cl.data || [], w = all.filter((x) => x.write).length;
-      st('ok', '✓ Связь есть (скрипт в Google v' + h.v + '). Настройки сохранены.\nКалендарей видно: ' + all.length + ', с правом записи: ' + w + '.');
-      announce();
+      try {
+        // Уже сохранённый резерв можно выбрать даже при сетевом сбое.
+        if (n.url !== c.url || n.key !== c.key) {
+          const h = await call(n, { op: 'hello' });
+          if (!h.ok) throw Error(h.error);
+          const cl = await call(n, { op: 'calendars' });
+          if (!cl.ok) throw Error(cl.error);
+        }
+        if (current !== generation || !R.host.isConnected) return;
+        GM_setValue('url', n.url); GM_setValue('key', n.key);
+        direct.setMode('script');
+        st('ok', '✓ Ручной резерв Apps Script включён.');
+        announce();
+      } catch (err) {
+        if (current === generation) st('bad', err.message);
+      } finally {
+        if (current === generation) $('sv').disabled = false;
+      }
     };
   }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }

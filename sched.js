@@ -2,7 +2,7 @@
  *
  * Модуль ничего не знает про SQNS и почти ничего — про Google. Слои:
  *   1. ПРОВАЙДЕР расписания — откуда берутся календари врачей и записи и куда пишется новая запись.
- *      Сейчас один: Google Календарь клиники через мост sqns-gcal-bridge.user.js (Apps Script).
+ *      Google Calendar API и ручное подключение через Apps Script используют мост sqns-gcal-bridge.user.js.
  *      Потом можно добавить свой сервер или расписание SQNS — тем же набором методов (см. PROVIDERS).
  *   2. НАСТРОЙКИ клиники (врачи ↔ календари, разделы, цвета, смены, фразы) — хранит провайдер (одни на все ПК);
  *      если провайдер не умеет — localStorage этого ПК.
@@ -17,8 +17,8 @@
  */
 (function () {
   'use strict';
-  const V = '1.3.2';
-  const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js';
+  const V = '1.4.0';
+  const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/google-calendar-oauth-pilot/sqns-gcal-bridge.user.js';
   const LSK = 'sqnsmz.sched.';
   const ls = {
     get: (k, d) => { try { const v = localStorage.getItem(LSK + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -35,16 +35,20 @@
   /* =====================================================================
    *  1. ПРОВАЙДЕР: Google Календарь через мост
    * ===================================================================== */
-  const BR = { seen: false, v: null, configured: false, seq: 0, pend: new Map() };
+  const BR = { seen: false, v: null, mode: 'script', configured: false, seq: 0, pend: new Map() };
+  const bridgeStatus = () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v, mode: BR.mode });
+  function readBridgeStatus(m) { BR.seen = true; BR.v = m.v; BR.mode = m.mode || 'script'; BR.configured = !!m.configured; }
   let bridgeGeneration = 0;
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (e.origin !== location.origin || !m || typeof m !== 'object') return;
     if (m.sqnsgc === 'ready') {
-      BR.seen = true; BR.v = m.v; BR.configured = !!m.configured;
+      readBridgeStatus(m);
       bridgeGeneration++;
       for (const id of Object.keys(CACHE)) delete CACHE[id];
-      UI.cals = []; UI.checked.clear(); UI.events = {};
+      UI.stat = bridgeStatus(); UI.cfg = normCfg(null); UI.rev = 0; UI.cfgLocal = false;
+      UI.cals = []; UI.checked.clear(); UI.events = {}; UI.scan = {}; UI.target = null;
+      UI.card = null; UI.sel = null; UI.info = null; UI.last = null; SET = null;
       if (UI.open) reload(true);
       return;
     }
@@ -55,7 +59,7 @@
       const id = 'g' + (++BR.seq) + '_' + Date.now().toString(36);
       const t = setTimeout(() => { BR.pend.delete(id); res({ ok: false, code: 'no_bridge', error: 'нет ответа от моста Google Календаря' }); }, ms || 60000);
       BR.pend.set(id, { res, t });
-      window.postMessage(Object.assign({ sqnsgc: 'q', id, op }, o || {}), location.origin);
+      window.postMessage(Object.assign({ sqnsgc: 'q', id, op, mode: BR.mode }, o || {}), location.origin);
     });
   }
   const pad = (n) => String(n).padStart(2, '0');
@@ -73,8 +77,8 @@
   const GOOGLE = {
     id: 'google', title: 'Google Календарь',
     async status() {
-      if (!BR.seen) { const r = await bcall('hello', {}, 1500); if (r.ok && r.data) { BR.seen = true; BR.v = r.data.v; BR.configured = !!r.data.configured; } }
-      return { bridge: BR.seen, configured: BR.configured, v: BR.v };
+      if (!BR.seen || BR.mode !== 'script') { const r = await bcall('hello', {}, 1500); if (r.ok && r.data) readBridgeStatus(r.data); }
+      return bridgeStatus();
     },
     settings: () => bcall('settings', {}, 5000),
     // календари + настройки клиники одним запросом (скрипт Google 1.2.0); старый скрипт — двумя
@@ -571,7 +575,8 @@
     if (other.length) h += (mapped.length ? '<div class="sep"></div><div class="sbh">Другие календари</div>' : '') + other.map(row).join('');
     if (!L.length && UI.cals.length) h += '<div class="ld" style="padding:6px">Все календари скрыты в настройках.</div>';
     h += '<div class="sbf"><label><input type="checkbox" data-dark="1"' + (UI.dark ? ' checked' : '') + '> Тёмная тема</label><button data-a="settings">⚙ Врачи, смены, фразы</button><button data-a="bridge">🔑 Подключение к Google</button></div>';
-    if (UI.cfgLocal) h += '<div class="wn warn" style="margin-top:10px">Настройки хранятся только на этом ПК: скрипт в Google старый. Обновите его.</div>';
+    if (UI.stat?.mode !== 'script') h += '<div class="wn warn" style="margin-top:10px">Настройки врачей и смен хранятся в этом профиле браузера.</div>';
+    else if (UI.cfgLocal) h += '<div class="wn warn" style="margin-top:10px">Настройки хранятся только на этом ПК: скрипт в Google старый. Обновите его.</div>';
     return h + '</div>';
   }
 
@@ -798,8 +803,15 @@
     if (E.err) h += '<div class="wn bad">' + esc(E.err) + '</div>';
     return h + '<div class="bt"><button class="b bs" data-a="edno">Отмена</button><span class="sp"></span><button class="b bp" data-a="edyes" style="flex:none"' + (E.busy ? ' disabled' : '') + '>' + (E.busy ? 'Сохраняю…' : 'Сохранить') + '</button></div>';
   }
+  async function refreshAfterWrite(r, cal) {
+    if (!r.ok && ['write_unknown', 'timeout', 'net', 'unavailable', 'not_json', 'no_bridge'].includes(r.code)) {
+      delete CACHE[cal]; UI.scan = {};
+      await loadWeek(true);
+      if (r.code !== 'write_unknown') r.error = 'Google не подтвердил изменение. Сверьте расписание перед повтором. ' + (UI.err || 'Календарь перечитан.');
+    }
+  }
   async function editSave() {
-    const I = UI.info, x = I.ev, E = I.edit;
+    const I = UI.info, x = I.ev, E = I.edit, generation = bridgeGeneration;
     const title = E.form === 'pat' ? [E.name.trim(), telDigits(E.tel), E.what.trim()].filter(Boolean).join(' · ') : E.title.replace(/\s+/g, ' ').trim();
     const dm = String(E.date).match(/^(\d{4})-(\d{2})-(\d{2})$/), a = /^\d{2}:\d{2}$/.test(E.from) ? toMin(E.from) : NaN, b = /^\d{2}:\d{2}$/.test(E.to) ? toMin(E.to) : NaN;
     if (!title) { E.err = 'Пустое название записи'; paint(); return; }
@@ -807,6 +819,8 @@
     const day = new Date(+dm[1], dm[2] - 1, +dm[3]);
     E.busy = true; E.err = ''; paint();
     const res = await PRV().update({ cal: x.cal, id: x.id, s: at(day, a), e: at(day, b), title, colorId: E.color !== E.color0 ? E.color : null, force: !x.ours });
+    if (generation !== bridgeGeneration) return;
+    await refreshAfterWrite(res, x.cal);
     if (UI.info !== I) return;
     if (!res.ok) { E.busy = false; E.err = res.error || 'Не удалось сохранить'; paint(); return; }
     putEvent(res.event, x.id);
@@ -818,10 +832,13 @@
   }
   // копировать запись в календарь другого врача — в то же время, с тем же названием, цветом и пациентом
   async function copyTo(x, cal) {
-    const r = resById(cal) || {}, d = UI.ctx && UI.ctx.doctor;
+    const r = resById(cal) || {}, d = UI.ctx && UI.ctx.doctor, generation = bridgeGeneration;
     UI.info.cp = false; UI.info.msg = ['inf', 'Копирую к врачу ' + (r.name || '') + '…']; paint();
     const res = await PRV().create({ cal, s: x.s, e: x.e, title: x.title, patientId: x.patient || '', by: d ? d.name : '', colorId: x.colorId || '',
       reqId: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), description: 'Скопировано через SQNS' + (d && d.name ? ' · ' + d.name : '') });
+    if (generation !== bridgeGeneration) return;
+    await refreshAfterWrite(res, cal);
+    if (generation !== bridgeGeneration) return;
     if (!res.ok) { if (UI.info) { UI.info.msg = ['bad', res.error || 'Не удалось скопировать']; paint(); } return; }
     if (!UI.checked.has(cal)) { UI.checked.add(cal); ls.set('checked', [...UI.checked]); }
     putEvent(res.event);
@@ -861,7 +878,8 @@
     const C = SET.cfg, E = (API.employees && API.employees()) || [];
     const dayList = DAYS.filter(([d]) => d !== 0 || C.sun);
     let h = '<div class="st"><button class="b bs" data-a="ticket-settings">Настройки талонов</button>';
-    if (UI.cfgLocal) h += '<div class="wn warn">Скрипт в Google — старой версии: настройки сохранятся только на этом компьютере. Обновите его, тогда они будут общими для всех ПК клиники.</div>';
+    if (UI.stat?.mode !== 'script') h += '<div class="wn warn">Настройки сохраняются в этом профиле браузера.</div>';
+    else if (UI.cfgLocal) h += '<div class="wn warn">Скрипт в Google — старой версии: настройки сохранятся только на этом компьютере. Обновите его, тогда они будут общими для всех ПК клиники.</div>';
     h += '<div class="sc"><h2>Календари и врачи</h2><table class="stb"><tr><th></th><th>Календарь Google</th><th>Показывать</th><th>Врач в SQNS</th><th>Разделы</th><th>Цвет</th>' + dayList.map(([, n]) => '<th>' + n + '</th>').join('') + '</tr>';
     UI.cals.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru')).forEach((c) => {
       const k = C.cals[c.id] || {}, hid = !!k.hide, sug = !k.emp && !hid ? suggestEmp(c.name, E) : null, emp = k.emp || (sug && sug.eid) || '', sp = specsOf(k);
@@ -887,7 +905,7 @@
       SPECS.map(([k, n]) => '<div><label>' + n + '</label><textarea data-ph="' + k + '">' + esc((P[k] || PHRASES0[k] || []).join('\n')) + '</textarea></div>').join('') + '</div>' +
       '<div style="margin-top:6px"><button class="lk" data-a="ph0">Вернуть варианты по умолчанию</button></div></div>';
     if (SET.msg) h += '<div class="wn ' + (SET.bad ? 'bad' : 'ok') + '">' + esc(SET.msg) + '</div>';
-    h += '<div class="bt" style="max-width:520px"><button class="b bs" data-a="setcancel">Отмена</button><button class="b bp" data-a="setsave"' + (SET.busy ? ' disabled' : '') + '>' + (SET.busy ? 'Сохраняю…' : UI.cfgLocal ? 'Сохранить на этом ПК' : 'Сохранить для всей клиники') + '</button></div></div>';
+    h += '<div class="bt" style="max-width:520px"><button class="b bs" data-a="setcancel">Отмена</button><button class="b bp" data-a="setsave"' + (SET.busy ? ' disabled' : '') + '>' + (SET.busy ? 'Сохраняю…' : UI.cfgLocal || UI.stat?.mode !== 'script' ? 'Сохранить на этом ПК' : 'Сохранить для всей клиники') + '</button></div></div>';
     return h;
   }
   // врач SQNS для календаря — по фамилии в названии календаря
@@ -927,8 +945,10 @@
     if (toMin(C.shifts[0].from) >= toMin(C.shifts[0].to) || toMin(C.shifts[1].from) >= toMin(C.shifts[1].to)) { SET.msg = 'Начало смены должно быть раньше конца'; SET.bad = true; paint(); return; }
     SET.busy = true; SET.msg = ''; paint();
     if (UI.cfgLocal) { ls.set('cfg', C); UI.cfg = C; SET = null; UI.view = 'week'; say('Настройки записи сохранены на этом ПК', 'ok'); paint(); return; }
+    const generation = bridgeGeneration;
     const r = await PRV().saveConfig(C, UI.rev);
-    if (r.ok) { UI.cfg = C; UI.rev = r.rev; SET = null; UI.view = 'week'; say('Настройки записи сохранены для всей клиники', 'ok'); loadWeek(false).then(paint); paint(); return; }
+    if (generation !== bridgeGeneration || !SET) return;
+    if (r.ok) { UI.cfg = C; UI.rev = r.rev; SET = null; UI.view = 'week'; say(UI.stat?.mode === 'script' ? 'Настройки записи сохранены для всей клиники' : 'Настройки записи сохранены в этом профиле браузера', 'ok'); loadWeek(false).then(paint); paint(); return; }
     SET.busy = false; SET.bad = true;
     if (r.code === 'conflict') { UI.cfg = normCfg(r.data); UI.rev = r.rev || 0; SET.cfg = JSON.parse(JSON.stringify(UI.cfg)); SET.msg = 'Настройки только что изменили на другом компьютере — показаны свежие. Внесите правку ещё раз.'; }
     else SET.msg = r.error || 'Не удалось сохранить';
@@ -939,7 +959,7 @@
   function noBridge() {
     if (!UI.stat) return '<div class="em">Проверяю подключение…</div>';
     if (!UI.stat.bridge) return '<div class="em"><b>Не установлен мост к Google Календарю</b>Установите модуль «SQNS Медзапись — Google Календарь» в Tampermonkey и обновите страницу.<br><br><a href="' + BRIDGE_URL + '" target="_blank" rel="noopener">Установить мост</a></div>';
-    return '<div class="em"><b>Мост к Google Календарю не настроен</b>Вставьте адрес веб-приложения и ключ.<br><br><button class="b bp" data-a="bridge" style="flex:none">Настроить подключение</button></div>';
+    return '<div class="em"><b>Подключите Google Календарь</b>Войдите в Google через настройки подключения.<br><br><button class="b bp" data-a="bridge" style="flex:none">Настроить подключение</button></div>';
   }
   function paint() {
     if (!R || !UI.open || DRAG) return;
@@ -1066,12 +1086,19 @@
   async function moveEvent(x, day, s, e) {
     const ns = at(day, s), ne = at(day, e);
     if (+ns === +x.s && +ne === +x.e) { paint(); return; }
-    const old = Object.assign({}, x), key = x.cal + '|' + x.id;
+    const old = Object.assign({}, x), key = x.cal + '|' + x.id, generation = bridgeGeneration;
     const cl = clashes(x.cal, day, s, e, x.id), sh = inShift(x.cal, day, s, e);
     putEvent(Object.assign({}, x, { s: ns, e: ne }), x.id);
     UI.flash = x.id; UI.info = null; paint();
     const r = await PRV().update({ cal: x.cal, id: x.id, s: ns, e: ne });
-    if (!r.ok) { putEvent(old, x.id); UI.info = { key, ev: old, msg: ['bad', r.error || 'Не удалось перенести'] }; paint(); return; }
+    if (generation !== bridgeGeneration) return;
+    if (!r.ok) {
+      putEvent(old, x.id);
+      await refreshAfterWrite(r, x.cal);
+      if (generation !== bridgeGeneration) return;
+      UI.info = { key, ev: (UI.events[x.cal] || []).find(y => y.id === x.id) || old, msg: ['bad', r.error || 'Не удалось перенести'] };
+      paint(); return;
+    }
     putEvent(r.event, x.id);
     const msg = cl.length ? ['warn', 'Перенесено. Накладывается: ' + cl.map((y) => y.title).join('; ')] : !sh && hasWeek(x.cal) ? ['warn', 'Перенесено вне смены врача'] : ['ok', 'Перенесено: ' + dateLine(day, s, e)];
     if (UI.last && UI.last.id === x.id) { UI.last.s = r.event.s; UI.last.e = r.event.e; }
@@ -1080,17 +1107,21 @@
   }
 
   async function save() {
-    const c = UI.card, s = UI.sel; if (!c || !s || c.busy) return;
+    const c = UI.card, s = UI.sel, generation = bridgeGeneration; if (!c || !s || c.busy) return;
     c.busy = true; c.err = ''; paint();
     try {
       await loadWeek(true);   // свежие записи — предупреждение о наложении по актуальным данным
       if (wantsScan(c)) { UI.scan[at(s.day, 0).getTime()] = null; await loadScan(s.day); }
+      if (generation !== bridgeGeneration || UI.card !== c || UI.sel !== s) return;
       const st = selState();
       const d = UI.ctx && UI.ctx.doctor, r = resById(s.cal) || {};
       const pid = c.pid && c.name.trim() === String(c.pname || '').trim() ? c.pid : '';
       const title = titleOf(c), colorId = c.spec ? (r.scol || {})[c.spec] || '' : '';
       const res = await PRV().create({ cal: s.cal, s: at(s.day, s.s), e: at(s.day, s.e), title, patientId: pid, by: d ? d.name : '', reqId: c.reqId, colorId,
         description: 'Записано через SQNS' + (d && d.name ? ' · ' + d.name : '') + (c.spec ? ' · ' + specName(c.spec) : '') });
+      if (generation !== bridgeGeneration) return;
+      await refreshAfterWrite(res, s.cal);
+      if (generation !== bridgeGeneration) return;
       c.busy = false;
       if (!res.ok) { c.err = res.error; paint(); return; }
       putEvent(res.event);
@@ -1238,9 +1269,13 @@
   }
   // удалить запись: сразу с экрана, затем в Google; не вышло — вернуть
   async function delEvent(x) {
+    const info = UI.info, generation = bridgeGeneration;
     UI.info.busy = true; paint();
     const r = await PRV().remove({ cal: x.cal, id: x.id, force: !x.ours });
-    if (!r.ok) { UI.info.busy = false; UI.info.del = false; UI.info.msg = ['bad', r.error || 'Не удалось удалить']; paint(); return; }
+    if (generation !== bridgeGeneration) return;
+    await refreshAfterWrite(r, x.cal);
+    if (generation !== bridgeGeneration) return;
+    if (!r.ok) { if (UI.info === info) { info.busy = false; info.del = false; info.msg = ['bad', r.error || 'Не удалось удалить']; paint(); } return; }
     Object.keys(CACHE[x.cal] || {}).forEach((w) => { const c = CACHE[x.cal][w]; c.ev = c.ev.filter((y) => y.id !== x.id); });
     Object.values(UI.scan).forEach((c) => { if (c && c.ev) c.ev = c.ev.filter((y) => y.id !== x.id); });
     fromCache(); UI.info = null; say('Запись удалена', 'ok'); paint();
@@ -1273,7 +1308,7 @@
   globalThis.SQNSMZ_SCHED = {
     init(api) { API = Object.assign(API, api || {}); },
     open, close, isOpen: () => UI.open,
-    status: () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v }),
+    status: bridgeStatus,
     receptionDoctor: () => API.doctor(),
     async receptionDay(doctor, day) {
       const provider = PRV();
@@ -1317,9 +1352,9 @@
     },
     ticketCalendars: resources,
     async loadTicketCalendars() {
-      if (UI.cals.length) return resources();
       const status = await PRV().status();
       if (!status.configured) throw Error('Нет связи с календарями');
+      if (UI.cals.length) return resources();
       const b = await PRV().boot();
       return resources(b.cals, normCfg(b.cfg.ok ? b.cfg.data : ls.get('cfg', null)));
     },

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>SQNS · Подключение Google Календаря</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;display:grid;min-height:100vh;place-items:center;background:#f1f5f9;color:#0f172a;font:14px Inter,system-ui,sans-serif}
+    main{width:min(520px,92vw);background:white;border-radius:18px;padding:22px;box-shadow:0 12px 40px #0f172a24}
+    h1{font-size:18px;margin:0 0 10px}
+    p{color:#475569;line-height:1.45}
+    button{border:0;border-radius:10px;padding:9px 14px;font:inherit;font-weight:700;color:white;background:linear-gradient(135deg,#0ea5a3,#6366f1);cursor:pointer}
+    button:disabled{opacity:.5}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Подключение Google Календаря</h1>
+    <p>Разрешите SQNS Медзаписи работать с календарями выбранного Google-аккаунта. После входа вернитесь к расписанию в SQNS.</p>
+    <button id="login" disabled>Войти через Google</button>
+    <p id="status" role="status">Откройте эту страницу из настроек «Подключение к Google» в SQNS.</p>
+  </main>
+  <script>
+    const button = document.getElementById('login');
+    const status = document.getElementById('status');
+    const params = new URLSearchParams(location.hash.slice(1));
+    const state = params.get('state');
+    const clientId = params.get('client');
+    const scopes = ['https://www.googleapis.com/auth/userinfo.email', 'https://www.googleapis.com/auth/calendar.events'];
+    if (params.get('mode') === 'clinic') scopes.push('https://www.googleapis.com/auth/calendar.calendarlist.readonly');
+    if (/^[a-f0-9]{32}$/.test(state || '') && /^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId || '')) {
+      status.textContent = 'Загружаю вход Google…';
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.onerror = () => { status.textContent = 'Не удалось загрузить вход Google. Проверьте подключение и откройте вход заново из SQNS.'; };
+      script.onload = () => {
+        const client = google.accounts.oauth2.initTokenClient({
+          client_id: clientId,
+          scope: scopes.join(' '),
+          include_granted_scopes: false,
+          state,
+          callback: (response) => {
+            if (response.error || response.state !== state || !google.accounts.oauth2.hasGrantedAllScopes(response, ...scopes)) {
+              status.textContent = 'Google не выдал все запрошенные разрешения. Выберите аккаунт и подтвердите доступ к календарю.';
+              button.disabled = false;
+              return;
+            }
+            window.postMessage({ type: 'sqns-calendar-token', state, token: response.access_token, expiresIn: response.expires_in }, location.origin);
+            status.textContent = 'Google выдал разрешение. Вернитесь в SQNS, чтобы проверить подключение.';
+          },
+          error_callback: () => {
+            status.textContent = 'Окно Google закрылось или было заблокировано. Разрешите всплывающие окна и попробуйте снова.';
+            button.disabled = false;
+          },
+        });
+        status.textContent = 'Выберите Google-аккаунт для подключения.';
+        button.disabled = false;
+        button.onclick = () => {
+          button.disabled = true;
+          status.textContent = 'Ожидаю разрешение Google…';
+          client.requestAccessToken({ prompt: 'select_account' });
+        };
+      };
+      document.head.appendChild(script);
+    }
+  </script>
+</body>
+</html>

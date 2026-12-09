@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.5.0
+// @version      1.5.1
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,16 +18,16 @@
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/google-calendar-oauth-pilot/gcal-direct.js?v=1.5.0
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/gcal-direct.js?v=1.5.1
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
-// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/google-calendar-oauth-pilot/sqns-gcal-bridge.user.js
-// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/google-calendar-oauth-pilot/sqns-gcal-bridge.user.js
+// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js
+// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const V = '1.5.0';
+  const V = '1.5.1';
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.

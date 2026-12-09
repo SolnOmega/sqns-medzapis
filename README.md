@@ -31,13 +31,13 @@ Tampermonkey сам проверяет обновления. Чтобы полу
 
 Данных пациентов в репозитории нет и быть не должно.
 
-## Запись через Google Calendar API · пилот
+## Запись через Google Calendar API
 
-Подключение открывается в «Запись» → «Подключение к Google» или из меню Tampermonkey. Для пилота установите обе версии из ветки [google-calendar-oauth-pilot](https://github.com/SolnOmega/sqns-medzapis/tree/google-calendar-oauth-pilot), основной скрипт и мост. Обновите вкладку SQNS.
+Подключение открывается в «Запись» → «Подключение к Google» или из меню Tampermonkey. Обновите оба скрипта Tampermonkey из ветки `main`: основной скрипт и мост Google Календаря. Обновите вкладку SQNS.
 
 ### Вход Google
 
-1. В настройках Pages в GitHub выберите **Deploy from a branch**, ветку `google-calendar-oauth-pilot` и папку `/docs`. Дождитесь открытия [страницы входа](https://solnomega.github.io/sqns-medzapis/google-oauth.html).
+1. В настройках Pages в GitHub выберите **Deploy from a branch**, ветку `main` и папку `/docs`. Дождитесь открытия [страницы входа](https://solnomega.github.io/sqns-medzapis/google-oauth.html).
 2. В Google Cloud включите **Google Calendar API**. В Google Auth Platform настройте **Branding**, **Audience** и **Data Access**. Для внешнего тестового приложения добавьте клинический и тестовый личный Google-аккаунты в **Test users**. В **Data Access** добавьте `userinfo.email`, `calendar.events` и `calendar.calendarlist.readonly`.
 3. В **Clients** создайте OAuth-клиент типа **Web application**. В **Authorized JavaScript origins** добавьте `https://solnomega.github.io`. Скопируйте **Client ID**.
 4. На компьютере клиники выберите **Прямой API · клиника**. Введите Client ID и адрес клинического Google-аккаунта. Импортируйте JSON или нажмите **Скопировать из Apps Script**, если он отвечает. Нажмите **Войти через Google** и подтвердите вход на открывшейся странице.

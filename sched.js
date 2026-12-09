@@ -18,7 +18,7 @@
 (function () {
   'use strict';
   const V = '1.4.0';
-  const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/google-calendar-oauth-pilot/sqns-gcal-bridge.user.js';
+  const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js';
   const LSK = 'sqnsmz.sched.';
   const ls = {
     get: (k, d) => { try { const v = localStorage.getItem(LSK + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },

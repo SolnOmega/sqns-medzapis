@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.4.1
+// @version      1.4.2
 // @description  Мост между скриптом «Медзапись» и Google Календарём клиники (веб-приложение Apps Script): календари врачей, записи, новая запись. Адрес и ключ хранятся только в Tampermonkey.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,7 +18,7 @@
 
 (function () {
   'use strict';
-  const V = '1.4.1';
+  const V = '1.4.2';
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.
   // Операции страницы: hello, settings, calendars, list, create, update, remove, config, setConfig, boot. Ключ странице не виден.
   const OPS = { calendars: 1, list: 1, create: 1, update: 1, remove: 1, config: 1, setConfig: 1, boot: 1 };
@@ -84,22 +84,57 @@
   }
 
   const pendingReads = new Map();
+  // Медленный ответ Google может прийти уже после запуска второго чтения.
+  // Принимаем первый успешный ответ в пределах общего таймаута.
+  function readWithRetry(c, body, timeout) {
+    return new Promise((resolve, reject) => {
+      const deadline = Date.now() + timeout;
+      let retried = false, finished = false, firstFailure;
+      function finish(result) {
+        finished = true;
+        clearTimeout(timer);
+        resolve(result);
+      }
+      function receive(result) {
+        if (finished) return;
+        if (result.ok || !['net', 'unavailable', 'timeout'].includes(result.code)) {
+          finish(result);
+        } else if (firstFailure || Date.now() >= deadline) {
+          finish(result);
+        } else {
+          firstFailure = result;
+          if (!retried) {
+            clearTimeout(timer);
+            timer = setTimeout(retry, 350);
+          }
+        }
+      }
+      function retry() {
+        if (finished || retried) return;
+        retried = true;
+        const remaining = deadline - Date.now();
+        if (remaining > 0) requestOnce(c, body, remaining).then(receive, reject);
+        else if (firstFailure) finish(firstFailure);
+      }
+      let timer = setTimeout(retry, 10000);
+      requestOnce(c, body, timeout).then(receive, error => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+  }
+
   function call(c, body, timeout) {
     if (!['hello', 'boot', 'list', 'calendars', 'config'].includes(body.op)) {
-      return requestOnce(c, body, timeout);
+      pendingReads.clear();
+      return requestOnce(c, body, timeout).finally(() => pendingReads.clear());
     }
-
     const signature = JSON.stringify([c.url, c.key, body]);
     const pending = pendingReads.get(signature);
     if (pending) return pending;
-
-    const started = Date.now();
-    const request = requestOnce(c, body, timeout).then(async result => {
-      if (!['net', 'unavailable'].includes(result.code) || Date.now() - started >= 2500) return result;
-      await new Promise(resolve => setTimeout(resolve, 350));
-      const remaining = (timeout || 30000) - (Date.now() - started);
-      return remaining > 0 ? requestOnce(c, body, remaining) : result;
-    }).finally(() => pendingReads.delete(signature));
+    const request = readWithRetry(c, body, timeout || 30000).finally(() => {
+      if (pendingReads.get(signature) === request) pendingReads.delete(signature);
+    });
     pendingReads.set(signature, request);
     return request;
   }

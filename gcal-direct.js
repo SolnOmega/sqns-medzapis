@@ -43,7 +43,10 @@ const SQNS_GCAL_DIRECT = (() => {
       session.cal === p.cal && session.expires > Date.now() + 15000 ? session : null;
   }
   function status() {
-    return { mode: mode(), connected: Boolean(isDirect() && liveSession()) };
+    const p = profile(mode());
+    const canReconnect = isDirect() && clientPattern.test(p.client || '') && Boolean(p.email) &&
+      (mode() !== 'home' || Boolean(p.cal));
+    return { mode: mode(), connected: Boolean(isDirect() && liveSession()), canReconnect };
   }
   function setSession(next) {
     session = next;
@@ -69,6 +72,7 @@ const SQNS_GCAL_DIRECT = (() => {
     });
     GM_addValueChangeListener('calendar-mode', (_key, _old, name, remote) => {
       if (!remote || name === selected) return;
+      cancelGrant?.();
       selected = name;
       clearSession();
     });
@@ -316,16 +320,18 @@ const SQNS_GCAL_DIRECT = (() => {
     } catch (err) { return result(err); }
   }
 
-  function openGrant(name, p, receive) {
+  function openGrant(name, p, receive, { quick = false } = {}) {
     cancelGrant?.();
     const state = crypto.randomUUID().replaceAll('-', '');
     const key = grantKey(state);
     const expires = Date.now() + 5 * 60000;
+    let authTab, finished = false, verifying = false;
     GM_setValue(key, { expires });
-    const timer = setTimeout(() => { clean(); receive(error('auth', 'Время входа истекло. Откройте вход Google ещё раз.')); }, expires - Date.now());
+    const timer = setTimeout(() => finish(error('auth', 'Время входа истекло. Подключитесь ещё раз.')), expires - Date.now());
     const listener = GM_addValueChangeListener(key, async (_key, _old, value, remote) => {
-      if (!remote || !value?.token || value.expires < Date.now()) return;
-      clean();
+      if (!remote || verifying || !value?.token || value.expires < Date.now()) return;
+      verifying = true;
+      GM_deleteValue(key);
       try {
         const info = await request(USERINFO, value.token);
         if (String(info.email || '').toLowerCase() !== p.email || info.verified_email !== true) {
@@ -333,24 +339,51 @@ const SQNS_GCAL_DIRECT = (() => {
         }
         const data = await calendars(path => request(API + path, value.token), name, p, getConfig(name, p).data);
         if (name === 'home' && !data[0]?.write) throw error('read_only', 'Личному аккаунту нужно право изменять записи выбранного календаря.');
-        receive(null, { session: { ...p, mode: name, token: value.token, expires: Date.now() + value.expiresIn * 1000 }, calendars: data });
-      } catch (err) { receive(err); }
+        finish(null, { session: { ...p, mode: name, token: value.token, expires: Date.now() + value.expiresIn * 1000 }, calendars: data });
+      } catch (err) { finish(err); }
     });
-    function clean() {
+    function finish(err, grant) {
+      if (finished) return;
+      finished = true;
+      cancelGrant = null;
+      clearTimeout(timer);
       GM_removeValueChangeListener(listener);
       GM_deleteValue(key);
-      clearTimeout(timer);
-      cancelGrant = null;
+      receive(err, grant);
+      if (quick && grant && authTab && !authTab.closed) authTab.close();
     }
-    cancelGrant = clean;
-    try { GM_openInTab(AUTH + '#' + new URLSearchParams({ state, client: p.client, mode: name }), { active: true, insert: true }); }
-    catch (err) { clean(); throw err; }
+    cancelGrant = () => finish(error('auth_cancelled', 'Вход в Google отменён.'));
+    const params = new URLSearchParams({ state, client: p.client, mode: name });
+    if (quick) params.set('hint', p.email);
+    try {
+      authTab = GM_openInTab(AUTH + '#' + params, { active: true, insert: true });
+      if (authTab) authTab.onclose = () => {
+        if (!verifying) finish(error('auth_cancelled', 'Вкладка входа закрыта. Можно подключиться ещё раз.'));
+      };
+    } catch (err) { finish(err); }
   }
+
+  function reconnect() {
+    const name = mode(), p = profile(name);
+    if (!status().canReconnect) return Promise.resolve(result(error('auth', 'Настройте подключение к Google.')));
+    if (liveSession()) return Promise.resolve({ ok: true });
+    return new Promise(resolve => openGrant(name, p, (err, grant) => {
+      if (err) { resolve(result(err)); return; }
+      const current = profile(name);
+      if (mode() !== name || p.client !== current.client || p.email !== current.email || p.cal !== current.cal) {
+        resolve(result(error('mode_changed', 'Подключение изменилось. Нажмите «Подключиться» ещё раз.')));
+        return;
+      }
+      setSession(grant.session);
+      resolve({ ok: true });
+    }, { quick: true }));
+  }
+
   function useGrant(name, p, grant) {
     setMode(name);
     GM_setValue('oauth-profile-' + name, p);
     setSession(grant.session);
   }
 
-  return { authPage, initialize, isDirect, status, profile, setMode, getConfig, saveConfig, parseConfig, handle, openGrant, useGrant, result, clientPattern };
+  return { authPage, initialize, isDirect, status, profile, setMode, getConfig, saveConfig, parseConfig, handle, openGrant, useGrant, reconnect, result, clientPattern };
 })();

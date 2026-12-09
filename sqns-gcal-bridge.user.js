@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.5.1
+// @version      1.5.2
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,7 +18,7 @@
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/gcal-direct.js?v=1.5.1
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/gcal-direct.js?v=1.5.2
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js
@@ -27,11 +27,11 @@
 
 (function () {
   'use strict';
-  const V = '1.5.1';
+  const V = '1.5.2';
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.
-  // Операции страницы: hello, settings, calendars, list, create, update, remove, config, setConfig, boot. Ключ странице не виден.
+  // Операции страницы: hello, settings, reconnect, calendars, list, create, update, remove, config, setConfig, boot. Ключ странице не виден.
   const OPS = { calendars: 1, list: 1, create: 1, update: 1, remove: 1, config: 1, setConfig: 1, boot: 1 };
   const URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]+|macros)\/s\/[A-Za-z0-9_-]+\/exec$/;
   const cfg = () => ({ url: GM_getValue('url', ''), key: GM_getValue('key', '') });
@@ -154,12 +154,20 @@
     return request;
   }
 
+  let reconnecting = null;
   async function handle(m) {
     const op = m.op;
     if (op === 'hello') return { ok: true, data: status() };
     if (op === 'settings') { openSettings(); return { ok: true }; }
-    if (!Object.hasOwn(OPS, op)) return { ok: false, code: 'bad_op', error: 'Неизвестная операция' };
     if (m.mode && m.mode !== status().mode) return { ok: false, code: 'mode_changed', error: 'Подключение изменилось. Обновите расписание.' };
+    if (op === 'reconnect') {
+      if (!reconnecting) reconnecting = direct.reconnect().then(r => {
+        if (r.ok) announce();
+        return r;
+      }).finally(() => { reconnecting = null; });
+      return reconnecting;
+    }
+    if (!Object.hasOwn(OPS, op)) return { ok: false, code: 'bad_op', error: 'Неизвестная операция' };
     if (direct.isDirect()) return direct.handle(m);
     if (!scriptConfigured()) return { ok: false, code: 'not_configured', error: 'Google Календарь не настроен' };
     const body = { op };

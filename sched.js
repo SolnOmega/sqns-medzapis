@@ -17,7 +17,7 @@
  */
 (function () {
   'use strict';
-  const V = '1.4.0';
+  const V = '1.4.1';
   const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js';
   const LSK = 'sqnsmz.sched.';
   const ls = {
@@ -35,9 +35,9 @@
   /* =====================================================================
    *  1. ПРОВАЙДЕР: Google Календарь через мост
    * ===================================================================== */
-  const BR = { seen: false, v: null, mode: 'script', configured: false, seq: 0, pend: new Map() };
-  const bridgeStatus = () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v, mode: BR.mode });
-  function readBridgeStatus(m) { BR.seen = true; BR.v = m.v; BR.mode = m.mode || 'script'; BR.configured = !!m.configured; }
+  const BR = { seen: false, v: null, mode: 'script', configured: false, canReconnect: false, seq: 0, pend: new Map() };
+  const bridgeStatus = () => ({ bridge: BR.seen, configured: BR.configured, v: BR.v, mode: BR.mode, canReconnect: BR.canReconnect });
+  function readBridgeStatus(m) { BR.seen = true; BR.v = m.v; BR.mode = m.mode || 'script'; BR.configured = !!m.configured; BR.canReconnect = !!m.canReconnect; }
   let bridgeGeneration = 0;
   window.addEventListener('message', (e) => {
     const m = e.data;
@@ -81,6 +81,7 @@
       return bridgeStatus();
     },
     settings: () => bcall('settings', {}, 5000),
+    reconnect: () => bcall('reconnect', {}, 310000),
     // календари + настройки клиники одним запросом (скрипт Google 1.2.0); старый скрипт — двумя
     async boot() {
       const r = await bcall('boot');
@@ -956,9 +957,16 @@
   }
 
   // ---- отрисовка ----
+  let reconnecting = false;
   function noBridge() {
     if (!UI.stat) return '<div class="em">Проверяю подключение…</div>';
     if (!UI.stat.bridge) return '<div class="em"><b>Не установлен мост к Google Календарю</b>Установите модуль «SQNS Медзапись — Google Календарь» в Tampermonkey и обновите страницу.<br><br><a href="' + BRIDGE_URL + '" target="_blank" rel="noopener">Установить мост</a></div>';
+    if (UI.stat.canReconnect) {
+      return '<div class="em"><b>Повторный вход в Google Календарь</b>' +
+        (reconnecting ? 'Подтвердите вход в открывшейся вкладке.' : 'Срок входа истёк. Подключитесь к сохранённому аккаунту.') +
+        '<br><br><button class="b bp" data-a="reconnect" style="flex:none"' + (reconnecting ? ' disabled' : '') +
+        '>Подключиться</button> <button class="b bs" data-a="bridge" style="flex:none">Настройки подключения</button></div>';
+    }
     return '<div class="em"><b>Подключите Google Календарь</b>Войдите в Google через настройки подключения.<br><br><button class="b bp" data-a="bridge" style="flex:none">Настроить подключение</button></div>';
   }
   function paint() {
@@ -1140,6 +1148,16 @@
     if (T && typeof T.print === 'function') { try { T.print(appt); } catch (e) { say('Талон: ' + ((e && e.message) || e), 'bad'); } return; }
     say('Печать талонов подключим отдельным модулем', 'warn');
   }
+  async function reconnect() {
+    if (reconnecting) return;
+    reconnecting = true; UI.err = ''; paint();
+    try {
+      const result = await PRV().reconnect();
+      if (!result.ok && !UI.stat?.configured) UI.err = result.error;
+    } finally {
+      reconnecting = false; paint();
+    }
+  }
   function onClick(e) {
     const a = e.target.closest('[data-a]'), k = a && a.dataset.a;
     const c = UI.card;
@@ -1156,6 +1174,7 @@
     if (k === 'setsave') { saveSettings(); return; }
     if (k === 'ph0') { R.querySelectorAll('textarea[data-ph]').forEach((t) => { t.value = (PHRASES0[t.dataset.ph] || []).join('\n'); }); return; }
     if (k === 'bridge') { PRV().settings(); return; }
+    if (k === 'reconnect') { reconnect(); return; }
     if (k === 'all') { resources().forEach((r) => UI.checked.add(r.id)); ls.set('checked', [...UI.checked]); loadWeek(false).then(paint); paint(); return; }
     if (k === 'cclose') { UI.card = null; UI.sel = null; paint(); return; }
     if (k === 'iclose') { UI.info = null; paint(); return; }

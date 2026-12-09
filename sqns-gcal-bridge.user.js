@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.4.0
+// @version      1.4.1
 // @description  Мост между скриптом «Медзапись» и Google Календарём клиники (веб-приложение Apps Script): календари врачей, записи, новая запись. Адрес и ключ хранятся только в Tampermonkey.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,7 +18,7 @@
 
 (function () {
   'use strict';
-  const V = '1.4.0';
+  const V = '1.4.1';
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.
   // Операции страницы: hello, settings, calendars, list, create, update, remove, config, setConfig, boot. Ключ странице не виден.
   const OPS = { calendars: 1, list: 1, create: 1, update: 1, remove: 1, config: 1, setConfig: 1, boot: 1 };
@@ -50,7 +50,7 @@
   };
 
   // анонимно (без cookie): иначе при нескольких Google-аккаунтах в браузере Google отвечает «файл не найден»
-  function call(c, body, timeout) {
+  function requestOnce(c, body, timeout) {
     return new Promise((resolve) => {
       GM_xmlhttpRequest({
         method: 'POST',
@@ -60,6 +60,10 @@
         anonymous: true,
         timeout: timeout || 30000,
         onload: (r) => {
+          if ([502, 503, 504].includes(r.status)) {
+            resolve({ ok: false, code: 'unavailable', error: 'Мост Google временно недоступен (HTTP ' + r.status + ')' });
+            return;
+          }
           let j = null;
           try { j = JSON.parse(r.responseText); } catch (e) { /* */ }
           if (!j || typeof j !== 'object') {
@@ -77,6 +81,27 @@
         ontimeout: () => resolve({ ok: false, code: 'timeout', error: 'Google не ответил вовремя' }),
       });
     });
+  }
+
+  const pendingReads = new Map();
+  function call(c, body, timeout) {
+    if (!['hello', 'boot', 'list', 'calendars', 'config'].includes(body.op)) {
+      return requestOnce(c, body, timeout);
+    }
+
+    const signature = JSON.stringify([c.url, c.key, body]);
+    const pending = pendingReads.get(signature);
+    if (pending) return pending;
+
+    const started = Date.now();
+    const request = requestOnce(c, body, timeout).then(async result => {
+      if (!['net', 'unavailable'].includes(result.code) || Date.now() - started >= 2500) return result;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      const remaining = (timeout || 30000) - (Date.now() - started);
+      return remaining > 0 ? requestOnce(c, body, remaining) : result;
+    }).finally(() => pendingReads.delete(signature));
+    pendingReads.set(signature, request);
+    return request;
   }
 
   async function handle(m) {

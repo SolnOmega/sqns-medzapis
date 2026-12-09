@@ -17,7 +17,7 @@
  */
 (function () {
   'use strict';
-  const V = '1.3.1';
+  const V = '1.3.2';
   const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js';
   const LSK = 'sqnsmz.sched.';
   const ls = {
@@ -36,10 +36,18 @@
    *  1. ПРОВАЙДЕР: Google Календарь через мост
    * ===================================================================== */
   const BR = { seen: false, v: null, configured: false, seq: 0, pend: new Map() };
+  let bridgeGeneration = 0;
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (e.origin !== location.origin || !m || typeof m !== 'object') return;
-    if (m.sqnsgc === 'ready') { BR.seen = true; BR.v = m.v; BR.configured = !!m.configured; if (UI.open) reload(true); return; }
+    if (m.sqnsgc === 'ready') {
+      BR.seen = true; BR.v = m.v; BR.configured = !!m.configured;
+      bridgeGeneration++;
+      for (const id of Object.keys(CACHE)) delete CACHE[id];
+      UI.cals = []; UI.checked.clear(); UI.events = {};
+      if (UI.open) reload(true);
+      return;
+    }
     if (m.sqnsgc === 'a') { const p = BR.pend.get(m.id); if (p) { BR.pend.delete(m.id); clearTimeout(p.t); p.res(m); } }
   });
   function bcall(op, o, ms) {
@@ -262,21 +270,26 @@
   }
   async function reload(full) {
     if (!UI.open) return;
+    const generation = bridgeGeneration;
     UI.loading = true; UI.err = ''; paint();
     try {
-      UI.stat = await PRV().status();
+      const status = await PRV().status();
+      if (generation !== bridgeGeneration) return;
+      UI.stat = status;
       if (!UI.stat.bridge || !UI.stat.configured) { UI.loading = false; paint(); return; }
       if (full || !UI.cals.length) {
         const b = await PRV().boot();
+        if (generation !== bridgeGeneration) return;
         UI.cals = b.cals;
         if (b.cfg.ok) { UI.cfg = normCfg(b.cfg.data); UI.rev = b.cfg.rev || 0; UI.cfgLocal = false; }
         else { UI.cfg = normCfg(ls.get('cfg', null)); UI.rev = 0; UI.cfgLocal = true; }   // старый скрипт Google — настройки этого ПК
         if (!UI.checked.size) defaultChecked(UI.ctx).forEach((id) => UI.checked.add(id));
       }
-      if (full) Object.keys(CACHE).forEach((k) => delete CACHE[k]);
       await loadWeek(true);
-    } catch (e) { UI.err = String((e && e.message) || e); }
-    UI.loading = false; paint();
+    } catch (e) {
+      if (generation === bridgeGeneration) UI.err = String((e && e.message) || e);
+    }
+    if (generation === bridgeGeneration) { UI.loading = false; paint(); }
   }
   const ids = () => [...UI.checked].filter((id) => UI.cals.some((c) => c.id === id));
   function fromCache() {
@@ -286,29 +299,65 @@
   }
   async function fetchWeek(L, week) {
     if (!L.length) return;
-    const r = await PRV().list(L, week, addDays(week, 7)), t = Date.now(), w = week.getTime();
+    const generation = bridgeGeneration;
+    const r = await PRV().list(L, week, addDays(week, 7));
+    if (generation !== bridgeGeneration) return;
+    const t = Date.now(), w = week.getTime();
     L.forEach((id) => { (CACHE[id] = CACHE[id] || {})[w] = { t, ev: r[id] || [] }; });
   }
-  // force — перечитать всё; иначе: чего нет — грузим и ждём, устаревшее — показываем сразу и обновляем в фоне
+  // Перед повторной загрузкой сохраняем на экране последнее успешно полученное расписание.
   async function loadWeek(force) {
-    const w = UI.week.getTime(), L = ids(), now = Date.now();
-    const miss = L.filter((id) => !(CACHE[id] && CACHE[id][w])), stale = L.filter((id) => CACHE[id] && CACHE[id][w] && (force || now - CACHE[id][w].t > FRESH));
+    const week = UI.week, w = week.getTime(), L = ids(), now = Date.now();
+    const generation = bridgeGeneration;
+    const current = () => generation === bridgeGeneration && UI.week.getTime() === w;
+    const miss = L.filter((id) => !(CACHE[id] && CACHE[id][w]));
+    const stale = L.filter((id) => CACHE[id] && CACHE[id][w] && now - CACHE[id][w].t > FRESH);
     fromCache();
     if (miss.length || force) {
       UI.loading = true; BUSY++; paint();
-      try { await fetchWeek(force ? L : miss, UI.week); UI.err = ''; } catch (e) { UI.err = String((e && e.message) || e); }
-      BUSY--; UI.loading = BUSY > 0;
+      try {
+        await fetchWeek(force ? L : miss, week);
+        if (current()) UI.err = '';
+      } catch (e) {
+        if (current()) UI.err = String((e && e.message) || e);
+      } finally {
+        BUSY--;
+      }
+      if (generation === bridgeGeneration) UI.loading = BUSY > 0;
     } else if (stale.length) {
-      fetchWeek(stale, UI.week).then(() => { if (UI.week.getTime() === w) { fromCache(); paint(); } }).catch(() => {});
+      fetchWeek(stale, week).then(() => {
+        if (!current()) return;
+        UI.err = ''; fromCache(); paint(); prefetch();
+      }).catch(e => {
+        if (current()) { UI.err = String((e && e.message) || e); paint(); }
+      });
+      return;
     }
-    if (UI.week.getTime() === w) fromCache();
-    prefetch();
+    if (current()) {
+      fromCache();
+      if (!UI.err) prefetch();
+    }
   }
-  // соседние недели — заранее, в фоне
+  const prefetching = new Set();
   function prefetch() {
-    const L = ids();
-    [-7, 7].forEach((n) => { const wk = addDays(UI.week, n), w = wk.getTime(), need = L.filter((id) => !(CACHE[id] && CACHE[id][w]));
-      if (need.length) setTimeout(() => fetchWeek(need, wk).catch(() => {}), 400); });
+    const week = UI.week, w = week.getTime(), generation = bridgeGeneration;
+    const key = generation + ':' + w;
+    if (prefetching.has(key)) return;
+    prefetching.add(key);
+    setTimeout(async () => {
+      try {
+        for (const offset of [7, -7]) {
+          if (!UI.open || UI.err || BUSY || generation !== bridgeGeneration || UI.week.getTime() !== w) return;
+          const adjacent = addDays(week, offset);
+          const need = ids().filter(id => !CACHE[id]?.[adjacent.getTime()]);
+          await fetchWeek(need, adjacent);
+        }
+      } catch {
+        // Не запускаем следующую фоновую загрузку после ошибки.
+      } finally {
+        prefetching.delete(key);
+      }
+    }, 400);
   }
   function putEvent(ev, replaceId) {   // своя новая / перенесённая запись — сразу в кэш и на экран
     Object.keys(CACHE[ev.cal] || {}).forEach((w) => { const c = CACHE[ev.cal][w]; c.ev = c.ev.filter((x) => x.id !== (replaceId || ev.id)); });

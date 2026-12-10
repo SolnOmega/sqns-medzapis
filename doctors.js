@@ -1,7 +1,7 @@
 /* SQNS · Помощник медзаписи — БЫСТРАЯ СМЕНА ВРАЧА И НАСТРОЙКИ ВРАЧЕЙ.
- * В SQNS вход держится на двух cookie (PHPSESSID и cookie автовхода с именем из 32 hex-символов),
- * плюс SQNS хранит «кто я» в localStorage: currentUserId / currentEmployeeId / currentOrgId.
- * Скрипт запоминает эти значения для каждого врача и подставляет их при переключении (без паролей).
+ * SQNS хранит «кто я» в localStorage: currentUserId / currentEmployeeId / currentOrgId.
+ * Быстрая смена по cookies доступна, когда браузер разрешает скрипту читать PHPSESSID.
+ * При защищённой cookie для смены врача используется штатный вход SQNS.
  * Кто вошёл на самом деле — проверяется по SQNS: /admin/employee/getJson/id/<currentEmployeeId>
  * (ФИО, инициалы, userID — должен совпасть с currentUserId). Из ответа берутся только эти поля, остальное не хранится.
  * Сохранённые сессии лежат только в этом браузере (localStorage домена SQNS) и в репозиторий не попадают.
@@ -35,8 +35,9 @@
     return o;
   }
   function capture() {
-    const ck = cookies(), an = Object.keys(ck).find((k) => AUTO_RE.test(k));
-    const out = { sid: ck.PHPSESSID || null, autoName: an || null, auto: an ? ck[an] : null };
+    const ck = cookies(), sid = ck.PHPSESSID || null;
+    const an = sid ? Object.keys(ck).find((k) => AUTO_RE.test(k)) : null;
+    const out = { sid, autoName: an || null, auto: an ? ck[an] : null };
     IDS.forEach(([f, k]) => { out[f] = raw(k); });
     return out;
   }
@@ -46,19 +47,25 @@
   function clearIds() { IDS.forEach(([, k]) => { try { localStorage.removeItem(k); } catch (e) { /* */ } }); }
   function applySession(d) {
     clearAuth();
-    if (d.sid) document.cookie = 'PHPSESSID=' + d.sid + '; path=/';
+    document.cookie = 'PHPSESSID=' + d.sid + '; path=/';
+    if (cookies().PHPSESSID !== d.sid) return false;
     if (d.autoName && d.auto) document.cookie = d.autoName + '=' + d.auto + '; path=/; max-age=7776000';
-    IDS.forEach(([f, k]) => { try { if (d[f]) localStorage.setItem(k, d[f]); else localStorage.removeItem(k); } catch (e) { /* */ } });
+    clearIds();   // SQNS сама запишет ID врача, под которым откроется страница
+    return true;
   }
-  // Страница входа: есть поле пароля и это не рабочие страницы /admin/… (не проверено на живой SQNS)
-  const isLogin = () => !!document.querySelector('input[type="password"]') && (!/^\/admin\b/.test(location.pathname) || /login|auth|signin/i.test(location.pathname));
+  const AUTH_PATH = '/auth';
+  const isLogin = () => /^\/auth\/?$/i.test(location.pathname) ||
+    (!!document.querySelector('input[type="password"]') && (!/^\/admin\b/.test(location.pathname) || /login|auth|signin/i.test(location.pathname)));
   const isApp = () => /^\/admin\b/.test(location.pathname) && !isLogin();
 
   // Кто вошёл — спрашиваем SQNS. Берём только ФИО, инициалы, userID и цвет сотрудника.
   async function whoAmI(eid) {
     try {
-      const r = await fetch('/admin/employee/getJson/id/' + encodeURIComponent(eid), { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
-      if (!r.ok) return null;
+      const r = await fetch('/admin/employee/getJson/id/' + encodeURIComponent(eid), {
+        credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(4000),
+        headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
+      });
+      if (!r.ok || r.redirected) return null;
       const j = await r.json(), m = (j && j.model) || j || {}, ei = m.employeeInfo || {};
       const fio = String(m.fullName || ei.fullName || '').trim();
       if (!fio) return null;
@@ -97,30 +104,39 @@
     if (isLogin()) {
       ST.mode = 'login';
       clearIds();   // на странице входа старые «кто я» не должны пережить вход другого врача
-      if (!pend) { const l = all(), a = byId(activeId(), l); if (a) { a.dead = true; saveAll(l); lsS(K.pending, { expect: a.id }); } }
+      if (!pend || pend.restore) {
+        const l = all(), a = byId(pend?.expect ?? activeId(), l);
+        if (a) { a.dead = true; saveAll(l); lsS(K.pending, { expect: a.id }); }
+      }
       return true;
     }
     if (!isApp()) { ST.mode = 'none'; return true; }
+    const uid = raw('currentUserId'), eid = raw('currentEmployeeId');
+    const me = uid && eid ? await whoAmI(eid) : null;
     const cur = capture();
-    if (!cur.sid) return true;
-    if (!cur.uid || !cur.eid) { if (!waited) return false; ST.mode = 'nocheck'; lsS(K.pending, null); return true; }
-    const me = await whoAmI(cur.eid);
-    if (!me || (me.userID && me.userID !== cur.uid)) { if (!waited) return false; ST.mode = 'nocheck'; lsS(K.pending, null); return true; }
+    if (!me || me.userID !== uid || cur.uid !== uid || cur.eid !== eid) {
+      if (!waited) return false;
+      ST.mode = 'nocheck';
+      return true;
+    }
     ST.me = me;
     const l = all(); let doc = l.find((d) => d.uid === cur.uid) || null;
     lsS(K.pending, null);
     if (pend && pend.expect) {
       const exp = byId(pend.expect, l);
-      if (exp && exp !== doc) ST.err = 'Вошёл другой врач: ' + me.short + ' (ожидался ' + label(exp) + '). Сохранённый вход ' + label(exp) + ' не изменён.';
+      if (exp && exp !== doc) {
+        if (pend.restore) { exp.dead = true; saveAll(l); }
+        ST.err = 'Вошёл другой врач: ' + me.short + ' (ожидался ' + label(exp) + ').';
+      }
     }
     if (!doc && pend && pend.add) {
       doc = { id: 'd' + Date.now(), color: pend.add.color || me.color || COLORS[l.length % COLORS.length], features: null };
       l.push(doc); ST.note = 'Врач добавлен: ' + me.short;
     } else if (doc && pend && pend.add) ST.note = me.short + ' уже есть в списке — вход обновлён';
     if (doc) {
-      // Перезаписываем сохранённый вход, только если это точно вход врача: есть cookie автовхода или сессия та же.
-      if (cur.auto || cur.sid === doc.sid || (pend && (pend.add || pend.expect))) Object.assign(doc, cur);
-      if (doc.dead && !ST.note && !ST.err) ST.note = 'Вход ' + me.short + ' обновлён';
+      // При HttpOnly убираем старую копию сессии из профиля. При повторном входе записываем свежие данные.
+      if (!cur.sid || cur.auto || cur.sid === doc.sid || pend || doc.dead) Object.assign(doc, cur);
+      if ((doc.dead || (pend?.expect === doc.id && !pend.restore)) && !ST.note && !ST.err) ST.note = 'Вход ' + me.short + ' обновлён';
       Object.assign(doc, { fio: me.fio, short: me.short, dead: false });
       saveAll(l); lsS(K.active, doc.id); ST.mode = 'doc';
     } else { lsS(K.active, null); ST.mode = 'unknown'; }
@@ -160,24 +176,30 @@
     else location.reload();
   }
   const confirmDirty = (what) => ST.mode === 'login' || !dirty() || window.confirm('На странице есть несохранённые изменения — они пропадут.\n' + what);
+  const canRestore = (d, sid) => !!(sid && d.sid && !d.dead);
   function saveCurrent(l) {   // актуализировать сохранённый вход текущего врача перед уходом с него
     const a = byId(activeId(), l);
-    if (a && ST.mode === 'doc') { const c = capture(); if (c.uid === a.uid) { Object.assign(a, c); saveAll(l); } }
+    if (!a || a.id !== TAB_DOC || ST.mode !== 'doc') return;
+    const c = capture();
+    if (c.sid && c.uid === a.uid && c.eid === a.eid) { Object.assign(a, c); saveAll(l); }
   }
   function switchTo(id) {
     const l = all(), d = byId(id, l); if (!d) return;
     if (id === activeId() && ST.mode === 'doc') return;
+    if (!canRestore(d, cookies().PHPSESSID)) { relogin(id); return; }
     if (!confirmDirty('Переключиться на «' + label(d) + '»?')) return;
     saveCurrent(l);
-    applySession(d);
-    lsS(K.active, d.id); lsS(K.pending, { expect: d.id }); lsS(K.tick, { id: d.id, t: Date.now() });
+    if (!applySession(d)) { toLogin({ expect: id }, 'Войдите в SQNS под врачом «' + label(d) + '»'); return; }
+    lsS(K.active, null); lsS(K.pending, { expect: d.id, restore: true }); lsS(K.tick, { id: null, t: Date.now() });
     go();
   }
   function toLogin(pending, msg) {
     const l = all(); saveCurrent(l);
-    lsS(K.pending, pending); clearIds(); clearAuth(); lsS(K.tick, { id: null, t: Date.now() });
+    lsS(K.pending, pending); clearIds();
+    if (cookies().PHPSESSID) clearAuth();
+    lsS(K.tick, { id: null, t: Date.now() });
     if (ST.mode === 'login') { API.refresh(); API.toast(msg, 'ok'); return; }
-    location.reload();
+    location.assign(AUTH_PATH);
   }
   function addDoctor(color) {
     if (ST.mode === 'unknown' && ST.me) {   // текущий вход ещё не в списке — сохраняем его без выхода
@@ -286,6 +308,7 @@
   }
   function renderPop() {
     const l = all(), c = current(), aid = activeId(), pend = lsJ(K.pending, null);
+    const sid = cookies().PHPSESSID;
     let h = '<div class="dp-h">Врачи</div>';
     if (ST.err) h += '<div class="dp-note bad">' + esc(ST.err) + ' <button class="dp-x" data-derr>Понятно</button></div>';
     if (c.mode === 'login' && pend && pend.add) h += '<div class="dp-note">Войдите в SQNS под новым врачом — он сохранится в списке сам. <button class="dp-x" data-dpcancel>Отменить</button></div>';
@@ -297,7 +320,7 @@
       if (POP.edit === d.id) return formH(d.id);
       const on = d.id === aid && c.mode === 'doc';
       return '<div class="dp-r' + (on ? ' on' : '') + '" style="--c:' + d.color + '" data-dsw="' + esc(d.id) + '"><span class="dp-av" style="background:' + d.color + '">' + esc(initials(label(d))) + '</span>' +
-        '<span class="dp-n">' + esc(label(d)) + '<br><span class="dp-s' + (d.dead ? ' bad' : '') + '">' + (on ? 'сейчас работает' : d.dead ? 'вход закончился — нажмите, чтобы войти' : 'переключиться') + '</span></span>' +
+        '<span class="dp-n">' + esc(label(d)) + '<br><span class="dp-s' + (d.dead ? ' bad' : '') + '">' + (on ? 'сейчас работает' : d.dead ? 'вход закончился — нажмите, чтобы войти' : canRestore(d, sid) ? 'переключиться' : 'нажмите, чтобы войти') + '</span></span>' +
         '<button class="dp-ed" data-dedit="' + esc(d.id) + '" title="Настройки врача">⚙</button></div>';
     }).join('');
     if (c.mode !== 'unknown') h += POP.edit === 'new' ? formH('new') : '<button class="dp-add" data-dnew>＋ Добавить врача</button>';
@@ -306,7 +329,7 @@
   }
   function bindPop(P) {
     const on = (sel, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); fn(e.currentTarget, e); }));
-    on('[data-dsw]', (el, e) => { if (e.target.closest('[data-dedit]')) return; const d = byId(el.dataset.dsw); if (d && d.dead) relogin(d.id); else switchTo(el.dataset.dsw); });
+    on('[data-dsw]', (el, e) => { if (!e.target.closest('[data-dedit]')) switchTo(el.dataset.dsw); });
     on('[data-dedit]', (el) => { POP.edit = el.dataset.dedit; API.refresh(); });
     on('[data-dnew]', () => { POP.edit = 'new'; API.refresh(); });
     on('[data-dcancel]', () => { POP.edit = null; API.refresh(); });

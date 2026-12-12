@@ -245,7 +245,8 @@
       .sort((a, b) => (!a.emp - !b.emp) || a.name.localeCompare(b.name, 'ru'));
   }
   const resById = (id) => resources().find((r) => r.id === id) || UI.cals.find((c) => c.id === id) || null;
-  const evColor = (x) => x.color || (resById(x.cal) || {}).color || '#64748b';
+  const evColor = (x) => gHex(x.colorId) || gHex(calCfg(x.cal).color) ||
+    x.color || (resById(x.cal) || {}).color || '#64748b';
 
   /* =====================================================================
    *  4. СОСТОЯНИЕ И ЗАГРУЗКА (с кэшем недель: переключение врачей и недель — без ожидания)
@@ -544,7 +545,7 @@
       const r = resources().find((x) => String(x.emp) === String(UI.ctx.doctor.eid)); if (r && !UI.checked.has(r.id)) { UI.checked.clear(); UI.checked.add(r.id); }
     }
     R.getElementById('root').style.display = '';
-    applyDefaults(); paint(); reload(!UI.cals.length);
+    applyDefaults(); paint(); reload(true);
     clearInterval(timer); timer = setInterval(() => { if (UI.open && !UI.sel && !DRAG && UI.view === 'week') loadWeek(false).then(paint); }, 90000);
   }
   function close() { UI.open = false; UI.sel = null; UI.card = null; UI.info = null; clearInterval(timer); if (R) R.getElementById('root').style.display = 'none'; }
@@ -920,7 +921,7 @@
       SPECS.map(([k, n]) => '<div><label>' + n + '</label><textarea data-ph="' + k + '">' + esc((P[k] || PHRASES0[k] || []).join('\n')) + '</textarea></div>').join('') + '</div>' +
       '<div style="margin-top:6px"><button class="lk" data-a="ph0">Вернуть варианты по умолчанию</button></div></div>';
     if (SET.msg) h += '<div class="wn ' + (SET.bad ? 'bad' : 'ok') + '">' + esc(SET.msg) + '</div>';
-    h += '<div class="bt" style="max-width:520px"><button class="b bs" data-a="setcancel">Отмена</button><button class="b bp" data-a="setsave"' + (SET.busy ? ' disabled' : '') + '>' + (SET.busy ? 'Сохраняю…' : UI.cfgLocal || UI.stat?.mode !== 'script' ? 'Сохранить на этом ПК' : 'Сохранить для всей клиники') + '</button></div></div>';
+    h += '<div class="bt" style="max-width:520px"><button class="b bs" data-a="setcancel">Отмена</button><button class="b bp" data-a="setsave"' + (SET.busy ? ' disabled' : '') + '>' + (SET.busy ? 'Сохраняю…' : 'Сохранить') + '</button></div></div>';
     return h;
   }
   // врач SQNS для календаря — по фамилии в названии календаря
@@ -959,10 +960,24 @@
     const C = normCfg(SET.cfg);
     if (toMin(C.shifts[0].from) >= toMin(C.shifts[0].to) || toMin(C.shifts[1].from) >= toMin(C.shifts[1].to)) { SET.msg = 'Начало смены должно быть раньше конца'; SET.bad = true; paint(); return; }
     SET.busy = true; SET.msg = ''; paint();
-    if (UI.cfgLocal) { ls.set('cfg', C); pilot?.scheduleDefaults?.(C, true); UI.cfg = C; SET = null; UI.view = 'week'; say('Настройки записи сохранены на этом ПК', 'ok'); paint(); return; }
+    if (UI.cfgLocal) {
+      ls.set('cfg', C);
+      if (JSON.stringify(ls.get('cfg', null)) !== JSON.stringify(C)) {
+        SET.busy = false; SET.bad = true; SET.msg = 'Браузер не сохранил настройки. Проверьте доступ к хранилищу.'; paint(); return;
+      }
+      pilot?.scheduleDefaults?.(C, true); UI.cfg = C; SET = null; UI.view = 'week'; say('Настройки записи сохранены на этом ПК', 'ok'); paint(); return; }
     const generation = bridgeGeneration;
     const r = await PRV().saveConfig(C, UI.rev);
     if (generation !== bridgeGeneration || !SET) return;
+    if (r.ok && !UI.cfgLocal) {
+      const check = await PRV().config();
+      if (generation !== bridgeGeneration || !SET) return;
+      if (!check.ok || Object.keys(C.cals).some(id =>
+          String(C.cals[id].color || '') !== String(check.data?.cals?.[id]?.color || '')) ||
+          Object.keys(UI.cfg.cals).some(id => !C.cals[id] && check.data?.cals?.[id]?.color)) {
+        SET.busy = false; SET.bad = true; SET.msg = 'Не удалось подтвердить сохранение цвета. Обновите расписание и проверьте настройки.'; paint(); return;
+      }
+    }
     if (r.ok) { pilot?.scheduleDefaults?.(C, true); UI.cfg = C; UI.rev = r.rev; SET = null; UI.view = 'week'; say(UI.stat?.mode === 'script' ? 'Настройки записи сохранены для всей клиники' : 'Настройки записи сохранены в этом профиле браузера', 'ok'); loadWeek(false).then(paint); paint(); return; }
     SET.busy = false; SET.bad = true;
     if (r.code === 'conflict') { UI.cfg = normCfg(r.data); UI.rev = r.rev || 0; SET.cfg = JSON.parse(JSON.stringify(UI.cfg)); SET.msg = 'Настройки только что изменили на другом компьютере — показаны свежие. Внесите правку ещё раз.'; }
@@ -1222,7 +1237,17 @@
     const cpv = e.target.closest('[data-cpv]');
     if (cpv) { const v = cpv.dataset.cpv, i = v.lastIndexOf('|'), key = v.slice(0, i), val = v.slice(i + 1); CP = null;
       if (key === 'ev') { if (UI.info && UI.info.edit) UI.info.edit.color = val; paint(); return; }
-      const b = R.querySelector('[data-cpk="' + CSS_ESC(key) + '"]'); if (b) b.dataset.v = val; if (SET) readSettings(); paint(); return; }
+      if (!SET || SET.busy) return;
+      readSettings();
+      const [kind, id, spec] = key.split('|');
+      const entry = SET.cfg.cals[id] ||= {};
+      if (kind === 'color') {
+        if (val) entry.color = val; else delete entry.color;
+      } else if (kind === 'sc') {
+        const colors = entry.scol ||= {};
+        if (val) colors[spec] = val; else delete colors[spec];
+      }
+      paint(); return; }
     if (CP) { if (UI.view === 'settings' && SET) readSettings(); CP = null; paint(); }
     // настройки: разделы врача — несколько кнопок; при изменении — перерисовать (появятся цвета разделов)
     const spb = e.target.closest('[data-sp]');

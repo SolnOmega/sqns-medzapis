@@ -783,16 +783,18 @@
   // ---- окно-сведения о записи ----
   function infoBox() {
     const x = UI.info.ev, r = resById(x.cal) || {}, W = writable0().filter((y) => y.id !== x.cal);
-    const hd = '<div class="cdh"><span class="dt" style="background:' + esc(evColor(x)) + '"></span><b style="font-size:13px;color:var(--tx3)">' + (UI.info.edit ? 'Правка записи · ' : UI.info.created ? '✓ Записано · ' : '') + esc(r.name || '') + '</b>' +
-      (r.write && !x.allDay && !UI.info.edit ? '<button class="cxs" data-a="edit" title="Изменить запись">✏️</button>' : '') +
-      (W.length && !x.allDay && !UI.info.edit ? '<button class="cxs' + (UI.info.cp ? ' on' : '') + '" data-a="copyto" title="Копировать в календарь другого врача">⧉</button>' : '') +
+    const hd = '<div class="cdh"><span class="dt" style="background:' + esc(evColor(x)) + '"></span><b style="min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--tx3)">' + (UI.info.edit ? 'Правка записи · ' : UI.info.created ? '✓ Записано · ' : '') + esc(r.name || '') + '</b>' +
+      (r.write && !x.allDay && !UI.info.edit && !UI.info.destination ? '<button class="cxs" data-a="edit" title="Изменить запись">✏️</button>' : '') +
+      (W.length && !x.allDay && !UI.info.edit && !UI.info.destination ? '<button class="cxs' + (UI.info.cp && !UI.info.transfer ? ' on' : '') + '" data-a="copyto" title="Копировать в календарь другого врача">⧉</button>' : '') +
+      (BR.mode==='server' && r.write && W.length && !x.allDay && !UI.info.edit && !UI.info.del && !UI.info.destination
+        ? '<button class="cxs' + (UI.info.cp && UI.info.transfer ? ' on' : '') + '" data-a="transfer" title="Перенести к врачу" aria-label="Перенести к врачу">⇄</button>' : '') +
       '<button class="cx" data-a="iclose">×</button></div>' +
       (UI.info.cp ? '<div class="cpm cpr"><div class="cph">' + (UI.info.transfer ? 'Перенести к врачу' : 'Копировать в то же время к врачу') + '</div>' + W.map((y) => '<button data-cpto="' + esc(y.id) + '"><i style="background:' + esc(y.color) + '"></i>' + esc(y.name) + (UI.checked.has(y.id) ? '' : ' <span style="color:var(--tx4);font-size:11px">· скрыт</span>') + '</button>').join('') + '</div>' : '');
     if (UI.info.edit) return hd + editForm(x);
     if (UI.info.destination) return hd + '<div class="m">' + esc(x.title) + '</div><div class="m">' +
       esc(dateLine(x.s,minOf(x.s),minOf(x.e))) + '</div><b>Перенести к врачу ' +
       esc(resById(UI.info.destination)?.name || '') + '?</b><div class="m">В исходном календаре запись исчезнет.</div>' +
-      '<div class="bt"><button class="b bs" data-a="transferCancel">Отмена</button><button class="b bp" data-a="transferYes"' +
+      '<div class="bt"><button class="b bs" data-a="transferCancel"' + (UI.info.busy ? ' disabled' : '') + '>Отмена</button><button class="b bp" data-a="transferYes"' +
       (UI.info.busy ? ' disabled' : '') + '>Перенести</button></div>';
     return hd +
       '<b>' + esc(x.title || '(без названия)') + '</b><div class="m">' + esc(x.allDay ? 'весь день' : dateLine(x.s, minOf(x.s), minOf(x.e))) + '</div>' +
@@ -800,7 +802,6 @@
       (hasWeek(x.cal) && !x.allDay && !touchesShift(x.cal, x.s, minOf(x.s), minOf(x.e)) ? '<div class="m">Вне смены в клинике</div>' : '') +
       (UI.info.msg ? '<div class="wn ' + UI.info.msg[0] + '">' + esc(UI.info.msg[1]) + '</div>' : '') +
       (UI.info.del ? delAsk(x) : '<div class="bt"><button class="b bs" data-a="ticket-ev" title="Печать талона">🎫 Талон</button>' +
-        (BR.mode==='server' && r.write && W.length && !x.allDay ? '<button class="b bs" data-a="transfer">Перенести к врачу</button>' : '') +
         (patOf(x) ? '<button class="b bs" data-a="again" title="Выбрать этого пациента и записать на другое время">➕ Записать ещё</button>' : '') +
         ((resById(x.cal) || {}).write ? '<button class="b bdel" data-a="delask" title="Удалить запись">🗑 Удалить</button>' : '') +
         (UI.info.created ? '<span class="sp"></span><button class="b bp" data-a="iclose" style="flex:none">Готово</button>' : '') + '</div>');
@@ -860,6 +861,7 @@
   }
   // копировать запись в календарь другого врача — в то же время, с тем же названием, цветом и пациентом
   async function transferEvent(info) {
+    if (info.busy) return;
     const x=info.ev, destination=info.destination, generation=bridgeGeneration;
     info.busy=true; paint();
     const result=await bcall('move',{cal:x.cal,eid:x.id,destination,force:true},60000);
@@ -1249,7 +1251,7 @@
     if (k === 'edno' && UI.info) { UI.info.edit = null; paint(); return; }
     if (k === 'edyes' && UI.info && UI.info.edit && !UI.info.edit.busy) { editSave(); return; }
     if (UI.info?.busy) return;
-    if (k==='transfer' && UI.info) { UI.info.transfer=true; UI.info.cp=true; paint(); return; }
+    if (k==='transfer' && UI.info) { UI.info.cp = !UI.info.transfer || !UI.info.cp; UI.info.transfer=UI.info.cp; paint(); return; }
     if (k==='transferCancel' && UI.info) { UI.info.transfer=false; UI.info.destination=null; paint(); return; }
     if (k==='transferYes' && UI.info?.destination) { transferEvent(UI.info); return; }
     if (k === 'copyto' && UI.info) { UI.info.destination=null; UI.info.cp = UI.info.transfer || !UI.info.cp; UI.info.transfer=false; paint(); return; }

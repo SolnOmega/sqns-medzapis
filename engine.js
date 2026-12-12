@@ -31,7 +31,8 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.3';
+  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.1';
+  const serverStatus = () => globalThis.SQNSMZ_GENERAL?.statusHtml || '';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
   let JPICK = null;   // индекс дневника, выбранный врачом в панели
@@ -750,7 +751,7 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis';
     document.body.appendChild(host);
     root = host.attachShadow({ mode: 'open' });
-    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + '</style>' +
+    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + (globalThis.SQNSMZ_GENERAL?.css || '') + '</style>' +
       '<div class="strip" id="strip"></div><div class="alrpin" id="alrpin"></div><div class="dock" id="dock" data-layout="side"><button class="di dock-launch" type="button" aria-expanded="false" aria-controls="dock-items"><span class="ic" aria-hidden="true">☰</span><span>Помощник</span></button><div class="dock-items" id="dock-items"></div></div><div class="dpop" id="dpop"></div>' +
       '<div class="wrap" id="wrap"><div class="shade" id="shade"></div><div class="panel" id="panel"></div></div>' +
       '<div class="toast" id="toast"></div><div class="lock" id="lock"></div>';
@@ -839,7 +840,9 @@
     const P = root && root.getElementById('dpop'); if (!P || !DOCS()) return;
     P.classList.toggle('show', popOpen);
     if (popOpen) {
-      P.innerHTML = DOCS().renderPop(); DOCS().bindPop(P);
+      if (DOCS().POP.edit !== 'general' || !P.querySelector('[data-server-form]')) {
+        P.innerHTML = DOCS().renderPop(); DOCS().bindPop(P);
+      }
       positionDoctorPop();
     } else {
       P.style.cssText = '';
@@ -1086,7 +1089,7 @@
   function renderPrep(P) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = PREPV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">🗂️</div><h1>План подготовки<small>терапия и хирургия до протезирования · v' + ENGINE_VERSION + '</small></h1>' +
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">🗂️</div><h1>План подготовки<small>терапия и хирургия до протезирования · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     PREPV().bind(P, SVC_API);
@@ -1097,7 +1100,7 @@
   function renderPrim(P, mode) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = PRIMV().render(SVC_API, mode);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (mode === 'formula' ? '🦷' : '🩺') + '</div><h1>' + (mode === 'formula' ? 'Зубная формула<small>текущая формула пациента · просмотр, правка, печать' : 'Первичный приём<small>зубная формула и анамнез') + ' · v' + ENGINE_VERSION + '</small></h1>' +
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (mode === 'formula' ? '🦷' : '🩺') + '</div><h1>' + (mode === 'formula' ? 'Зубная формула<small>текущая формула пациента · просмотр, правка, печать' : 'Первичный приём<small>зубная формула и анамнез') + ' · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="refresh" title="Перечитать формулу и карточку (несохранённое на схеме сбросится)">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     P.querySelector('#refresh').onclick = () => { PRIMV().reload(SVC_API); render(); toast('Формула и карточка перечитаны'); };
@@ -1109,7 +1112,7 @@
     if (ticket && globalThis.SQNSMZ_TICKET.isMounted(P)) return;
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = ticket ? {body:'',foot:''} : PRINTV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : '🖨️') + '</div><h1>' + (ticket ? 'Талоны<small>следующий визит' : 'Печать<small>документы пациента') + ' · v' + ENGINE_VERSION + '</small></h1>' +
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : '🖨️') + '</div><h1>' + (ticket ? 'Талоны<small>следующий визит' : 'Печать<small>документы пациента') + ' · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     if (ticket) globalThis.SQNSMZ_TICKET.mount(P); else PRINTV().bind(P, SVC_API);
@@ -1119,7 +1122,7 @@
   function renderPlan(P) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = PLANV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">📋</div><h1>План лечения<small>этапы из шаблонов услуг · v' + ENGINE_VERSION + '</small></h1>' +
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">📋</div><h1>План лечения<small>этапы из шаблонов услуг · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     PLANV().bind(P, SVC_API);
@@ -1378,7 +1381,7 @@
   function renderVisits(P) {
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = visitsBody();
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">🗓</div><h1>Визиты<small>выберите визит или создайте новый · v' + ENGINE_VERSION + '</small></h1>' +
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">🗓</div><h1>Визиты<small>выберите визит или создайте новый · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     bindVisits(P);
@@ -1398,7 +1401,7 @@
     if (VLIST) { renderVisits(P); return; }
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const v = SVCV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">🧾</div><h1>Визит · услуги<small>услуг в визите: ' + S.services.length + ' · v' + ENGINE_VERSION + '</small></h1>' +
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">🧾</div><h1>Визит · услуги<small>услуг в визите: ' + S.services.length + ' · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="refresh" title="Перечитать страницу">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar() + visitBar() + v.body + '</div><div class="ft">' + phFoot() + schedFoot() + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     P.querySelector('#refresh').onclick = () => { buildInitialState(); render(); toast('Данные страницы перечитаны'); };
@@ -1602,7 +1605,7 @@
   }
   function renderPat(P) {
     const v = PATV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">👤</div><h1>Пациенты<small>поиск по ФИО или телефону · открыть карточку · v' + ENGINE_VERSION + '</small></h1>' +
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">👤</div><h1>Пациенты<small>поиск по ФИО или телефону · открыть карточку · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
     PATV().bind(P, SVC_API);
@@ -1629,7 +1632,7 @@
     const R = compose();
 
     let h = '<div class="hd"><div style="font-size:26px">🦷</div><h1>Медзапись<small>' +
-      (ctx ? (ctx.list.length > 1 ? 'Дневников в визите: ' + ctx.list.length : 'Дневник найден') + ' · услуг в визите: ' + S.services.length : 'Дневник не найден') + ' · v' + ENGINE_VERSION + '</small></h1><button class="x" id="refresh" title="Перечитать страницу (планы, формулу, услуги)">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar();
+      (ctx ? (ctx.list.length > 1 ? 'Дневников в визите: ' + ctx.list.length : 'Дневник найден') + ' · услуг в визите: ' + S.services.length : 'Дневник не найден') + ' · v' + ENGINE_VERSION + serverStatus() + '</small></h1><button class="x" id="refresh" title="Перечитать страницу (планы, формулу, услуги)">↻</button><button class="x" id="close">×</button></div><div class="body">' + alertBar();
 
     // «Новая медзапись» / «История»: по умолчанию история — если в визите нет дневника
     const HL = histEntries(), hv = HVIEW || (ctx ? 'new' : 'hist');

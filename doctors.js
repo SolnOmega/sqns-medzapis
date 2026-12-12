@@ -245,7 +245,7 @@
   /* ---------------- всплывающее окно ---------------- */
   const DOCK_LAYOUTS = [['side', 'Боковые кнопки'], ['header', 'Панель в шапке'], ['launcher', 'Кнопка «Помощник»']];
   const dockLayout = (v) => DOCK_LAYOUTS.some(([id]) => id === v) ? v : 'side';
-  const POP = { edit: null };   // edit: null | 'new' | 'unknown' | id
+  const POP = { edit: null };   // edit: null | 'new' | 'unknown' | 'general' | id
   const CSS = `
   .dpop{position:fixed;right:200px;top:calc(34% - 6px);transition:right .15s;z-index:2147483001;width:340px;max-height:calc(66vh - 16px);overflow:auto;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:16px;
     box-shadow:0 18px 48px rgba(15,23,42,.25);padding:10px;display:none}
@@ -260,6 +260,8 @@
   .dp-ed:hover{background:#e2e8f0;color:#334155}
   .dp-add{display:block;width:100%;margin-top:6px;border:1px dashed #a5b4fc;background:#fff;color:#4338ca;border-radius:11px;padding:8px;font-size:13px;font-weight:700;cursor:pointer}
   .dp-add:hover{background:#eef2ff}
+  .dp-add.dp-general{border:1px solid #e2e8f0;color:#334155}
+  .dp-add.dp-general:hover{background:#f1f5f9}
   .dp-f{padding:10px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;margin:4px 0}
   .dp-fio{font-size:13.5px;font-weight:800;margin-bottom:2px} .dp-sub{font-size:11.5px;color:#64748b;margin-bottom:8px}
   .dp-l{font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#64748b;margin:10px 0 5px}
@@ -307,9 +309,11 @@
       '<div class="dp-b" style="margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0"><span class="sp"></span><button class="dp-no" data-dcancel>Отмена</button><button class="dp-ok" data-dsave>Сохранить</button></div></div>';
   }
   function renderPop() {
+    const general = globalThis.SQNSMZ_GENERAL;
+    if (POP.edit === 'general' && general) return general.render();
     const l = all(), c = current(), aid = activeId(), pend = lsJ(K.pending, null);
     const sid = cookies().PHPSESSID;
-    let h = '<div class="dp-h">Врачи</div>';
+    let h = '<div class="dp-h">Врачи' + (general?.statusHtml || '') + '</div>';
     if (ST.err) h += '<div class="dp-note bad">' + esc(ST.err) + ' <button class="dp-x" data-derr>Понятно</button></div>';
     if (c.mode === 'login' && pend && pend.add) h += '<div class="dp-note">Войдите в SQNS под новым врачом — он сохранится в списке сам. <button class="dp-x" data-dpcancel>Отменить</button></div>';
     else if (c.mode === 'login' && pend && pend.expect) h += '<div class="dp-note">Войдите в SQNS под врачом <b>«' + esc(label(byId(pend.expect))) + '»</b>. Если войдёт другой врач, скрипт это заметит. <button class="dp-x" data-dpcancel>Отменить</button></div>';
@@ -324,6 +328,7 @@
         '<button class="dp-ed" data-dedit="' + esc(d.id) + '" title="Настройки врача">⚙</button></div>';
     }).join('');
     if (c.mode !== 'unknown') h += POP.edit === 'new' ? formH('new') : '<button class="dp-add" data-dnew>＋ Добавить врача</button>';
+    if (general) h += '<button type="button" class="dp-add dp-general" data-dgeneral>Общие настройки</button>';
     h += '<div class="dp-hint">Переключение перезагружает страницу. Alt+D — это окно.</div>';
     return h;
   }
@@ -332,6 +337,11 @@
     on('[data-dsw]', (el, e) => { if (!e.target.closest('[data-dedit]')) switchTo(el.dataset.dsw); });
     on('[data-dedit]', (el) => { POP.edit = el.dataset.dedit; API.refresh(); });
     on('[data-dnew]', () => { POP.edit = 'new'; API.refresh(); });
+    on('[data-dgeneral]', () => {
+      POP.edit = 'general';
+      API.refresh();
+      P.querySelector('[data-address]')?.focus();
+    });
     on('[data-dcancel]', () => { POP.edit = null; API.refresh(); });
     on('[data-dpcancel]', () => cancelPending());
     on('[data-derr]', () => { ST.err = ''; API.refresh(); });
@@ -347,7 +357,12 @@
       editDoctor(id, { color, receptionAuto: f.querySelector('[data-dauto]').checked, dockLayout: dockLayout(f.querySelector('[data-dlayout]').value), label: nm ? nm.value.trim() : '', pos: ps ? ps.value.trim() : '', features: feats });
     });
     P.querySelectorAll('[data-dname],[data-dpos]').forEach((inp) => inp.addEventListener('keydown', (e) => e.stopPropagation()));
-    P.addEventListener('click', (e) => e.stopPropagation());
+    globalThis.SQNSMZ_GENERAL?.bind(P, () => {
+      POP.edit = null;
+      API.refresh();
+      P.querySelector('[data-dgeneral]')?.focus();
+    }, () => API.toast('Адреса сохранены', 'ok'));
+    P.onclick = (e) => e.stopPropagation();
   }
 
   // врач из настроек по id сотрудника SQNS (для истории медзаписей): { name, ini, color }

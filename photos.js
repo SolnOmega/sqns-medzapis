@@ -606,7 +606,7 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis-photo';
     document.body.appendChild(host);
     R = host.attachShadow({ mode: 'open' });
-    R.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_TEETH || {}).CSS || '') + '</style><div id="w"></div>';
+    R.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_TEETH || {}).CSS || '') + (globalThis.SQNSMZ_GENERAL?.css || '') + '</style><div id="w"></div>';
     R.addEventListener('keydown', (e) => e.stopPropagation());   // ввод в окне не доходит до горячих клавиш SQNS
   }
   // Esc и стрелки — пока окно открыто, раньше панели и SQNS (фокус может быть и вне окна)
@@ -724,7 +724,7 @@
       else body = albumBody(e.d);
     }
     const tabs = '<div class="tabs">' + (UI.visitId || (c.selId != null) || c.selNew ? '<button data-a="tvisit"' + (UI.mode === 'visit' ? ' class="on"' : '') + '>Визит</button>' : '') + '<button data-a="talbum"' + (UI.mode !== 'visit' ? ' class="on"' : '') + '>Альбом пациента</button></div>';
-    W.innerHTML = '<div class="sh" id="sh"><div class="md"><div class="hd"><div style="font-size:24px">📷</div><h1>Фото' + (pn ? ' · ' + esc(pn) : '') + '<small>' + esc(sub) + '</small></h1>' + tabs +
+    W.innerHTML = '<div class="sh" id="sh"><div class="md"><div class="hd"><div style="font-size:24px">📷</div><h1>Фото' + (pn ? ' · ' + esc(pn) : '') + '<small>' + esc(sub) + '</small>' + (globalThis.SQNSMZ_GENERAL?.statusHtml || '') + '</h1>' + tabs +
       (BR.seen ? '<button class="x" data-a="settings" title="Настройки хранилища фото">⚙</button>' : '') + '<button class="x" data-a="close" title="Закрыть (Esc)">×</button></div>' +
       '<div class="bd">' + body + '</div>' + queueHtml() + (UI.lb ? lbHtml() : '') + (UI.cmp ? cmpHtml() : '') + '<div class="tst" id="tst"></div></div></div>';
     const bd = W.querySelector('.bd'); if (bd) bd.scrollTop = sc;

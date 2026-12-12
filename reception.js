@@ -109,7 +109,7 @@
     host.style.height=Math.min(Math.max(215,h),innerHeight)+'px';
   }
   function mount() {
-    host=el('div'); root=host.attachShadow({mode:'open'}); root.innerHTML='<style>'+theme+'</style><section aria-label="Приём"><header><span aria-hidden="true">🕘</span><div><strong>Приём</strong><small></small></div></header><nav></nav><main></main><div class="detail"></div><div class="grip" title="Изменить размер"></div></section>';
+    host=el('div'); root=host.attachShadow({mode:'open'}); root.innerHTML='<style>'+theme+(globalThis.SQNSMZ_GENERAL?.css || '')+'</style><section aria-label="Приём"><header><span aria-hidden="true">🕘</span><div><strong>Приём</strong><small></small>'+(globalThis.SQNSMZ_GENERAL?.statusHtml || '')+'</div></header><nav></nav><main></main><div class="detail"></div><div class="grip" title="Изменить размер"></div></section>';
     document.body.append(host);
     const head=root.querySelector('header');
     head.append(button('↻',()=>load(false),'Обновить расписание'),button('−',minimize,'Свернуть приём'));

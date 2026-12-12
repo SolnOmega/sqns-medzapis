@@ -396,6 +396,7 @@
     --wbad:#4a1f22;--wbadt:#fecaca;--wwarn:#463a14;--wwarnt:#fde68a;--wok:#173622;--wokt:#bbf7d0;--winf:#2d3158;--winft:#c7d2fe}
   .hd{height:54px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--bd);background:var(--bg)}
   .hd .lg{font-size:22px} .hd h1{margin:0 8px 0 0;font-size:17px;font-weight:700;white-space:nowrap;color:var(--tx)} .hd h1 small{font-weight:500;color:var(--tx4);font-size:11px;margin-left:6px}
+  .hd h1>.sqnsmz-server-status{display:table;margin-top:1px}
   .hb{border:1px solid var(--inb);background:var(--bg);color:var(--tx2);border-radius:9px;height:34px;padding:0 13px;font-size:13px;font-weight:600;cursor:pointer}
   .hb:hover{background:var(--hov)} .hi{width:34px;padding:0;font-size:17px;border-color:transparent}
   .wk{font-size:17px;font-weight:600;color:var(--tx);white-space:nowrap} .sp{flex:1}
@@ -516,7 +517,7 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis-sched';
     document.body.appendChild(host);
     R = host.attachShadow({ mode: 'open' });
-    R.innerHTML = '<style>' + CSS + '</style><div id="root"></div><div class="tst" id="tst"></div>';
+    R.innerHTML = '<style>' + CSS + (globalThis.SQNSMZ_GENERAL?.css || '') + '</style><div id="root"></div><div class="tst" id="tst"></div>';
     R.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }, true);
     bound = false;
   }
@@ -552,7 +553,7 @@
   }
   function head() {
     const st = UI.loading ? '<span class="ld">Загрузка…</span>' : UI.err ? '<span class="ld err" title="' + esc(UI.err) + '">⚠ ' + esc(UI.err.slice(0, 80)) + '</span>' : '';
-    return '<div class="hd"><span class="lg">📅</span><h1>Запись<small>v' + V + '</small></h1>' +
+    return '<div class="hd"><span class="lg">📅</span><h1>Запись<small>v' + V + '</small>' + (globalThis.SQNSMZ_GENERAL?.statusHtml || '') + '</h1>' +
       (UI.view === 'week' ? '<button class="hb" data-a="today">Сегодня</button><button class="hb hi" data-a="prev" title="Предыдущая неделя">‹</button><button class="hb hi" data-a="next" title="Следующая неделя">›</button><span class="wk">' + weekTitle() + '</span>' : '<span class="wk">Настройки записи</span>') +
       '<span class="sp"></span>' + st +
       (UI.view === 'week' ? '<button class="hb hi" data-a="reload" title="Обновить">↻</button><button class="hb hi" data-a="settings" title="Настройки: врачи, смены, фразы">⚙</button>' : '') +

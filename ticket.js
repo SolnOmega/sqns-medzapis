@@ -183,7 +183,7 @@
     refreshCalendars().then(()=>{drawDocs();get('status').textContent='';},()=>{get('status').textContent='Календарь недоступен. Показаны сохранённые календари и врачи этого ПК.';});
     get('on').checked=!!cfg.phoneOn;
     for (const k of ['phone','extra','note']) get(k).value=cfg[k] || '';
-    foot.querySelector('button.main').onclick=()=>{
+    foot.querySelector('button.main').onclick=async ()=>{
       try {
         const next={...cfg,logo,show:{...cfg.show},phoneOn:get('on').checked};
         for (const k of ['phone','extra','note']) next[k]=clean(get(k).value);
@@ -191,6 +191,7 @@
         const ctx=document.createElement('canvas').getContext('2d'); ctx.font='20px Arial';
         if (ctx.measureText(contacts({...next,phoneOn:true})).width>408) throw Error('Сократите дополнительный контакт: строка слишком широкая.');
         raster(new Date(),{fn:'Имя',pn:'Отчество'},{key:'sample',name:'Фамилия Имя Отчество'},next);
+        await globalThis.SQNSMZ_SCHED?.syncTicket?.(next);
         localStorage.setItem(key,JSON.stringify(next)); back();
       } catch(e) { body.querySelector('output').textContent=e.message; }
     };

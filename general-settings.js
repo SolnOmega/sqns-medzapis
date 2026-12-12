@@ -141,6 +141,25 @@
     onDefaults?.(value);
   }
 
+  async function calendarPresence(manual) {
+    const id = crypto.randomUUID();
+    return new Promise(resolve => {
+      const finish = value => {
+        window.removeEventListener('message', receive);
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const receive = event => {
+        const r = event.data;
+        if (event.origin !== location.origin || r?.sqnsgc !== 'a' || r.id !== id) return;
+        finish(r.ok ? [r.state, r.code || ''] : ['deviceError','']);
+      };
+      const timer = setTimeout(()=>finish(['deviceError','']),12500);
+      window.addEventListener('message',receive);
+      window.postMessage({sqnsgc:'q',op:'personalConnect',manual,id},location.origin);
+    });
+  }
+
   async function presence(config, key, manual, signal) {
     const storageKey = 'sqnsmz.presence.' + config.instance;
     try {
@@ -206,7 +225,7 @@
           return 'Браузер не сохранил подключение. Проверьте доступ к локальному хранилищу.';
         }
         if (info.devices === true) {
-          const [deviceState, code] = await presence({...config, instance}, key, manual, current.signal);
+          const [deviceState, code] = info.scriptCalendar ? await calendarPresence(manual) : await presence({...config, instance}, key, manual, current.signal);
           if (current.signal.aborted || !sameAddresses(savedAddresses(), config) ||
               savedAddresses().instance !== instance) return;
           if (deviceState === 'deviceError' && key === 'local' && config.external &&

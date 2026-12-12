@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.5.2
+// @version      1.6.0
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -17,27 +17,31 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
+// @connect      *
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/gcal-server.js?v=1.6.0
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/gcal-direct.js?v=1.5.2
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/gcal-direct.js?v=1.6.0
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
-// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js
-// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-gcal-bridge.user.js
+// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/sqns-gcal-bridge.user.js
+// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/sqns-gcal-bridge.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const V = '1.5.2';
+  const V = '1.6.0';
+  const server = SQNS_GCAL_SERVER;
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.
   // Операции страницы: hello, settings, reconnect, calendars, list, create, update, remove, config, setConfig, boot. Ключ странице не виден.
-  const OPS = { calendars: 1, list: 1, create: 1, update: 1, remove: 1, config: 1, setConfig: 1, boot: 1 };
+  const OPS = { calendars: 1, list: 1, create: 1, move: 1, update: 1, remove: 1, config: 1, setConfig: 1, boot: 1 };
   const URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]+|macros)\/s\/[A-Za-z0-9_-]+\/exec$/;
   const cfg = () => ({ url: GM_getValue('url', ''), key: GM_getValue('key', '') });
   const scriptConfigured = () => { const c = cfg(); return !!(c.url && c.key); };
   const status = () => {
     const d = direct.status();
+    if (server.active()) return {v:V,mode:'server',configured:true,canReconnect:d.canReconnect};
     return { v: V, ...d, configured: d.mode === 'script' ? scriptConfigured() : d.connected };
   };
 
@@ -157,6 +161,11 @@
   let reconnecting = null;
   async function handle(m) {
     const op = m.op;
+    if (op === 'personalConnect') {
+      const r=await server.connect(m.manual===true,announce);
+      if (m.manual && r.ok && r.state==='approved') { server.manual(false); announce(); }
+      return r;
+    }
     if (op === 'hello') return { ok: true, data: status() };
     if (op === 'settings') { openSettings(); return { ok: true }; }
     if (m.mode && m.mode !== status().mode) return { ok: false, code: 'mode_changed', error: 'Подключение изменилось. Обновите расписание.' };
@@ -168,6 +177,9 @@
       return reconnecting;
     }
     if (!Object.hasOwn(OPS, op)) return { ok: false, code: 'bad_op', error: 'Неизвестная операция' };
+    if (server.active()) return server.handle(m,direct);
+    if (op==='move') return {ok:false,error:'Для переноса к врачу нужен сервер.'};
+    if (await server.blocked(m)) return server.uncertain();
     if (direct.isDirect()) return direct.handle(m);
     if (!scriptConfigured()) return { ok: false, code: 'not_configured', error: 'Google Календарь не настроен' };
     const body = { op };
@@ -189,7 +201,8 @@
     window.postMessage(Object.assign({}, r, { sqnsgc: 'a', id: m.id }), location.origin);
   });
   const announce = () => window.postMessage({ sqnsgc: 'ready', ...status() }, location.origin);
-  direct.initialize(announce);
+  direct.initialize(()=>{ if (!server.active()) announce(); });
+  if (server.active()) announce();
 
   /* ---------------- настройки (окно поверх страницы) ---------------- */
   let host = null;
@@ -201,7 +214,7 @@
     document.body.appendChild(host);
     const R = host.attachShadow({ mode: 'closed' });
     const c = cfg();
-    const active = direct.status().mode;
+    const active = server.active() ? (server.strict()?'only':'server') : direct.status().mode;
     R.innerHTML = '<style>*{box-sizing:border-box;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}' +
       '.sh{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center}' +
       '.bx{background:#fff;color:#0f172a;border-radius:18px;padding:20px 22px;width:min(520px,92vw);max-height:92vh;overflow:auto;box-shadow:0 24px 64px rgba(15,23,42,.35);font-size:13.5px}' +
@@ -222,6 +235,10 @@
       '<div class="st" id="st" role="status"></div>' +
       '<div class="ft"><span class="sp"></span><button class="sec" id="cx">Закрыть</button><button class="pri" id="sv"></button></div></div></div>';
     const $ = id => R.getElementById(id);
+    if (server.current()?.state==='approved') {
+      $('mode').insertBefore(new Option('Только сервер','only'),$('mode').firstChild);
+      $('mode').insertBefore(new Option('Сервер','server'),$('mode').firstChild);
+    }
     const st = (cls, t) => { $('st').className = 'st ' + cls; $('st').textContent = t; };
     const mode = () => $('mode').value;
     const values = () => ({ client: $('client').value.trim(), email: $('email').value.trim().toLowerCase(), cal: mode() === 'home' ? $('cal').value.trim() : '' });
@@ -229,7 +246,8 @@
     function fields() {
       generation++;
       const name = mode(), p = direct.profile(name);
-      $('oauth').hidden = name === 'script';
+      const remote = name==='server' || name==='only';
+      $('oauth').hidden = remote || name === 'script';
       $('script').hidden = name !== 'script';
       $('home').hidden = name !== 'home';
       $('sync').hidden = name === 'script' || !scriptConfigured();
@@ -237,7 +255,7 @@
       $('email').value = p.email || '';
       $('cal').value = p.cal || '';
       $('file').value = '';
-      $('sv').textContent = name === 'script' ? 'Проверить и включить резерв' : 'Войти через Google';
+      $('sv').textContent = remote ? 'Сохранить' : name === 'script' ? 'Проверить и включить резерв' : 'Войти через Google';
       $('sv').disabled = $('import').disabled = $('sync').disabled = false;
       st('', '');
     }
@@ -283,6 +301,11 @@
     });
     $('sv').onclick = async () => {
       const current = generation, name = mode(), p = values();
+      if (name==='server' || name==='only') {
+        if (server.current()?.state!=='approved') return st('bad','Подключите сервер в общих настройках.');
+        server.manual(false,name==='only');
+        announce(); close(); return;
+      }
       if (name !== 'script') {
         try {
           validateCalendar(name, p);
@@ -293,6 +316,7 @@
             if (current !== generation || !R.host.isConnected) return;
             $('sv').disabled = false;
             if (err) { st('bad', err.message); return; }
+            server.manual(true);
             direct.useGrant(name, p, grant);
             announce();
             const all = grant.calendars;
@@ -318,6 +342,7 @@
         }
         if (current !== generation || !R.host.isConnected) return;
         GM_setValue('url', n.url); GM_setValue('key', n.key);
+        server.manual(true);
         direct.setMode('script');
         st('ok', '✓ Ручной резерв Apps Script включён.');
         announce();

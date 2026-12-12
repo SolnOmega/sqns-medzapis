@@ -1,31 +1,31 @@
 // ==UserScript==
 // @name         SQNS · Помощник медзаписи
 // @namespace    sqns-medzapis
-// @version      1.29.4.5
+// @version      1.29.4.6
 // @description  Шаблоны дневника приёма и протокола ЕГИСЗ (СЭМД 227) для SQNS с предзаполнением по услугам и зубам визита
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
 // @noframes
 // @run-at       document-idle
 // @grant        none
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/templates.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/teeth-draw.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/services.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/ortho.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/svc-engine.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/formula.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/plan.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/prep.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/plan-exec.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/general-settings.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/doctors.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/print.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/patients.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/photos.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/sched.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/ticket.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/reception.js?v=1.29.4.5
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/engine.js?v=1.29.4.5
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/templates.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/teeth-draw.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/services.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/ortho.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/svc-engine.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/formula.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/plan.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/prep.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/plan-exec.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/general-settings.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/doctors.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/print.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/patients.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/photos.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/sched.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/ticket.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/reception.js?v=1.29.4.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/engine.js?v=1.29.4.6
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/sqns-medzapis.user.js
 // @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/sqns-medzapis.user.js
 // @homepageURL  https://github.com/SolnOmega/sqns-medzapis

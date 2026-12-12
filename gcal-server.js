@@ -1,0 +1,238 @@
+// Workstation secrets and the short-lived bearer never enter the page.
+const SQNS_GCAL_SERVER = (() => {
+  'use strict';
+  const ns = 'personal-v1:' + location.origin;
+  const stored = () => GM_getValue(ns, null);
+  const same = (a,b) => a && b && a.local === b.local && a.external === b.external && a.instance === b.instance;
+  function addresses() {
+    try {
+      const c = JSON.parse(localStorage.getItem('sqnsmz.serverAddresses'));
+      if (!/^[a-f0-9]{32}$/.test(c?.instance) || !(c.local || c.external)) return;
+      for (const url of [c.local,c.external]) if (url && (new URL(url).origin !== url || !url.startsWith('https://'))) return;
+      return {instance:c.instance,local:c.local,external:c.external};
+    } catch {}
+  }
+  let clicked = 0, bearer, until = 0;
+  document.addEventListener('click', event => {
+    if (event.isTrusted && event.composedPath().some(el => el.matches?.('[data-server-connect]')))
+      clicked = Date.now();
+  }, true);
+  const current = () => {
+    const link = stored();
+    return same(link,addresses()) ? link : null;
+  };
+  const error = (code, message) => ({ok:false,code,error:message});
+  const denied = () => error('no_access','Нет доступа к календарям. Проверьте разрешение в «Устройствах».');
+  const uncertain = () => error('uncertain','Результат не подтверждён. Обновите календарь и проверьте запись перед повтором.');
+  const offline = () => error('offline','Нет связи с сервером.');
+  const messages = {
+    no_access:'Нет прав на календарь или устройство отключено.',
+    not_ours:'Подтвердите изменение записи, созданной вне SQNS.',
+    changed:'Запись уже изменили. Обновите расписание.',
+    conflict:'Настройки изменились на другом ПК.',
+    server_source:'Включите прямой OAuth на сервере.',
+    scope:'Обновите разрешение Google на сервере для изменения событий.',
+    uncertain:uncertain().error,
+  };
+  function request(url, body, timeout) {
+    return new Promise(resolve => {
+      GM_xmlhttpRequest({url,method:body?'POST':'GET',anonymous:true,redirect:'error',timeout,
+        headers:body?{'Content-Type':'application/json'}:{},data:body?JSON.stringify(body):undefined,
+        onload(r) {
+          if (r.finalUrl && r.finalUrl !== url) return resolve(denied());
+          if (r.status === 401 || r.status === 403) return resolve(denied());
+          try {
+            const result = JSON.parse(r.responseText);
+            if (r.status === 200 && result?.ok === true) return resolve(result);
+            const code = result?.code || 'server';
+            resolve({...result,ok:false,code,error:messages[code] || 'Сервер отклонил запрос календаря.'});
+          } catch { resolve(error('response','Проверьте ответ сервера.')); }
+        },
+        ontimeout:()=>resolve(offline()), onerror:()=>resolve(offline()), onabort:()=>resolve(offline()),
+      });
+    });
+  }
+  async function route(link) {
+    for (const url of new Set([link.local,link.external])) {
+      if (!url) continue;
+      const r = await request(url+'/api/server/v1/status', null, 2500);
+      if (r.code === 'offline') continue;
+      if (!r.ok || r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
+      return url+'/api/server/v1/calendar';
+    }
+    return offline();
+  }
+  async function handshake(link,url,manual) {
+    const res = await request(url,{op:'connect',origin:location.origin,instance:link.instance,
+      credential:link.secret,request:manual},6000);
+    if (!same(link,current()) || stored().secret !== link.secret) return denied();
+    if (res.ok) {
+      bearer = res.bearer;
+      until = Date.now()+540000;
+      GM_setValue(ns,{...link,state:res.state});
+    }
+    return {ok:res.ok,state:res.state,code:res.code,error:res.error};
+  }
+  async function connect(manual, notify) {
+    const a=addresses();
+    if (!a) return denied();
+    let link=current();
+    if (manual && clicked && Date.now()-clicked < 30000) {
+      clicked=0;
+      if (!link || link.state==='unknown') {
+        const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), x=>x.toString(16).padStart(2,'0')).join('');
+        link={...a,secret,state:'pending'};
+        GM_setValue(ns,link);
+        bearer=null;
+      }
+    } else manual=false;
+    if (!link) return {ok:true,state:'unlinked'};
+    const url=await route(link);
+    if (typeof url!=='string') return url;
+    const r=await handshake(link,url,manual);
+    if (r.ok && r.state!==link.state) notify();
+    if (!strict() && r.state==='approved' && GM_getValue(cacheKey(link),null)?.dirty && active())
+      void handle({op:'config'},SQNS_GCAL_DIRECT).catch(()=>{});
+    return r;
+  }
+  async function send(link, payload) {
+    const url=await route(link);
+    if (typeof url!=='string') return url;
+    if (!bearer || Date.now()>until) {
+      const auth=await handshake(link,url,false);
+      if (!auth.ok || auth.state!=='approved') return auth.code==='offline'?offline():denied();
+    }
+    if (current()?.secret!==link.secret) return denied();
+    const res=await request(url,{...payload,origin:location.origin,instance:link.instance,credential:bearer},44000);
+    if (['create','update','remove','move'].includes(payload.op) && ['offline','response','server','unavailable'].includes(res.code))
+      return uncertain();
+    return res;
+  }
+  const cacheKey = link => ns+':settings:'+link.instance+':'+link.secret.slice(0,16);
+  function ticket() {
+    try { return JSON.parse(localStorage.getItem('sqnsmz.ticket.settings')) || {}; } catch { return {}; }
+  }
+  function clean(config,initial=false) {
+    const {v,dur,sun,shifts,phrases}=config;
+    const cals={};
+    const t=initial?ticket():config.ticket || {};
+    const {phoneOn,phone,extra,note}=t;
+    for (const [id,c] of Object.entries(config.cals || {})) {
+      const {emp,hide,week,spec,specs,scol,color,ticketShow}=c;
+      cals[id]={emp,hide,week,spec,specs,scol,color,ticketShow:initial?t.show?.['cal:'+id]:ticketShow};
+    }
+    return JSON.parse(JSON.stringify({v,dur,sun,shifts,phrases,cals,ticket:{phoneOn,phone,extra,note}}));
+  }
+  function saveTicket(config) {
+    const key='sqnsmz.ticket.settings', old=ticket(), show={...old.show};
+    for (const [id,c] of Object.entries(config.cals)) show['cal:'+id]=c.ticketShow;
+    const backup=key+'.beforeServer';
+    if (!localStorage.getItem(backup)) localStorage.setItem(backup,JSON.stringify(old));
+    localStorage.setItem(key,JSON.stringify({...old,...config.ticket,show}));
+  }
+  function active() {
+    const link=current();
+    return link && ['approved','unknown'].includes(link.state) && !GM_getValue(ns+':manual',false) ? link : null;
+  }
+  const strict=()=>GM_getValue(ns+':strict',false);
+  function manual(value,only=false) {
+    GM_setValue(ns+':strict',only);
+    GM_setValue(ns+':manual',value);
+  }
+  async function intent(m) {
+    const fields=[m.op,m.cal,m.destination,m.eid,m.start,m.end,m.title,m.patientId,m.colorId];
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(fields)));
+    return ns+':intent:'+Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+  }
+  async function handle(m,direct) {
+    const link=active();
+    if (!link || link.state!=='approved') return denied();
+    const key=cacheKey(link), cached=GM_getValue(key,null);
+    const local=direct.getConfig('clinic',direct.profile('clinic')).data;
+    const payload={};
+    for (const k of ['op','cal','destination','cals','from','to','eid','start','end','title','description','patientId','by','reqId','colorId','force'])
+      if (Object.hasOwn(m,k)) payload[k]=m[k];
+    if (m.op==='boot' && !cached && local && direct.status().mode==='clinic') payload.seed=clean(local,true);
+    if (m.op==='setConfig') {
+      if (!local && Object.values(m.config.cals).some(c=>c.reception))
+        return error('profile','Для пометок приёма нужен локальный профиль клиники.');
+      payload.config=clean(m.config);
+      payload.rev=m.rev;
+    }
+    let r;
+    if (cached?.dirty && ['boot','config'].includes(m.op)) {
+      const retry=await send(link,{op:'setConfig',config:cached.config,rev:cached.rev});
+      if (retry.code==='conflict') GM_setValue(key+'.conflict',cached);
+      else if (!retry.ok && retry.code!=='offline') return retry;
+    }
+    const mutation=['create','update','remove','move'].includes(m.op);
+    const marker=mutation?await intent(m):null;
+    const pending=marker && GM_getValue(marker,null);
+    if (mutation) {
+      payload.operationId=pending?.id || crypto.randomUUID();
+      if (pending) {
+        payload.checkOnly=true;
+        if (m.op==='create') payload.reqId=pending.reqId;
+      }
+      GM_setValue(marker,{id:payload.operationId,reqId:payload.reqId});
+    }
+    r=await send(link,payload);
+    if (!strict() && r.code==='offline' && !cached && direct.status().mode==='clinic' && !pending &&
+        ['boot','calendars','list','config'].includes(m.op)) return direct.handle(m);
+    if (mutation) {
+      if (pending && !r.ok) return uncertain();
+      if (r.code!=='uncertain') GM_deleteValue(marker);
+    }
+    if (current()?.secret!==link.secret) return denied();
+    if (!strict() && r.code==='offline' && cached) {
+      if (m.op==='setConfig') {
+        if (JSON.stringify(m.rev)!==JSON.stringify(cached.rev)) return {...error('conflict',messages.conflict),data:cached.config,rev:cached.rev};
+        for (const id of new Set([...Object.keys(cached.config.cals),...Object.keys(payload.config.cals)])) {
+          if ((payload.config.cals[id]?.emp || '')!==(cached.config.cals[id]?.emp || '')) return error('online','Для изменения привязки врача нужен сервер.');
+        }
+        if (Object.entries(m.config.cals).some(([id,c])=>JSON.stringify(c.reception)!==JSON.stringify(local?.cals?.[id]?.reception)))
+          return error('online','Для изменения данных приёма восстановите подключение к серверу.');
+        GM_setValue(key,{...cached,dirty:true,config:payload.config});
+        return {ok:true,rev:m.rev,pending:true};
+      }
+      if (m.op==='config') r={ok:true,data:cached.config,rev:cached.rev};
+      if (m.op==='boot') r={ok:true,data:cached.calendars,config:cached.config,rev:cached.rev};
+      if (m.op==='calendars') return {ok:true,data:cached.calendars};
+      if (m.op==='move') return r;
+      if (r.code==='offline' && direct.status().mode==='clinic') {
+        const ids=m.op==='list'?m.cals:[m.cal];
+        if (!ids.every(id=>cached.calendars.some(c=>c.id===id && (m.op==='list'||c.write)))) return denied();
+        if (!direct.status().connected) return error('auth','Сервер недоступен. Подключите резервный Google через «Подключение к Google».');
+        return direct.handle(m);
+      }
+    }
+    if (r.code==='conflict') GM_setValue(key+'.conflict',payload);
+    if (r.ok && ['boot','config','setConfig'].includes(m.op)) {
+      const config=m.op==='boot'?r.config:r.data;
+      if (config && (m.op==='boot'||cached)) {
+        const calendars=m.op==='boot'?r.data:cached.calendars;
+        if (config!==cached?.config && JSON.stringify(cached)===JSON.stringify(GM_getValue(key,null))) {
+          GM_setValue(key,{config,rev:r.rev,calendars});
+          saveTicket(config);
+        }
+        // Reception annotations stay in the original local clinic profile.
+        if (m.op==='setConfig' && local && Object.values(m.config.cals).some(c=>c.reception)) {
+          const prev=direct.getConfig('clinic',direct.profile('clinic'));
+          for (const [id,c] of Object.entries(m.config.cals)) if (c.reception) {
+            (prev.data.cals[id] ||= {}).reception=c.reception;
+          }
+          direct.saveConfig('clinic',direct.profile('clinic'),prev.data,prev.rev);
+        }
+        for (const [id,c] of Object.entries(config.cals)) {
+          const notes=local?.cals?.[id]?.reception;
+          if (notes) c.reception=notes;
+        }
+      }
+    }
+    return r;
+  }
+  async function blocked(m) {
+    return ['create','update','remove','move'].includes(m.op) && GM_getValue(await intent(m),null);
+  }
+  return {active,connect,handle,manual,blocked,uncertain,current,strict};
+})();

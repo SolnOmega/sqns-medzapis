@@ -9,19 +9,27 @@
   const messages = {
     local: 'Локальный режим',
     checking: 'Проверяем сервер…',
+    pending: 'Заявка',
+    approved: 'Устройство разрешено',
+    unknown: 'Нет доступа · Подключить заново',
+    unlinked: 'Сервер доступен · Нажмите «Подключить»',
+    full: 'Очередь заявок заполнена',
+    deviceError: 'Не удалось проверить устройство',
     connected: 'Сервер подключён',
     unavailable: 'Сервер недоступен',
   };
+  let deviceCode = '';
+  const caption = () => messages[state] + (deviceCode ? ' · ' + deviceCode : '');
   const roots = new Set();
   let state = 'local', route = '', pending = null, timer;
   const css = `
   .sqnsmz-server-status{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:8px;
     background:#e2e8f0;color:#475569;font-size:10px;font-weight:700;line-height:1.35;white-space:nowrap;letter-spacing:normal;text-transform:none}
   .sqnsmz-server-status::before{content:'';width:5px;height:5px;border-radius:50%;background:#64748b}
-  .sqnsmz-server-status[data-state=connected]{background:#dcfce7;color:#166534}
-  .sqnsmz-server-status[data-state=connected]::before{background:#15803d}
-  .sqnsmz-server-status[data-state=unavailable]{background:#fee2e2;color:#991b1b}
-  .sqnsmz-server-status[data-state=unavailable]::before{background:#b91c1c}
+  .sqnsmz-server-status:is([data-state=connected],[data-state=approved]){background:#dcfce7;color:#166534}
+  .sqnsmz-server-status:is([data-state=connected],[data-state=approved])::before{background:#15803d}
+  .sqnsmz-server-status:is([data-state=unavailable],[data-state=unknown],[data-state=deviceError]){background:#fee2e2;color:#991b1b}
+  .sqnsmz-server-status:is([data-state=unavailable],[data-state=unknown],[data-state=deviceError])::before{background:#b91c1c}
   .dp-h .sqnsmz-server-status{margin-left:auto}
   .hd small .sqnsmz-server-status{margin-left:6px;vertical-align:baseline}
   .dp-server label{display:block}
@@ -32,16 +40,17 @@
   `;
   const routeTitle = () => route === 'local' ? 'Локальный адрес' : route === 'external' ? 'Внешний адрес' : '';
   const statusHtml = () => '<span class="sqnsmz-server-status" data-state="' + state +
-    '" title="' + routeTitle() + '">' + messages[state] + '</span>';
+    '" title="' + routeTitle() + '">' + caption() + '</span>';
 
-  function show(next, through = '') {
+  function show(next, through = '', code = '') {
+    deviceCode = code;
     state = next;
     route = through;
     for (const root of roots) {
       if (!root.host.isConnected) { roots.delete(root); continue; }
       for (const badge of root.querySelectorAll('.sqnsmz-server-status')) {
         badge.dataset.state = state;
-        badge.textContent = messages[state];
+        badge.textContent = caption();
         badge.title = routeTitle();
       }
     }
@@ -90,8 +99,36 @@
       if (!response.ok || response.redirected) return '';
       const info = await response.json();
       return info?.ok === true && info.service === 'sqns-personal' && info.version === 1 &&
-        typeof info.instance === 'string' && INSTANCE.test(info.instance) ? info.instance : '';
+        typeof info.instance === 'string' && INSTANCE.test(info.instance) ? info : null;
     } catch { return ''; }
+  }
+
+  // Only for the presence list. Never send this identifier to the staff/settings APIs.
+  async function presence(config, key, manual, signal) {
+    const storageKey = 'sqnsmz.presence.' + config.instance;
+    try {
+      let record = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      if (!record || !sameAddresses(config, record) || !/^[a-f0-9]{64}$/.test(record.token)) {
+        if (!manual) return ['unlinked', ''];
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+          byte => byte.toString(16).padStart(2, '0')).join('');
+        record = {token, local:config.local, external:config.external};
+        localStorage.setItem(storageKey, JSON.stringify(record));
+      }
+      const response = await fetch(config[key] + '/api/server/v1/device', {
+        method:'POST', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer', cache:'no-store',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({token:record.token, instance:config.instance, request:manual}),
+        signal:AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+      });
+      if (!response.ok || response.redirected) throw Error();
+      const result = await response.json();
+      if (result.state === 'unknown') return ['unknown', ''];
+      if (result.state === 'full') return ['full', ''];
+      if (['approved','pending'].includes(result.state) && /^[A-F0-9]{10}$/.test(result.code))
+        return [result.state, result.code];
+    } catch { /* Leave local features available. */ }
+    return ['deviceError', ''];
   }
 
   function watch() {
@@ -111,7 +148,8 @@
     try {
       for (const [key] of labels) {
         if (!config[key] || (key === 'external' && config.external === config.local)) continue;
-        const instance = await identify(config[key], current.signal, manual);
+        const info = await identify(config[key], current.signal, manual);
+        const instance = info?.instance;
         const latest = savedAddresses();
         if (current.signal.aborted || !sameAddresses(config, latest) || config.instance !== latest.instance) return;
         if (!instance) continue;
@@ -125,7 +163,17 @@
           show('local');
           return 'Браузер не сохранил подключение. Проверьте доступ к локальному хранилищу.';
         }
-        show('connected', key);
+        if (info.devices === true) {
+          const [deviceState, code] = await presence({...config, instance}, key, manual, current.signal);
+          if (current.signal.aborted || !sameAddresses(savedAddresses(), config) ||
+              savedAddresses().instance !== instance) return;
+          if (deviceState === 'deviceError' && key === 'local' && config.external &&
+              config.external !== config.local) {
+            config = {...config, instance};
+            continue;
+          }
+          show(deviceState, key, code);
+        } else show('connected', key);
         return;
       }
       show('unavailable');

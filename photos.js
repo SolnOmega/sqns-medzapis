@@ -606,6 +606,7 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis-photo';
     document.body.appendChild(host);
     R = host.attachShadow({ mode: 'open' });
+    globalThis.SQNSMZ_GENERAL?.track(R);
     R.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_TEETH || {}).CSS || '') + (globalThis.SQNSMZ_GENERAL?.css || '') + '</style><div id="w"></div>';
     R.addEventListener('keydown', (e) => e.stopPropagation());   // ввод в окне не доходит до горячих клавиш SQNS
   }

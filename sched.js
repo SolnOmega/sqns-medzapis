@@ -517,6 +517,7 @@
     host = document.createElement('div'); host.id = 'sqns-medzapis-sched';
     document.body.appendChild(host);
     R = host.attachShadow({ mode: 'open' });
+    globalThis.SQNSMZ_GENERAL?.track(R);
     R.innerHTML = '<style>' + CSS + (globalThis.SQNSMZ_GENERAL?.css || '') + '</style><div id="root"></div><div class="tst" id="tst"></div>';
     R.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }, true);
     bound = false;

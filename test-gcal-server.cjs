@@ -13,7 +13,9 @@ const ctx=vm.createContext({
     calls.push(q.url);
     const reply=obj=>q.onload({status:200,finalUrl:q.url,responseText:JSON.stringify(obj)});
     if (network==='down'||q.url.startsWith(address.local)) return q.onerror();
-    if (!q.data) return reply({ok:true,instance:address.instance,service:'sqns-personal',scriptCalendar:true});
+    assert.equal(q.method,'POST');
+    if (body.op==='status') assert.equal(body.credential,undefined);
+    if (body.op==='status') return reply({ok:true,instance:address.instance,service:'sqns-personal',scriptCalendar:true});
     if (body.op==='connect') return reply({ok:true,state:'approved',code:'0000000000',bearer:'b'.repeat(64)});
     assert.equal(body.credential,'b'.repeat(64));
     if (network==='deny') return q.onload({status:403});

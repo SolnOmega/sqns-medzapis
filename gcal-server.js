@@ -57,9 +57,11 @@ const SQNS_GCAL_SERVER = (() => {
   async function route(link) {
     for (const url of new Set([link.local,link.external])) {
       if (!url) continue;
-      const r = await request(url+'/api/server/v1/status', null, 2500);
+      // The extension Origin is not a SQNS page Origin. Probe without credentials.
+      const r = await request(url+'/api/server/v1/calendar', {op:'status',origin:location.origin}, 3500);
       if (r.code === 'offline') continue;
-      if (!r.ok || r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
+      if (!r.ok) return r.code==='invalid' ? error('upgrade','Обновите сервер.') : r;
+      if (r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
       return url+'/api/server/v1/calendar';
     }
     return offline();

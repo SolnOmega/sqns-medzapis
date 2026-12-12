@@ -152,9 +152,14 @@
       const receive = event => {
         const r = event.data;
         if (event.origin !== location.origin || r?.sqnsgc !== 'a' || r.id !== id) return;
-        finish(r.ok ? [r.state, r.code || ''] : ['deviceError','']);
+        const issues = {offline:'Нет связи из Tampermonkey', no_access:'Сервер отклонил проверку',
+          upgrade:'Обновите сервер', response:'Неверный ответ сервера', invalid:'Сервер отклонил заявку',
+          bridge:'Ошибка моста Google', unavailable:'Сервис временно недоступен'};
+        if (!r.ok) return finish(['deviceError',Object.hasOwn(issues,r.code) ? issues[r.code] : 'Ошибка подключения']);
+        if (!['approved','pending','unknown','unlinked','full'].includes(r.state)) return finish(['deviceError','Неизвестный ответ']);
+        finish([r.state, /^[A-F0-9]{10}$/.test(r.code) ? r.code : '']);
       };
-      const timer = setTimeout(()=>finish(['deviceError','']),12500);
+      const timer = setTimeout(()=>finish(['deviceError','Нет ответа от моста Google']),17000);
       window.addEventListener('message',receive);
       window.postMessage({sqnsgc:'q',op:'personalConnect',manual,id},location.origin);
     });

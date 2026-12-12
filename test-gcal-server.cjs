@@ -21,6 +21,7 @@ const ctx=vm.createContext({
       config ||= body.seed;
       return reply({ok:true,config,rev,data:[{id:'one',write:true}]});
     }
+    if (body.op==='setConfig' && network==='conflict') return reply({ok:false,code:'conflict',data:config,rev:++rev});
     if (body.op==='setConfig') { config=body.config; rev++; return reply({ok:true,data:config,rev}); }
     if (body.op==='create') { mutations++; return q.ontimeout(); }
     return reply({ok:true,data:config,rev});
@@ -38,6 +39,13 @@ const direct={getConfig:()=>({data:{v:1,cals:{one:{color:'11',reception:{secret:
   const r=await bridge.connect(true,()=>{});
   assert.equal(r.bearer,undefined);
   assert.ok(calls[0].startsWith(address.local)&&calls[1].startsWith(address.external));
+  network='down';
+  assert.equal((await bridge.handle({op:'boot'},direct)).code,'offline');
+  assert.equal(fallback,0);
+  network='ok';
+  const first=await bridge.handle({op:'config'},direct);
+  assert.equal(first.data.cals.one.color,'11');
+  assert.ok(first.data.cals.one.reception.secret);
   const b=await bridge.handle({op:'boot'},direct);
   assert.equal(config.cals.one.reception,undefined);
   assert.equal(b.config.cals.one.color,'11');
@@ -46,6 +54,11 @@ const direct={getConfig:()=>({data:{v:1,cals:{one:{color:'11',reception:{secret:
   network='deny';
   assert.equal((await bridge.handle({op:'list',cals:['one']},direct)).code,'no_access');
   assert.equal(fallback,0);
+  network='down';
+  assert.equal((await bridge.handle({op:'list',cals:['one']},direct)).code,'no_access');
+  assert.equal(fallback,0);
+  network='ok';
+  await bridge.handle({op:'boot'},direct);
   network='down';
   bridge.manual(false,true);
   assert.equal((await bridge.handle({op:'list',cals:['one']},direct)).code,'offline');
@@ -61,6 +74,19 @@ const direct={getConfig:()=>({data:{v:1,cals:{one:{color:'11',reception:{secret:
   await bridge.handle({op:'boot'},direct);
   assert.equal(config.cals.one.color,'7');
   assert.ok(!JSON.stringify([...storage]).includes('b'.repeat(64)));
+  const latest=await bridge.handle({op:'boot'},direct);
+  network='down';
+  latest.config.cals.one.color='3';
+  assert.ok((await bridge.handle({op:'setConfig',config:latest.config,rev:latest.rev},direct)).pending);
+  network='conflict';
+  assert.equal((await bridge.handle({op:'boot'},direct)).code,'conflict');
+  assert.equal((await bridge.handle({op:'boot'},direct)).config.cals.one.color,'7');
+  assert.ok([...gm].some(([k,v])=>k.endsWith('.conflict') && v.config.cals.one.color==='3'));
+  network='down';
+  const lost={op:'create',cal:'one',title:'Test',reqId:'test'};
+  direct.handle=async()=>({ok:false,code:'write_unknown'});
+  assert.equal((await bridge.handle(lost,direct)).code,'uncertain');
+  assert.ok(await bridge.blocked(lost));
   storage.clear();
   assert.equal(bridge.active(),null);
 })().catch(err=>{console.error(err);process.exitCode=1;});

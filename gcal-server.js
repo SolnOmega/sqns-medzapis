@@ -31,6 +31,8 @@ const SQNS_GCAL_SERVER = (() => {
     changed:'Запись уже изменили. Обновите расписание.',
     conflict:'Настройки изменились на другом ПК.',
     server_source:'Включите прямой OAuth на сервере.',
+    first_boot:'Сначала откройте запись на первом одобренном ПК.',
+    unsupported:'Перенос доступен для одиночных записей без участников.',
     scope:'Обновите разрешение Google на сервере для изменения событий.',
     uncertain:uncertain().error,
   };
@@ -66,6 +68,8 @@ const SQNS_GCAL_SERVER = (() => {
     const res = await request(url,{op:'connect',origin:location.origin,instance:link.instance,
       credential:link.secret,request:manual},6000);
     if (!same(link,current()) || stored().secret !== link.secret) return denied();
+    if (res.code==='no_access' || (res.ok && res.state!=='approved'))
+      GM_setValue(cacheKey(link)+'.denied',true);
     if (res.ok) {
       bearer = res.bearer;
       until = Date.now()+540000;
@@ -97,7 +101,10 @@ const SQNS_GCAL_SERVER = (() => {
   }
   async function send(link, payload) {
     const url=await route(link);
-    if (typeof url!=='string') return url;
+    if (typeof url!=='string') {
+      if (url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
+      return url;
+    }
     if (!bearer || Date.now()>until) {
       const auth=await handshake(link,url,false);
       if (!auth.ok || auth.state!=='approved') return auth.code==='offline'?offline():denied();
@@ -106,6 +113,8 @@ const SQNS_GCAL_SERVER = (() => {
     const res=await request(url,{...payload,origin:location.origin,instance:link.instance,credential:bearer},44000);
     if (['create','update','remove','move'].includes(payload.op) && ['offline','response','server','unavailable'].includes(res.code))
       return uncertain();
+    if (res.code==='no_access' || res.code==='server_source') GM_setValue(cacheKey(link)+'.denied',true);
+    if (res.ok && payload.op==='boot') GM_deleteValue(cacheKey(link)+'.denied');
     return res;
   }
   const cacheKey = link => ns+':settings:'+link.instance+':'+link.secret.slice(0,16);
@@ -148,6 +157,14 @@ const SQNS_GCAL_SERVER = (() => {
     const link=active();
     if (!link || link.state!=='approved') return denied();
     const key=cacheKey(link), cached=GM_getValue(key,null);
+    if (m.op==='config' && !cached) {
+      const first=await handle({op:'boot'},direct);
+      return first.ok ? {ok:true,data:first.config,rev:first.rev} : first;
+    }
+    if (m.op==='boot' && GM_getValue(key+'.notice',false)) {
+      GM_deleteValue(key+'.notice');
+      return error('conflict','Пока ПК был без сети, настройки изменили на другом ПК. Локальная копия сохранена отдельно. Откройте запись ещё раз и проверьте настройки сервера.');
+    }
     const local=direct.getConfig('clinic',direct.profile('clinic')).data;
     const payload={};
     for (const k of ['op','cal','destination','cals','from','to','eid','start','end','title','description','patientId','by','reqId','colorId','force'])
@@ -162,8 +179,20 @@ const SQNS_GCAL_SERVER = (() => {
     let r;
     if (cached?.dirty && ['boot','config'].includes(m.op)) {
       const retry=await send(link,{op:'setConfig',config:cached.config,rev:cached.rev});
-      if (retry.code==='conflict') GM_setValue(key+'.conflict',cached);
-      else if (!retry.ok && retry.code!=='offline') return retry;
+      if (current()?.secret!==link.secret) return denied();
+      if (JSON.stringify(cached)!==JSON.stringify(GM_getValue(key,null))) return error('conflict',messages.conflict);
+      if (retry.code==='conflict') {
+        GM_setValue(key+'.conflict',cached);
+        GM_setValue(key+'.notice',m.op!=='boot');
+        GM_setValue(key,{...cached,dirty:false,config:retry.data,rev:retry.rev});
+        return error('conflict','Настройки изменились на другом ПК. Локальная копия сохранена отдельно. Откройте запись ещё раз и проверьте настройки сервера.');
+      }
+      if (!retry.ok && retry.code!=='offline') return retry;
+      if (retry.ok) {
+        Object.assign(cached,{dirty:false,config:retry.data,rev:retry.rev});
+        GM_setValue(key,cached);
+        saveTicket(retry.data);
+      } else r=retry;
     }
     const mutation=['create','update','remove','move'].includes(m.op);
     const marker=mutation?await intent(m):null;
@@ -176,9 +205,9 @@ const SQNS_GCAL_SERVER = (() => {
       }
       GM_setValue(marker,{id:payload.operationId,reqId:payload.reqId});
     }
-    r=await send(link,payload);
-    if (!strict() && r.code==='offline' && !cached && direct.status().mode==='clinic' && !pending &&
-        ['boot','calendars','list','config'].includes(m.op)) return direct.handle(m);
+    r ||= await send(link,payload);
+    if (r.code==='offline' && GM_getValue(key+'.denied',false)) r=denied();
+    // Without a verified catalog there is no safe automatic fallback.
     if (mutation) {
       if (pending && !r.ok) return uncertain();
       if (r.code!=='uncertain') GM_deleteValue(marker);
@@ -203,15 +232,26 @@ const SQNS_GCAL_SERVER = (() => {
         const ids=m.op==='list'?m.cals:[m.cal];
         if (!ids.every(id=>cached.calendars.some(c=>c.id===id && (m.op==='list'||c.write)))) return denied();
         if (!direct.status().connected) return error('auth','Сервер недоступен. Подключите резервный Google через «Подключение к Google».');
-        return direct.handle(m);
+        if (!mutation) return direct.handle(m);
+        GM_setValue(marker,{id:payload.operationId,reqId:payload.reqId});
+        const backup=await direct.handle(m);
+        if (backup.code==='write_unknown') return uncertain();
+        GM_deleteValue(marker);
+        return backup;
       }
     }
-    if (r.code==='conflict') GM_setValue(key+'.conflict',payload);
+    if (r.code==='conflict') {
+      GM_setValue(key+'.conflict',payload);
+      for (const [id,c] of Object.entries(r.data?.cals || {})) {
+        const notes=local?.cals?.[id]?.reception;
+        if (notes) c.reception=notes;
+      }
+    }
     if (r.ok && ['boot','config','setConfig'].includes(m.op)) {
       const config=m.op==='boot'?r.config:r.data;
-      if (config && (m.op==='boot'||cached)) {
-        const calendars=m.op==='boot'?r.data:cached.calendars;
-        if (config!==cached?.config && JSON.stringify(cached)===JSON.stringify(GM_getValue(key,null))) {
+      if (config) {
+        const calendars=m.op==='boot'?r.data:cached?.calendars;
+        if (calendars && config!==cached?.config && JSON.stringify(cached)===JSON.stringify(GM_getValue(key,null))) {
           GM_setValue(key,{config,rev:r.rev,calendars});
           saveTicket(config);
         }
@@ -221,7 +261,8 @@ const SQNS_GCAL_SERVER = (() => {
           for (const [id,c] of Object.entries(m.config.cals)) if (c.reception) {
             (prev.data.cals[id] ||= {}).reception=c.reception;
           }
-          direct.saveConfig('clinic',direct.profile('clinic'),prev.data,prev.rev);
+          const saved=direct.saveConfig('clinic',direct.profile('clinic'),prev.data,prev.rev);
+          if (!saved.ok) return saved;
         }
         for (const [id,c] of Object.entries(config.cals)) {
           const notes=local?.cals?.[id]?.reception;

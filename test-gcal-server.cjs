@@ -89,6 +89,22 @@ const direct={getConfig:()=>({data:{v:1,cals:{one:{color:'11',reception:{secret:
   direct.handle=async()=>({ok:false,code:'write_unknown'});
   assert.equal((await bridge.handle(lost,direct)).code,'uncertain');
   assert.ok(await bridge.blocked(lost));
+  ctx.AbortSignal=AbortSignal;
+  let sent=0;
+  ctx.fetch=async (url,options)=>{
+    assert.equal(options.credentials,'omit');
+    assert.equal(options.redirect,'error');
+    const body=JSON.parse(options.body);
+    if (body.op==='status') return {status:200,json:async()=>({ok:true,instance:address.instance,service:'sqns-personal',scriptCalendar:true})};
+    if (body.op==='connect') return {status:200,json:async()=>({ok:true,state:'approved',bearer:'b'.repeat(64)})};
+    sent++;
+    throw Error('lost');
+  };
+  const old=calls.length;
+  assert.equal((await bridge.connect(false,()=>{})).state,'approved');
+  assert.equal((await bridge.handle({op:'create',cal:'one',title:'new',reqId:'new'},direct)).code,'uncertain');
+  assert.equal(sent,1);
+  assert.equal(calls.length,old);
   storage.clear();
   assert.equal(bridge.active(),null);
 })().catch(err=>{console.error(err);process.exitCode=1;});

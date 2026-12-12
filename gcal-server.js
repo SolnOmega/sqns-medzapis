@@ -36,7 +36,22 @@ const SQNS_GCAL_SERVER = (() => {
     scope:'Обновите разрешение Google на сервере для изменения событий.',
     uncertain:uncertain().error,
   };
+  // Choose transport only on a public probe. Never retry a credential or mutation.
+  const browserRoutes = new Set();
+  async function browserRequest(url,body,timeout) {
+    try {
+      const response=await fetch(url,{method:'POST',credentials:'omit',cache:'no-store',
+        redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(timeout),
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if (response.status===401 || response.status===403 || response.redirected) return denied();
+      const result=await response.json().catch(()=>null);
+      if (response.status===200 && result?.ok===true) return result;
+      const code=result?.code || 'response';
+      return {...result,ok:false,code,error:messages[code] || 'Сервер отклонил запрос календаря.'};
+    } catch { return offline(); }
+  }
   function request(url, body, timeout) {
+    if (browserRoutes.has(url)) return browserRequest(url,body,timeout);
     return new Promise(resolve => {
       GM_xmlhttpRequest({url,method:body?'POST':'GET',anonymous:true,redirect:'error',timeout,
         headers:body?{'Content-Type':'application/json'}:{},data:body?JSON.stringify(body):undefined,
@@ -58,7 +73,13 @@ const SQNS_GCAL_SERVER = (() => {
     for (const url of new Set([link.local,link.external])) {
       if (!url) continue;
       // The extension Origin is not a SQNS page Origin. Probe without credentials.
-      const r = await request(url+'/api/server/v1/calendar', {op:'status',origin:location.origin}, 3500);
+      const endpoint=url+'/api/server/v1/calendar';
+      const probe={op:'status',origin:location.origin};
+      let r=await browserRequest(endpoint,probe,2500);
+      if (r.code==='offline') {
+        browserRoutes.delete(endpoint);
+        r=await request(endpoint,probe,2200).catch(offline);
+      } else if (r.ok) browserRoutes.add(endpoint);
       if (r.code === 'offline') continue;
       if (!r.ok) return r.code==='invalid' ? error('upgrade','Обновите сервер.') : r;
       if (r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();

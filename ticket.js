@@ -152,9 +152,10 @@
     const get = id=>body.querySelector('#'+id);
     let logo = cfg.logo || '';
     const describe = () => {
-      const src=logo || read('sqnsmz.print').logo;
+      const inherited=globalThis.SQNSMZ_PRINT?.getSet().logo || '';
+      const src=logo || inherited;
       get('preview').replaceChildren(); if(src){const img=new Image();img.src=src;get('preview').append(img);} else get('preview').textContent='логотип';
-      get('logo').textContent = logo ? 'Выбран отдельный логотип' : read('sqnsmz.print').logo ? 'Используется логотип печати' : 'Логотип не задан';};
+      get('logo').textContent = logo ? 'Выбран отдельный логотип' : inherited ? 'Используется логотип печати' : 'Логотип не задан';};
     describe();
     get('inherit').onclick=()=>{logo='';get('image').value='';describe();};
     get('image').onchange=async()=>{

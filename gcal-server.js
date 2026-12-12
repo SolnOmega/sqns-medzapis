@@ -12,7 +12,7 @@ const SQNS_GCAL_SERVER = (() => {
       return {instance:c.instance,local:c.local,external:c.external};
     } catch {}
   }
-  let clicked = 0, bearer, until = 0;
+  let clicked = 0, bearer, bearerSecret, until = 0;
   document.addEventListener('click', event => {
     if (event.isTrusted && event.composedPath().some(el => el.matches?.('[data-server-connect]')))
       clicked = Date.now();
@@ -31,6 +31,7 @@ const SQNS_GCAL_SERVER = (() => {
     changed:'Запись уже изменили. Обновите расписание.',
     conflict:'Настройки изменились на другом ПК.',
     server_source:'Включите прямой OAuth на сервере.',
+    print_invalid:'Проверьте размер или формат логотипа и длину текстов печати.',
     first_boot:'Сначала откройте запись на первом одобренном ПК.',
     unsupported:'Перенос доступен для одиночных записей без участников.',
     scope:'Обновите разрешение Google на сервере для изменения событий.',
@@ -69,7 +70,7 @@ const SQNS_GCAL_SERVER = (() => {
       });
     });
   }
-  async function route(link) {
+  async function route(link, printing = false) {
     for (const url of new Set([link.local,link.external])) {
       if (!url) continue;
       // The extension Origin is not a SQNS page Origin. Probe without credentials.
@@ -83,7 +84,12 @@ const SQNS_GCAL_SERVER = (() => {
       if (r.code === 'offline') continue;
       if (!r.ok) return r.code==='invalid' ? error('upgrade','Обновите сервер.') : r;
       if (r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
-      return url+'/api/server/v1/calendar';
+      if (!printing) return endpoint;
+      if (!r.printSettings) return error('upgrade','Обновите сервер для обмена настройками печати.');
+      const print = url+'/api/server/v1/print';
+      if (browserRoutes.has(endpoint)) browserRoutes.add(print);
+      else browserRoutes.delete(print);
+      return print;
     }
     return offline();
   }
@@ -95,6 +101,7 @@ const SQNS_GCAL_SERVER = (() => {
       GM_setValue(cacheKey(link)+'.denied',true);
     if (res.ok) {
       bearer = res.bearer;
+      bearerSecret = link.secret;
       until = Date.now()+540000;
       GM_setValue(ns,{...link,state:res.state});
     }
@@ -122,25 +129,86 @@ const SQNS_GCAL_SERVER = (() => {
       void handle({op:'config'},SQNS_GCAL_DIRECT).catch(()=>{});
     return r;
   }
-  async function send(link, payload) {
-    const url=await route(link);
+  async function send(link, payload, printing = false) {
+    const url=await route(link,printing);
     if (typeof url!=='string') {
-      if (url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
+      if (!printing && url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
       return url;
     }
-    if (!bearer || Date.now()>until) {
-      const auth=await handshake(link,url,false);
+    if (!bearer || bearerSecret!==link.secret || Date.now()>until) {
+      const auth=await handshake(link,printing ? url.replace(/print$/,'calendar') : url,false);
       if (!auth.ok || auth.state!=='approved') return auth.code==='offline'?offline():denied();
     }
     if (current()?.secret!==link.secret) return denied();
-    const res=await request(url,{...payload,origin:location.origin,instance:link.instance,credential:bearer},44000);
+    const res=await request(url,{...payload,origin:location.origin,instance:link.instance,credential:bearer},printing?6000:44000);
     if (['create','update','remove','move'].includes(payload.op) && ['offline','response','server','unavailable'].includes(res.code))
       return uncertain();
-    if (res.code==='no_access' || res.code==='server_source') GM_setValue(cacheKey(link)+'.denied',true);
+    if (!printing && (res.code==='no_access' || res.code==='server_source')) GM_setValue(cacheKey(link)+'.denied',true);
     if (res.ok && payload.op==='boot') GM_deleteValue(cacheKey(link)+'.denied');
     return res;
   }
   const cacheKey = link => ns+':settings:'+link.instance+':'+link.secret.slice(0,16);
+  const printFields = {
+    org:['name','inn','addr','phone','lic','extra'],
+    sign:['plan','act','formula'],
+    fixed:['pos','fio'],
+    texts:['planConsent','planNote','actNote','actPatient'],
+  };
+  function printValue(value) {
+    return {
+      ...Object.fromEntries(Object.entries(printFields).map(([group, fields]) => [
+        group, Object.fromEntries(fields.filter(key => typeof value?.[group]?.[key] === 'string')
+          .map(key => [key, value[group][key]])),
+      ])),
+      logo: typeof value?.logo === 'string' ? value.logo : '',
+    };
+  }
+  async function printSettings(m) {
+    const link=active();
+    if (!link || link.state!=='approved') return error('local','Настройки печати хранятся на этом ПК.');
+    const key=cacheKey(link)+':print';
+    const snapshot = cached => cached && {ok:true,rev:cached.edit || cached.rev,data:cached.data,
+      pending:!!cached.edit,notice:cached.notice};
+    if (m.op==='peekPrint') return snapshot(GM_getValue(key,null)) || error('empty','');
+    const run=async () => {
+      if (active()?.secret!==link.secret) return error('local','Подключение изменилось.');
+      const cached=GM_getValue(key,null);
+      const saving=m.op==='setPrint';
+      const previous=snapshot(cached);
+      if (saving && m.rev!==(previous?.rev ?? null)) {
+        return {...previous,...error('conflict',messages.conflict)};
+      }
+      const payload=saving || cached?.edit
+        ? {op:'setPrint',rev:cached?.rev,value:saving?printValue(m.value):cached.data}
+        : {op:'getPrint',...(!cached?.data && m.seed ? {seed:printValue(m.seed)} : {})};
+      if (saving && !cached) return error('offline','Сначала загрузите настройки печати с сервера.');
+      const result=await send(link,payload,true);
+      if (active()?.secret!==link.secret) return error('local','Подключение изменилось.');
+      if (result.ok || result.code==='conflict') {
+        if (result.code==='conflict' && payload.op==='setPrint') {
+          GM_setValue(key+'.conflict',payload);
+          result.error='Настройки печати изменились на другом ПК. Отклонённая версия сохранена в браузере.';
+        }
+        const notice=!saving && (result.code==='conflict' ? result.error : cached?.notice);
+        GM_setValue(key,{rev:result.rev,data:result.data,notice:notice || ''});
+        return {...result,notice};
+      }
+      if (result.code==='no_access') {
+        if (cached?.edit) GM_setValue(key+'.conflict',cached);
+        GM_deleteValue(key);
+        return result;
+      }
+      if (['offline','unavailable','response','server'].includes(result.code)) {
+        if (!saving) return previous || result;
+        if (strict()) return result;
+        const edit=crypto.randomUUID();
+        GM_setValue(key,{rev:cached.rev,edit,data:payload.value});
+        return {ok:true,rev:edit,data:payload.value,pending:true};
+      }
+      return result;
+    };
+    return globalThis.navigator?.locks ? navigator.locks.request(ns+':print:'+link.instance,run) : run();
+  }
   function ticket() {
     try { return JSON.parse(localStorage.getItem('sqnsmz.ticket.settings')) || {}; } catch { return {}; }
   }
@@ -298,5 +366,5 @@ const SQNS_GCAL_SERVER = (() => {
   async function blocked(m) {
     return ['create','update','remove','move'].includes(m.op) && GM_getValue(await intent(m),null);
   }
-  return {active,connect,handle,manual,blocked,uncertain,current,strict};
+  return {active,connect,handle,manual,blocked,uncertain,current,strict,printSettings};
 })();

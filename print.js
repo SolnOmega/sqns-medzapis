@@ -1,8 +1,8 @@
 /* SQNS · Помощник медзаписи — ПЕЧАТЬ ДОКУМЕНТОВ (план лечения, акт выполненных работ).
  * Документ собирается из данных SQNS в момент печати: состав, цены, скидки, «оказано» — из плана SQNS, без пересчёта сумм.
  * Названия этапов — из этапов SQNS, «примерно через» — из рецепта плана (комментарий плана, см. plan.js).
- * Реквизиты клиники, логотип, кто подписывает и тексты — в «Настройках печати»: хранятся только в этом браузере
- * (localStorage домена SQNS), в код и в репозиторий не попадают. Перенос на другой ПК — экспорт/импорт файлом.
+ * Реквизиты, логотип, подписанты и тексты — в «Настройках печати». Одобренные ПК используют
+ * общие настройки сервера. Для автономной работы используются настройки браузера.
  * Акт — по услугам открытого визита (VisitFormController: visitItems, итоги со скидкой визита).
  * Печать — через скрытый iframe и окно печати браузера (там же «Сохранить как PDF»). Вёрстка — под ч/б лазерный принтер.
  */
@@ -28,12 +28,82 @@
   };
   const DOCS_LIST = [['plan', 'План лечения'], ['act', 'Акт'], ['formula', 'Зубная формула']];
   const blankSet = () => ({ v: 1, org: { name: '', inn: '', addr: '', phone: '', lic: '', extra: '' }, logo: '', sign: { plan: 'fixed', act: 'fixed', formula: 'doctor' }, fixed: { pos: 'Директор', fio: '' }, texts: {} });
-  function getSet() {
-    let s = null; try { s = JSON.parse(localStorage.getItem(LSK) || 'null'); } catch (e) { s = null; }
-    const b = blankSet(); if (!s || typeof s !== 'object') return b;
+  function normalize(s) {
+    const b = blankSet();
+    if (!s || typeof s !== 'object') return b;
     return { v: 1, org: Object.assign(b.org, s.org || {}), logo: typeof s.logo === 'string' ? s.logo : '', sign: Object.assign(b.sign, s.sign || {}), fixed: Object.assign(b.fixed, s.fixed || {}), texts: Object.assign({}, s.texts || {}) };
   }
-  function putSet(s) { try { localStorage.setItem(LSK, JSON.stringify(s)); return true; } catch (e) { return false; } }
+  function localSet() {
+    try { return normalize(JSON.parse(localStorage.getItem(LSK) || 'null')); }
+    catch { return blankSet(); }
+  }
+  function serverAddress() {
+    try {
+      const config = JSON.parse(localStorage.getItem('sqnsmz.serverAddresses'));
+      return config?.instance && (config.local || config.external) ? JSON.stringify(config) : '';
+    } catch { return ''; }
+  }
+  let shared = null, reading = null, shownNotice = '';
+  const sharedHere = () => shared?.address === serverAddress() ? shared : null;
+  function getSet() {
+    const current = sharedHere();
+    return current?.data ? normalize(current.data) : localSet();
+  }
+  function putSet(s) { try { localStorage.setItem(LSK, JSON.stringify(s)); return true; } catch { return false; } }
+
+  function bridge(op, fields, timeout = 25000) {
+    const id = crypto.randomUUID();
+    return new Promise(resolve => {
+      const finish = result => {
+        clearTimeout(timer);
+        window.removeEventListener('message', receive);
+        resolve(result);
+      };
+      const receive = event => {
+        const reply = event.data;
+        if (event.origin === location.origin && reply?.sqnsgc === 'a' && reply.id === id) finish(reply);
+      };
+      const timer = setTimeout(() => finish({ok:false,code:'timeout',error:'Мост печати не ответил.'}), timeout);
+      window.addEventListener('message', receive);
+      window.postMessage({sqnsgc:'q',id,op,...fields}, location.origin);
+    });
+  }
+  function accept(address, reply) {
+    if (serverAddress() !== address) return;
+    if (reply.ok || (reply.code === 'conflict' && reply.rev)) shared = {...reply,address};
+    else if (['local','no_access','upgrade','bad_op'].includes(reply.code)) shared = null;
+  }
+  function refresh() {
+    const address = serverAddress();
+    if (!address) return Promise.resolve();
+    if (reading?.address === address) return reading.promise;
+    const promise = (async () => {
+      const peek = await bridge('peekPrint', {}, 500);
+      if (reading?.promise !== promise) return;
+      accept(address, peek);
+      if (!peek.ok && peek.code !== 'empty') return peek;
+      const seed = localSet();
+      const reply = await bridge('getPrint', {seed:JSON.stringify(seed) !== JSON.stringify(blankSet()) ? seed : null});
+      if (reading?.promise !== promise) return;
+      accept(address, reply);
+      return reply;
+    })().finally(() => { if (reading?.promise === promise) reading = null; });
+    reading = {address,promise};
+    return promise;
+  }
+  function refreshVisible() {
+    if (document.visibilityState === 'visible') void refresh();
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', event => {
+      if (event.origin !== location.origin || event.data?.sqnsgc !== 'ready') return;
+      if (event.data.mode === 'server') refreshVisible();
+      else { shared = null; reading = null; }
+    });
+    document.addEventListener('visibilitychange', refreshVisible);
+    setInterval(refreshVisible, 60000);
+    refreshVisible();
+  }
   const text = (s, k) => (s.texts[k] != null && String(s.texts[k]).trim() !== '' ? s.texts[k] : DEF_TEXTS[k]);
 
   // логотип: уменьшаем при загрузке (оригинал на тысячи пикселей тяжело хранить в браузере)
@@ -188,7 +258,7 @@
   function headerHtml(s) {
     const o = s.org, lines = [o.inn, o.addr, [o.phone, o.lic ? 'Лицензия ' + o.lic.replace(/^\s*лицензия\s*/i, '') : ''].filter(Boolean).join(' · '), o.extra].filter((x) => String(x || '').trim());
     if (!s.logo && !o.name && !lines.length) return '';
-    return '<div class="hd">' + (s.logo ? '<img src="' + s.logo + '" alt="">' : '') + '<div class="org">' + (o.name ? '<b>' + esc(o.name) + '</b>' : '') + lines.map(esc).join('<br>') + '</div></div>';
+    return '<div class="hd">' + (s.logo ? '<img src="' + esc(s.logo) + '" alt="">' : '') + '<div class="org">' + (o.name ? '<b>' + esc(o.name) + '</b>' : '') + lines.map(esc).join('<br>') + '</div></div>';
   }
   // подписи: сетка 2 колонки × 3 строки (подпись над линией, линия, «подпись»): линии всегда на одном уровне,
   // что бы ни было написано над ними; место под ФИО — фиксированной ширины, линии одной длины
@@ -434,6 +504,7 @@
   .pr-tl{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;font-weight:600;margin:10px 0 4px}
   `;
   let VW = 'list', BUSY = false, DRAFT = null, PLOPEN = false;
+  let draftBase = '', draftRev = null, draftAddress = '', opening = null, saving = false;
   function render(API) {
     if (VW === 'settings') return renderSettings();
     let h = '';
@@ -467,7 +538,7 @@
     const seg = (doc) => '<div class="seg">' + [['none', 'Без подписи'], ['fixed', 'Постоянное лицо'], ['doctor', 'Текущий врач']].map(([v, l]) => '<button data-prs="' + doc + '" data-v="' + v + '" class="' + (s.sign[doc] === v ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
     const ta = (k, l) => '<div class="pr-tl"><span>' + esc(l) + '</span>' + (s.texts[k] != null ? '<button class="link" data-prdef="' + k + '">вернуть по умолчанию</button>' : '') + '</div><textarea class="pr-ta" data-prt="' + k + '">' + esc(text(s, k)) + '</textarea>';
     let h = '<div class="sec"><button class="link" data-pr="back">← К документам</button></div>';
-    h += '<div class="sec"><h2>Шапка документов</h2><div class="card"><div class="pr-logo"><div class="pr-lb">' + (s.logo ? '<img src="' + s.logo + '" alt="">' : 'логотип') + '</div><div>' +
+    h += '<div class="sec"><h2>Шапка документов</h2><div class="card"><div class="pr-logo"><div class="pr-lb">' + (s.logo ? '<img src="' + esc(s.logo) + '" alt="">' : 'логотип') + '</div><div>' +
       '<button class="pr-btn" data-pr="logo">Загрузить…</button> ' + (s.logo ? '<button class="link" data-pr="nologo">убрать</button>' : '') + '<div class="hint" style="margin:6px 0 0">PNG, JPG или SVG, любой формы</div></div></div>' +
       row('Название', inp('name', 'ООО «…»')) + row('ИНН / ОГРН', inp('inn', 'ИНН … · ОГРН …')) + row('Адрес', inp('addr')) + row('Телефон', inp('phone')) + row('Лицензия', inp('lic', '№ … от …')) + row('Своя строка', inp('extra', 'например, сайт или e-mail')) +
       '<div class="hint">Пустые поля не печатаются.</div></div></div>';
@@ -504,15 +575,88 @@
     P.querySelectorAll('textarea[data-prt]').forEach((t) => { fit(t); t.addEventListener('input', () => fit(t)); });
     on('[data-pr]', 'click', async (e) => {
       const a = e.currentTarget.dataset.pr;
-      if (a === 'settings') { VW = 'settings'; DRAFT = getSet(); rr(); return; }
-      if (a === 'back') { if (DRAFT && JSON.stringify(DRAFT) !== JSON.stringify(getSet()) && !window.confirm('Изменения настроек не сохранены. Выйти без сохранения?')) return; VW = 'list'; DRAFT = null; rr(); return; }
+      if (a === 'settings') {
+        if (opening) return;
+        const request = refresh();
+        opening = request;
+        // A missing bridge must not hold up the autonomous editor.
+        let timer;
+        const result = await Promise.race([request, new Promise(resolve => { timer = setTimeout(resolve, 750); })]);
+        clearTimeout(timer);
+        if (opening !== request) return;
+        opening = null;
+        VW = 'settings';
+        DRAFT = getSet();
+        draftBase = JSON.stringify(DRAFT);
+        draftRev = sharedHere()?.rev ?? null;
+        draftAddress = serverAddress();
+        const opened = DRAFT;
+        const notify = reply => {
+          const notice = reply?.notice || sharedHere()?.notice;
+          if (notice && notice !== shownNotice) { API.toast(notice, 'warn'); shownNotice = notice; }
+          if (reply?.code === 'print_invalid') API.toast(reply.error, 'warn');
+        };
+        notify(result);
+        rr();
+        if (!result) void request.then(reply => {
+          if (DRAFT !== opened || saving || draftAddress !== serverAddress()) return;
+          notify(reply);
+          if (JSON.stringify(DRAFT) !== draftBase) return;
+          DRAFT = getSet();
+          draftBase = JSON.stringify(DRAFT);
+          draftRev = sharedHere()?.rev ?? null;
+          if (JSON.stringify(opened) !== draftBase) rr();
+        });
+        return;
+      }
+      if (a === 'back') { if (DRAFT && JSON.stringify(DRAFT) !== draftBase && !window.confirm('Изменения настроек не сохранены. Выйти без сохранения?')) return; VW = 'list'; DRAFT = null; rr(); return; }
       if (a === 'demo') { await printHtml(demoHtml(DRAFT)); return; }
       if (a === 'plans') { PLOPEN = !PLOPEN; rr(); return; }
       if (a === 'demoact') { await printHtml(demoActHtml(DRAFT)); return; }
       if (a === 'formula') { if (BUSY) return; BUSY = true; rr(); try { await printFormula(API); } finally { BUSY = false; rr(); } return; }
       if (a === 'act') { if (BUSY) return; BUSY = true; rr(); try { await printAct(API); } finally { BUSY = false; rr(); } return; }
-      if (a === 'save') { const sv = Object.assign({}, DRAFT); Object.keys(sv.texts).forEach((k) => { if (String(sv.texts[k]).trim() === '' || sv.texts[k] === DEF_TEXTS[k]) delete sv.texts[k]; });
-        if (putSet(sv)) { API.toast('Настройки печати сохранены', 'ok'); VW = 'list'; DRAFT = null; } else API.toast('Не удалось сохранить: место в браузере закончилось (уменьшите логотип)', 'bad'); rr(); return; }
+      if (a === 'save') {
+        if (saving) return;
+        const draft = DRAFT;
+        const original = JSON.stringify(draft);
+        const sv = normalize(draft);
+        for (const k of Object.keys(sv.texts)) {
+          if (String(sv.texts[k]).trim() === '' || sv.texts[k] === DEF_TEXTS[k]) delete sv.texts[k];
+        }
+        if (draftAddress !== serverAddress()) {
+          API.toast('Подключение изменилось. Откройте настройки печати заново.', 'warn');
+          return;
+        }
+        saving = true;
+        try {
+          let reply;
+          if (draftAddress) {
+            await reading?.promise;
+            if (DRAFT !== draft || draftAddress !== serverAddress()) return;
+            const latest = sharedHere();
+            if (draftRev === null && latest && JSON.stringify(getSet()) === draftBase) draftRev = latest.rev;
+            reply = await bridge('setPrint', {rev:draftRev,value:sv}, 23000);
+            accept(draftAddress, reply);
+          }
+          if (DRAFT !== draft || draftAddress !== serverAddress()) return;
+          if (reply?.ok) {
+            API.toast(reply.pending ? 'Настройки печати сохранены. Отправим при восстановлении связи.' : 'Настройки печати сохранены', 'ok');
+          } else if (draftRev === null && (!reply || ['local','offline','upgrade','bad_op','timeout'].includes(reply.code))) {
+            if (!putSet(sv)) {
+              API.toast('Не удалось сохранить: место в браузере закончилось (уменьшите логотип)', 'bad');
+              return;
+            }
+            API.toast('Настройки печати сохранены на этом ПК', 'ok');
+          } else {
+            API.toast(reply?.error || 'Не удалось сохранить настройки печати.', 'bad');
+            return;
+          }
+          if (JSON.stringify(draft) === original) { VW = 'list'; DRAFT = null; }
+          else { draftBase = JSON.stringify(sv); draftRev = sharedHere()?.rev ?? null; }
+          rr();
+        } finally { saving = false; }
+        return;
+      }
       if (a === 'logo') { const f = await pickFile('image/png,image/jpeg,image/svg+xml,image/*'); if (!f) return;
         try { DRAFT.logo = await shrinkLogo(f); rr(); } catch (er) { API.toast(String(er.message || er), 'bad'); } return; }
       if (a === 'nologo') { DRAFT.logo = ''; rr(); return; }
@@ -558,7 +702,7 @@
         { name: 'Коронка из диоксида циркония', teeth: ['26'], qty: 1, price: 32000, full: 32000, sum: 30400, disc: 5, prov: 0 }] }] };
     return h;
   }
-  function leave() { VW = 'list'; DRAFT = null; }
+  function leave() { VW = 'list'; DRAFT = null; opening = null; }
 
-  globalThis.SQNSMZ_PRINT = { css: CSS, planPrintButtons, bindPrintMenus, render, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
+  globalThis.SQNSMZ_PRINT = { getSet, css: CSS, planPrintButtons, bindPrintMenus, render, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
 })();

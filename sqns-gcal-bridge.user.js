@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.6.3
+// @version      1.6.4
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,18 +18,18 @@
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
 // @connect      *
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/gcal-server.js?v=1.6.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/gcal-server.js?v=1.6.4
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/gcal-direct.js?v=1.6.3
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/gcal-direct.js?v=1.6.4
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
-// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/sqns-gcal-bridge.user.js
-// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage4-pilot/sqns-gcal-bridge.user.js
+// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js
+// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const V = '1.6.3';
+  const V = '1.6.4';
   const server = SQNS_GCAL_SERVER;
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
@@ -166,6 +166,7 @@
       if (m.manual && r.ok && r.state==='approved') { server.manual(false); announce(); }
       return r;
     }
+    if (op === 'peekPrint' || op === 'getPrint' || op === 'setPrint') return server.printSettings(m);
     if (op === 'hello') return { ok: true, data: status() };
     if (op === 'settings') { openSettings(); return { ok: true }; }
     if (m.mode && m.mode !== status().mode) return { ok: false, code: 'mode_changed', error: 'Подключение изменилось. Обновите расписание.' };

@@ -103,7 +103,44 @@
     } catch { return ''; }
   }
 
-  // Only for the presence list. Never send this identifier to the staff/settings APIs.
+  // Only the three non-personal defaults. Never serialize the calendar configuration.
+  const defaultsKey = id => 'sqnsmz.pilotSchedule.' + id;
+  function pickDefaults(c) {
+    if (!c || ![15,30,45,60,90,120].includes(c.dur) || typeof c.sun !== 'boolean' ||
+        !Array.isArray(c.shifts) || c.shifts.length !== 2 ||
+        !c.shifts.every(s => s && [s.from,s.to].every(t => typeof t === 'string' &&
+          /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)) && s.from < s.to)) return null;
+    return {dur:c.dur, sun:c.sun, shifts:c.shifts.map(({from,to}) => ({from,to}))};
+  }
+  function cached(id) {
+    try { return id && JSON.parse(localStorage.getItem(defaultsKey(id))) || null; }
+    catch { return null; }
+  }
+  let onDefaults = null;
+  function scheduleDefaults(cfg, edit = false) {
+    const config = savedAddresses(), id = config.instance;
+    if (!id) return null;
+    const prev = cached(id), value = pickDefaults(cfg);
+    if (value && (!prev || edit) && !['unknown','unlinked','pending'].includes(state) &&
+        JSON.stringify(prev?.value) !== JSON.stringify(value)) {
+      try {
+        localStorage.setItem(defaultsKey(id), JSON.stringify({rev:prev?.rev || '', value, dirty:true}));
+        if (state === 'approved' && !pending) check(config);
+      } catch { return value; }
+      return value;
+    }
+    return pickDefaults(prev?.value);
+  }
+  function receiveDefaults(id, sent, remote) {
+    if (!remote || !INSTANCE.test(remote.rev)) return;
+    const value = pickDefaults(remote.value);
+    if (!value || JSON.stringify(cached(id)) !== JSON.stringify(sent)) return;
+    if (sent?.dirty && sent.rev && JSON.stringify(sent.value) !== JSON.stringify(value))
+      localStorage.setItem(defaultsKey(id)+'.conflict', JSON.stringify(sent));
+    localStorage.setItem(defaultsKey(id), JSON.stringify({rev:remote.rev,value}));
+    onDefaults?.(value);
+  }
+
   async function presence(config, key, manual, signal) {
     const storageKey = 'sqnsmz.presence.' + config.instance;
     try {
@@ -115,14 +152,19 @@
         record = {token, local:config.local, external:config.external};
         localStorage.setItem(storageKey, JSON.stringify(record));
       }
+      const sent = cached(config.instance);
+      const schedule = sent?.dirty && pickDefaults(sent.value) ?
+        {rev:sent.rev, value:pickDefaults(sent.value)} : undefined;
       const response = await fetch(config[key] + '/api/server/v1/device', {
         method:'POST', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer', cache:'no-store',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({token:record.token, instance:config.instance, request:manual}),
+        body:JSON.stringify({token:record.token, instance:config.instance, request:manual, schedule}),
         signal:AbortSignal.any([signal, AbortSignal.timeout(6000)]),
       });
       if (!response.ok || response.redirected) throw Error();
       const result = await response.json();
+      if (result.state === 'approved' && !signal.aborted && savedAddresses().instance === config.instance)
+        receiveDefaults(config.instance, sent, result.schedule);
       if (result.state === 'unknown') return ['unknown', ''];
       if (result.state === 'full') return ['full', ''];
       if (['approved','pending'].includes(result.state) && /^[A-F0-9]{10}$/.test(result.code))
@@ -265,7 +307,7 @@
     if (document.visibilityState === 'visible' && !pending) resume();
     else if (document.visibilityState !== 'visible') clearTimeout(timer);
   });
-  globalThis.SQNSMZ_GENERAL = { css, get statusHtml() { return statusHtml(); }, render, bind,
+  globalThis.SQNSMZ_GENERAL = { css, scheduleDefaults, watchDefaults(fn) { onDefaults = fn; }, get statusHtml() { return statusHtml(); }, render, bind,
     track(root) { roots.add(root); } };
   resume();
 })();

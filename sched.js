@@ -257,6 +257,15 @@
     dark: !!ls.get('dark', false), scan: {}, last: null, flash: null,
     pat: undefined, ps: { q: '', list: null, busy: false, err: '' }, target: null,   // target — врач, к которому записываем (выбран кликом слева)   // pat: undefined — пациент из SQNS, null — без пациента, объект — выбран здесь
   };
+  const pilot = globalThis.SQNSMZ_GENERAL;
+  const applyDefaults = () => Object.assign(UI.cfg, pilot?.scheduleDefaults?.(null));
+  pilot?.watchDefaults?.(value => {
+    if (!UI.cals.length || SET || UI.card || UI.sel || UI.info || UI.view !== 'week') return;
+    const changed = ['dur','sun','shifts'].some(k => JSON.stringify(UI.cfg[k]) !== JSON.stringify(value[k]));
+    if (!changed) return;
+    Object.assign(UI.cfg, value);
+    if (UI.open && !UI.loading) loadWeek(false).then(paint);
+  });
   const CACHE = {};   // calId → weekTime → { t, ev }
   const FRESH = 60000;
   let host = null, R = null, timer = null, BUSY = 0;
@@ -288,6 +297,9 @@
         UI.cals = b.cals;
         if (b.cfg.ok) { UI.cfg = normCfg(b.cfg.data); UI.rev = b.cfg.rev || 0; UI.cfgLocal = false; }
         else { UI.cfg = normCfg(ls.get('cfg', null)); UI.rev = 0; UI.cfgLocal = true; }   // старый скрипт Google — настройки этого ПК
+        const source = b.cfg.ok ? b.cfg.data : ls.get('cfg', null);
+        const ready = source && Array.isArray(source.shifts) && source.shifts.length === 2 && source.dur != null;
+        Object.assign(UI.cfg, pilot?.scheduleDefaults?.(ready ? {...source, sun:UI.cfg.sun, dur:+source.dur} : null));
         if (!UI.checked.size) defaultChecked(UI.ctx).forEach((id) => UI.checked.add(id));
       }
       await loadWeek(true);
@@ -532,7 +544,7 @@
       const r = resources().find((x) => String(x.emp) === String(UI.ctx.doctor.eid)); if (r && !UI.checked.has(r.id)) { UI.checked.clear(); UI.checked.add(r.id); }
     }
     R.getElementById('root').style.display = '';
-    paint(); reload(!UI.cals.length);
+    applyDefaults(); paint(); reload(!UI.cals.length);
     clearInterval(timer); timer = setInterval(() => { if (UI.open && !UI.sel && !DRAG && UI.view === 'week') loadWeek(false).then(paint); }, 90000);
   }
   function close() { UI.open = false; UI.sel = null; UI.card = null; UI.info = null; clearInterval(timer); if (R) R.getElementById('root').style.display = 'none'; }
@@ -947,11 +959,11 @@
     const C = normCfg(SET.cfg);
     if (toMin(C.shifts[0].from) >= toMin(C.shifts[0].to) || toMin(C.shifts[1].from) >= toMin(C.shifts[1].to)) { SET.msg = 'Начало смены должно быть раньше конца'; SET.bad = true; paint(); return; }
     SET.busy = true; SET.msg = ''; paint();
-    if (UI.cfgLocal) { ls.set('cfg', C); UI.cfg = C; SET = null; UI.view = 'week'; say('Настройки записи сохранены на этом ПК', 'ok'); paint(); return; }
+    if (UI.cfgLocal) { ls.set('cfg', C); pilot?.scheduleDefaults?.(C, true); UI.cfg = C; SET = null; UI.view = 'week'; say('Настройки записи сохранены на этом ПК', 'ok'); paint(); return; }
     const generation = bridgeGeneration;
     const r = await PRV().saveConfig(C, UI.rev);
     if (generation !== bridgeGeneration || !SET) return;
-    if (r.ok) { UI.cfg = C; UI.rev = r.rev; SET = null; UI.view = 'week'; say(UI.stat?.mode === 'script' ? 'Настройки записи сохранены для всей клиники' : 'Настройки записи сохранены в этом профиле браузера', 'ok'); loadWeek(false).then(paint); paint(); return; }
+    if (r.ok) { pilot?.scheduleDefaults?.(C, true); UI.cfg = C; UI.rev = r.rev; SET = null; UI.view = 'week'; say(UI.stat?.mode === 'script' ? 'Настройки записи сохранены для всей клиники' : 'Настройки записи сохранены в этом профиле браузера', 'ok'); loadWeek(false).then(paint); paint(); return; }
     SET.busy = false; SET.bad = true;
     if (r.code === 'conflict') { UI.cfg = normCfg(r.data); UI.rev = r.rev || 0; SET.cfg = JSON.parse(JSON.stringify(UI.cfg)); SET.msg = 'Настройки только что изменили на другом компьютере — показаны свежие. Внесите правку ещё раз.'; }
     else SET.msg = r.error || 'Не удалось сохранить';
@@ -1171,7 +1183,7 @@
       UI.open = false; overlay.style.display = 'none';
       globalThis.SQNSMZ_TICKET.settings(() => { UI.open = true; overlay.style.display = ''; });
       return; }
-    if (k === 'settings') { SET = null; UI.view = 'settings'; UI.sel = null; UI.card = null; UI.info = null; paint(); return; }
+    if (k === 'settings') { applyDefaults(); SET = null; UI.view = 'settings'; UI.sel = null; UI.card = null; UI.info = null; paint(); return; }
     if (k === 'setcancel') { SET = null; UI.view = 'week'; paint(); return; }
     if (k === 'setsave') { saveSettings(); return; }
     if (k === 'ph0') { R.querySelectorAll('textarea[data-ph]').forEach((t) => { t.value = (PHRASES0[t.dataset.ph] || []).join('\n'); }); return; }
@@ -1340,7 +1352,7 @@
       const early = Array.isArray(previous) && previous.length ? provider.list(previous,day,end,true).catch(()=>null) : null;
       const boot = await provider.boot();
       if (!boot.cfg.ok) throw Error('Не удалось получить общие настройки смен');
-      const cfg = normCfg(boot.cfg.data);
+      const cfg = Object.assign(normCfg(boot.cfg.data), pilot?.scheduleDefaults?.(null));
       const calendars = resources(boot.cals, cfg).filter(c => c.emp && String(c.emp) === String(doctor.eid));
       if (!calendars.length) throw Error('В настройках «Записи» укажите календарь этого врача');
       const ids = calendars.map(c=>c.id).sort();

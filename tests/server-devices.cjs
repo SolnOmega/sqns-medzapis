@@ -15,6 +15,7 @@ function testBrowser(seed) {
   const timer = new Map(); let timerId = 0;
   const document = {visibilityState:'visible', addEventListener(name,fn){docListeners[name]=fn;}};
   const context = vm.createContext({
+    SQNSMZ_PRINT:{},
     crypto:require("node:crypto").webcrypto, URL, document, AbortController, AbortSignal,
     window: {addEventListener(name,fn){listeners[name]=fn;}},
     localStorage: {
@@ -71,6 +72,14 @@ function testBrowser(seed) {
 
 (async () => {
   const browser = testBrowser({'sqnsmz.doctors':'sentinel'});
+  const generalMenu = browser.general.render();
+  assert.match(generalMenu, /data-general-server>Сервер/);
+  assert.match(generalMenu, /data-general-print>Печать/);
+  assert.doesNotMatch(generalMenu, /data-server-form/);
+  const serverMenu = browser.general.render('server');
+  assert.match(serverMenu, /data-server-form/);
+  assert.match(serverMenu, /data-address="local"/);
+  assert.match(serverMenu, /data-address="external"/);
   const view=browser.mount();
   assert.match(browser.general.statusHtml, /Локальный режим/);
   assert(view.connect.disabled);

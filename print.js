@@ -507,10 +507,9 @@
   .pr-n{display:inline-block;min-width:20px;text-align:center;font-size:11px;font-weight:800;color:#fff;background:#6366f1;border-radius:10px;padding:1px 6px;margin-left:4px}
   .pr-tl{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;font-weight:600;margin:10px 0 4px}
   `;
-  let VW = 'list', BUSY = false, DRAFT = null, PLOPEN = false;
-  let draftBase = '', draftRev = null, draftAddress = '', opening = null, saving = false;
+  let BUSY = false, DRAFT = null, PLOPEN = false;
+  let draftBase = '', draftRev = null, draftAddress = '', saving = false;
   function render(API) {
-    if (VW === 'settings') return renderSettings();
     let h = '';
     // акт по открытому визиту — первым, если он есть
     const A = (() => { try { return actData(); } catch (e) { return null; } })();
@@ -532,8 +531,28 @@
     h += '</div>';
     if (!A) h += '<div class="hint" style="margin:0 4px 12px">Акт выполненных работ появится здесь, когда открыт визит с услугами.</div>';
     const s = getSet();
-    if (!s.org.name && !s.logo) h += '<div class="sec"><div class="iss"><div class="warn">⚠️ Шапка документов не заполнена — откройте «Настройки печати»</div></div></div>';
-    return { body: h, foot: '<button class="btn sec2" data-pr="settings">⚙ Настройки печати</button><span style="flex:1"></span><button class="btn sec2" data-pr="demo">Пробный план</button><button class="btn sec2" data-pr="demoact">Пробный акт</button>' };
+    if (!s.org.name && !s.logo) h += '<div class="sec"><div class="iss"><div class="warn">⚠️ Шапку документов можно заполнить в разделе «Врачи → Общие настройки → Печать»</div></div></div>';
+    return { body: h, foot: '' };
+  }
+  function openSettings(API) {
+    const opened = DRAFT = getSet();
+    draftBase = JSON.stringify(opened);
+    draftRev = sharedHere()?.rev ?? null;
+    draftAddress = serverAddress();
+    void refresh().then(reply => {
+      if (DRAFT !== opened || draftAddress !== serverAddress()) return;
+      const notice = reply?.notice || sharedHere()?.notice;
+      if (notice && notice !== shownNotice) { API.toast(notice, 'warn'); shownNotice = notice; }
+      if (reply?.code === 'print_invalid') API.toast(reply.error, 'warn');
+      if (saving || JSON.stringify(DRAFT) !== draftBase) return;
+      const latest = getSet(), serialized = JSON.stringify(latest);
+      draftRev = sharedHere()?.rev ?? null;
+      if (serialized !== draftBase) {
+        DRAFT = latest;
+        draftBase = serialized;
+        API.rerender();
+      }
+    });
   }
   function renderSettings() {
     const s = DRAFT || (DRAFT = getSet()), o = s.org;
@@ -541,7 +560,7 @@
     const row = (l, c) => '<div class="pr-sg"><label>' + esc(l) + '</label><div>' + c + '</div></div>';
     const seg = (doc) => '<div class="seg">' + [['none', 'Без подписи'], ['fixed', 'Постоянное лицо'], ['doctor', 'Текущий врач']].map(([v, l]) => '<button data-prs="' + doc + '" data-v="' + v + '" class="' + (s.sign[doc] === v ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
     const ta = (k, l) => '<div class="pr-tl"><span>' + esc(l) + '</span>' + (s.texts[k] != null ? '<button class="link" data-prdef="' + k + '">вернуть по умолчанию</button>' : '') + '</div><textarea class="pr-ta" data-prt="' + k + '">' + esc(text(s, k)) + '</textarea>';
-    let h = '<div class="sec"><button class="link" data-pr="back">← К документам</button></div>';
+    let h = '<div class="sec"><button class="link" data-pr="back">← К общим настройкам</button></div>';
     const logos = LOGOS.map(([key, label]) => row(label,
       '<div class="pr-logo"><div class="pr-lb">' + (s[key] ? '<img src="' + esc(s[key]) + '" alt="">' : 'логотип') + '</div><div>' +
       '<button class="pr-btn" data-pr="logo" data-logo="' + key + '">Загрузить…</button> ' +
@@ -583,41 +602,12 @@
     P.querySelectorAll('textarea[data-prt]').forEach((t) => { fit(t); t.addEventListener('input', () => fit(t)); });
     on('[data-pr]', 'click', async (e) => {
       const a = e.currentTarget.dataset.pr;
-      if (a === 'settings') {
-        if (opening) return;
-        const request = refresh();
-        opening = request;
-        // A missing bridge must not hold up the autonomous editor.
-        let timer;
-        const result = await Promise.race([request, new Promise(resolve => { timer = setTimeout(resolve, 750); })]);
-        clearTimeout(timer);
-        if (opening !== request) return;
-        opening = null;
-        VW = 'settings';
-        DRAFT = getSet();
-        draftBase = JSON.stringify(DRAFT);
-        draftRev = sharedHere()?.rev ?? null;
-        draftAddress = serverAddress();
-        const opened = DRAFT;
-        const notify = reply => {
-          const notice = reply?.notice || sharedHere()?.notice;
-          if (notice && notice !== shownNotice) { API.toast(notice, 'warn'); shownNotice = notice; }
-          if (reply?.code === 'print_invalid') API.toast(reply.error, 'warn');
-        };
-        notify(result);
-        rr();
-        if (!result) void request.then(reply => {
-          if (DRAFT !== opened || saving || draftAddress !== serverAddress()) return;
-          notify(reply);
-          if (JSON.stringify(DRAFT) !== draftBase) return;
-          DRAFT = getSet();
-          draftBase = JSON.stringify(DRAFT);
-          draftRev = sharedHere()?.rev ?? null;
-          if (JSON.stringify(opened) !== draftBase) rr();
-        });
+      if (a === 'back') {
+        e.stopPropagation();
+        if (DRAFT && JSON.stringify(DRAFT) !== draftBase && !window.confirm('Изменения настроек не сохранены. Выйти без сохранения?')) return;
+        API.back();
         return;
       }
-      if (a === 'back') { if (DRAFT && JSON.stringify(DRAFT) !== draftBase && !window.confirm('Изменения настроек не сохранены. Выйти без сохранения?')) return; VW = 'list'; DRAFT = null; rr(); return; }
       if (a === 'demo') { await printHtml(demoHtml(DRAFT)); return; }
       if (a === 'plans') { PLOPEN = !PLOPEN; rr(); return; }
       if (a === 'demoact') { await printHtml(demoActHtml(DRAFT)); return; }
@@ -659,8 +649,10 @@
             API.toast(reply?.error || 'Не удалось сохранить настройки печати.', 'bad');
             return;
           }
-          if (JSON.stringify(draft) === original) { VW = 'list'; DRAFT = null; }
-          else { draftBase = JSON.stringify(sv); draftRev = sharedHere()?.rev ?? null; }
+          const accepted = reply?.ok && reply.data ? normalize(reply.data) : sv;
+          if (JSON.stringify(draft) === original) DRAFT = accepted;
+          draftBase = JSON.stringify(accepted);
+          draftRev = sharedHere()?.rev ?? null;
           rr();
         } finally { saving = false; }
         return;
@@ -724,7 +716,7 @@
         { name: 'Коронка из диоксида циркония', teeth: ['26'], qty: 1, price: 32000, full: 32000, sum: 30400, disc: 5, prov: 0 }] }] };
     return h;
   }
-  function leave() { VW = 'list'; DRAFT = null; opening = null; }
+  function leave() { DRAFT = null; }
 
-  globalThis.SQNSMZ_PRINT = { getSet, css: CSS, planPrintButtons, bindPrintMenus, render, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
+  globalThis.SQNSMZ_PRINT = { getSet, css: CSS, planPrintButtons, bindPrintMenus, render, renderSettings, openSettings, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
 })();

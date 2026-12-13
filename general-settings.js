@@ -252,9 +252,13 @@
     }
   }
 
-  function render() {
-    return '<div class="dp-h">Общие настройки' + statusHtml() + '</div>' +
-      '<form class="dp-f dp-server" data-server-form><div class="dp-fio">Сервер</div>' +
+  function render(section) {
+    if (section !== 'server') return '<div class="dp-h">Общие настройки' + statusHtml() + '</div>' +
+      '<button class="dp-add dp-general" type="button" data-general-server>Сервер</button>' +
+      (globalThis.SQNSMZ_PRINT ? '<button class="dp-add dp-general" type="button" data-general-print>Печать</button>' : '') +
+      '<div class="dp-b"><button class="dp-no" type="button" data-general-back>Назад</button></div>';
+    return '<div class="dp-h">Сервер' + statusHtml() + '</div>' +
+      '<form class="dp-f dp-server" data-server-form>' +
       labels.map(([key, label]) => '<label class="dp-l" for="sqnsmz-server-' + key + '">' + label + '</label>' +
         '<input id="sqnsmz-server-' + key + '" data-address="' + key + '" type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="255">').join('') +
       '<div class="dp-hint">Можно указать один адрес или оба. Локальный адрес используется первым.</div>' +

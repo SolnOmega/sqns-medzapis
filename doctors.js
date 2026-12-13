@@ -245,7 +245,7 @@
   /* ---------------- всплывающее окно ---------------- */
   const DOCK_LAYOUTS = [['side', 'Боковые кнопки'], ['header', 'Панель в шапке'], ['launcher', 'Кнопка «Помощник»']];
   const dockLayout = (v) => DOCK_LAYOUTS.some(([id]) => id === v) ? v : 'side';
-  const POP = { edit: null };   // edit: null | 'new' | 'unknown' | 'general' | id
+  const POP = { edit: null, general: '' };   // edit: null | 'new' | 'unknown' | 'general' | id
   const CSS = `
   .dpop{position:fixed;right:200px;top:calc(34% - 6px);transition:right .15s;z-index:2147483001;width:340px;max-height:calc(66vh - 16px);overflow:auto;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:16px;
     box-shadow:0 18px 48px rgba(15,23,42,.25);padding:10px;display:none}
@@ -310,7 +310,7 @@
   }
   function renderPop() {
     const general = globalThis.SQNSMZ_GENERAL;
-    if (POP.edit === 'general' && general) return general.render();
+    if (POP.edit === 'general' && general) return general.render(POP.general);
     const l = all(), c = current(), aid = activeId(), pend = lsJ(K.pending, null);
     const sid = cookies().PHPSESSID;
     let h = '<div class="dp-h">Врачи' + (general?.statusHtml || '') + '</div>';
@@ -339,8 +339,20 @@
     on('[data-dnew]', () => { POP.edit = 'new'; API.refresh(); });
     on('[data-dgeneral]', () => {
       POP.edit = 'general';
+      POP.general = '';
+      API.refresh();
+      P.querySelector('[data-general-server]')?.focus();
+    });
+    on('[data-general-server]', () => {
+      POP.general = 'server';
       API.refresh();
       P.querySelector('[data-address]')?.focus();
+    });
+    on('[data-general-print]', () => API.openPrintSettings());
+    on('[data-general-back]', () => {
+      POP.edit = null;
+      API.refresh();
+      P.querySelector('[data-dgeneral]')?.focus();
     });
     on('[data-dcancel]', () => { POP.edit = null; API.refresh(); });
     on('[data-dpcancel]', () => cancelPending());
@@ -358,9 +370,9 @@
     });
     P.querySelectorAll('[data-dname],[data-dpos]').forEach((inp) => inp.addEventListener('keydown', (e) => e.stopPropagation()));
     globalThis.SQNSMZ_GENERAL?.bind(P, () => {
-      POP.edit = null;
+      POP.general = '';
       API.refresh();
-      P.querySelector('[data-dgeneral]')?.focus();
+      P.querySelector('[data-general-server]')?.focus();
     }, () => API.toast('Адреса сохранены', 'ok'));
     P.onclick = (e) => e.stopPropagation();
   }

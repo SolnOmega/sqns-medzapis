@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.11';
+  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.12';
   const serverStatus = () => globalThis.SQNSMZ_GENERAL?.statusHtml || '';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
@@ -782,8 +782,27 @@
     else if (v === 'prep' && PREPV()) VIEW = 'prep';
     else if (v === 'pat' && PATV()) VIEW = 'pat';
     else if (SVCV()) VIEW = v === 'svc' || v === 'diary' ? v : (S.services.length ? 'diary' : 'svc');
-    render(); wrap.classList.add('open'); isOpen = true; }
-  function closePanel() { wrap.classList.remove('open'); isOpen = false; if (VIEW === 'ticket') globalThis.SQNSMZ_TICKET.leave(); }
+    showPanel(); }
+  function showPanel() { render(); wrap.classList.add('open'); isOpen = true; }
+  function closePanel() {
+    wrap.classList.remove('open');
+    isOpen = false;
+    if (VIEW === 'ticket') globalThis.SQNSMZ_TICKET.leave();
+    if (VIEW === 'printSettings') PRINTV()?.leave();
+  }
+  function openPrintSettings() {
+    togglePop(false);
+    VIEW = 'printSettings';
+    PRINTV().openSettings(SVC_API);
+    showPanel();
+  }
+  function backToGeneralSettings() {
+    closePanel();
+    DOCS().POP.edit = 'general';
+    DOCS().POP.general = '';
+    togglePop(true);
+    root.getElementById('dpop').querySelector('[data-general-print]')?.focus();
+  }
 
   /* ---- боковые кнопки: врач, Первичный приём, Услуги, Медзапись, План, Печать ---- */
   const DOCS = () => globalThis.SQNSMZ_DOCTORS || null;
@@ -841,7 +860,7 @@
     const P = root && root.getElementById('dpop'); if (!P || !DOCS()) return;
     P.classList.toggle('show', popOpen);
     if (popOpen) {
-      if (DOCS().POP.edit !== 'general' || !P.querySelector('[data-server-form]')) {
+      if (DOCS().POP.edit !== 'general' || DOCS().POP.general !== 'server' || !P.querySelector('[data-server-form]')) {
         P.innerHTML = DOCS().renderPop(); DOCS().bindPop(P);
       }
       positionDoctorPop();
@@ -1112,11 +1131,16 @@
   function renderPrint(P, ticket = false) {
     if (ticket && globalThis.SQNSMZ_TICKET.isMounted(P)) return;
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
-    const v = ticket ? {body:'',foot:''} : PRINTV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : '🖨️') + '</div><h1>' + (ticket ? 'Талоны<small>следующий визит' : 'Печать<small>документы пациента') + ' · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
-      '<button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
+    const settings = VIEW === 'printSettings';
+    const v = ticket ? {body:'',foot:''} : settings ? PRINTV().renderSettings() : PRINTV().render(SVC_API);
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : '🖨️') + '</div><h1>' +
+      (ticket ? 'Талоны<small>следующий визит' : settings ? 'Настройки печати<small>общие настройки' : 'Печать<small>документы пациента') +
+      ' · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
+      '<button class="x" id="close">×</button></div><div class="body">' + (settings ? '' : alertBar()) + v.body + '</div>' +
+      (v.foot || ticket ? '<div class="ft">' + v.foot + '</div>' : '');
     P.querySelector('#close').onclick = closePanel;
-    if (ticket) globalThis.SQNSMZ_TICKET.mount(P); else PRINTV().bind(P, SVC_API);
+    if (ticket) globalThis.SQNSMZ_TICKET.mount(P);
+    else PRINTV().bind(P, settings ? {...SVC_API,back:backToGeneralSettings} : SVC_API);
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }
   // вкладка «План» (plan.js): план лечения из сценариев «Услуг»
@@ -1613,7 +1637,9 @@
     renderDock();
   }
   function render() {
-    const P = root.getElementById('panel'); const ctx = getCtx();
+    const P = root.getElementById('panel');
+    if (VIEW === 'printSettings') { renderPrint(P); return; }
+    const ctx = getCtx();
     if (VIEW === 'pat' && PATV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); if (PRIMV()) PRIMV().leave(); renderPat(P); return; }
     planTabBack();
     if (!S) buildInitialState();
@@ -1862,7 +1888,7 @@
     CONT_MEM = { visit: null, ids: null, manual: false };
     [PRIMV(), SVCV(), globalThis.SQNSMZ_PLANEXEC].forEach((m) => { if (m && m.reset) { try { m.reset(kind); } catch (e) { console.warn('[Медзапись] сброс', e); } } });
     S = null; PAGE = null;
-    if (isOpen) {
+    if (isOpen && VIEW !== 'printSettings') {
       try { buildInitialState(); if ((VIEW === 'prim' || VIEW === 'fview') && PRIMV()) PRIMV().reload(SVC_API); render(); } catch (e) { console.warn('[Медзапись] перечитать панель', e); }
       if (kind === 'patient' || Date.now() - PAGE_QUIET > 8000) toast(kind === 'patient' ? 'Другой пациент — панель перечитана' : 'Другой визит — панель перечитана', 'warn');
     }
@@ -1904,7 +1930,7 @@
       if (!document.body) return;
       if (host && !document.body.contains(host)) { host = null; }   // страницу перерисовали — монтируем заново
       if (!host) { mount(); console.log('[Медзапись] кнопка добавлена'); }
-      if (!booted && DOCS()) { booted = true; DOCS().boot({ toast: (m, l) => toast(m, l), refresh: () => { renderDock(); renderPopIfOpen(); }, lock: lockTab }); }
+      if (!booted && DOCS()) { booted = true; DOCS().boot({ toast: (m, l) => toast(m, l), refresh: () => { renderDock(); renderPopIfOpen(); }, lock: lockTab, openPrintSettings }); }
       phInit();
       globalThis.SQNSMZ_TICKET?.init(() => openPanel('ticket'), closePanel);
       schedInit();

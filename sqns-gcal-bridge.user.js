@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.6.7
+// @version      1.6.8
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,9 +18,9 @@
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
 // @connect      *
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-server.js?v=1.6.7
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/8c760efc76f14d83f86af5dd3364af2056aeca33/gcal-server.js?v=1.6.8
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.7
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.8
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js
@@ -29,7 +29,7 @@
 
 (function () {
   'use strict';
-  const V = '1.6.7';
+  const V = '1.6.8';
   const server = SQNS_GCAL_SERVER;
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
@@ -166,6 +166,7 @@
       if (m.manual && r.ok && r.state==='approved') { server.manual(false); announce(); }
       return r;
     }
+    if (op === 'clinicalStatus' || op === 'clinicalQueue') return server.clinical(m);
     if (op === 'peekPrint' || op === 'getPrint' || op === 'setPrint') return server.printSettings(m);
     if (op === 'hello') return { ok: true, data: status() };
     if (op === 'settings') { openSettings(); return { ok: true }; }
@@ -204,6 +205,9 @@
   const announce = () => window.postMessage({ sqnsgc: 'ready', ...status() }, location.origin);
   direct.initialize(()=>{ if (!server.active()) announce(); });
   if (server.active()) announce();
+  setInterval(server.resumeClinical,30000);
+  window.addEventListener('online', server.resumeClinical);
+  server.resumeClinical();
 
   /* ---------------- настройки (окно поверх страницы) ---------------- */
   let host = null;

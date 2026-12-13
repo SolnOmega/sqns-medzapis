@@ -39,6 +39,7 @@ const wait=()=>new Promise(r=>setTimeout(r,60));
   await server.clinical(msg);
   await wait();
   assert.equal(writes[1].base,1);
+  assert.equal(writes[1].saved,true);
   msg.items=[
     {patient:'1',block:'plan',object:'2',rows:[{title:'Treatment plan'}]},
     {patient:'1',block:'journal',object:'2',rows:[{title:'Diary'}]},

@@ -427,7 +427,7 @@ const SQNS_GCAL_SERVER = (() => {
             const index=state.pending.findIndex(x=>x.payload.operation===payload.operation);
             if (index<0) return;
             state.pending.splice(index,1);
-            state.known[objectKey]={rev:result.rev||0,hash:conflict?null:hash,session,at:Date.now(),conflict};
+            state.known[objectKey]={rev:result.rev||0,hash:conflict?null:hash,session,at:Date.now(),conflict,saved:payload.saved===true};
             if (conflict) {
               state.rejected ||= {};
               state.rejected[objectKey]=state.pending.filter(x=>x.objectKey===objectKey).at(-1) || item;
@@ -461,13 +461,16 @@ const SQNS_GCAL_SERVER = (() => {
         const hash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(rows)))));
         const previous=state.pending.findLast(x=>x.objectKey===objectKey);
         const known=state.known[objectKey];
-        if ((previous || known)?.hash===hash) continue;
+        const refreshVisit = block==='visit' && saved===true;
+        if ((previous || known)?.hash===hash &&
+            (!refreshVisit || (previous ? previous.payload.saved : known.saved))) continue;
         // A conflict needs a new SQNS card loaded after the rejection. Never rebase an old read.
-        if (known && known.at>=m.opened && (known.conflict || known.session!==m.session || !saved)) {
+        if (known && known.at>=m.opened && known.hash!==hash && (known.conflict || known.session!==m.session || !saved)) {
           conflicts++;
           continue;
         }
-        const payload={op:'clinical',patient,block,object,rows,...(deleted ? {deleted:true} : {}),base:known?.rev||0,
+        const payload={op:'clinical',patient,block,object,rows,...(deleted ? {deleted:true} : {}),
+          ...(refreshVisit ? {saved:true} : {}),base:known?.rev||0,
           operation:hex(crypto.getRandomValues(new Uint8Array(16)))};
         state.pending.push({payload,objectKey,hash,session:m.session});
       }

@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.16';
+  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.17';
   const serverStatus = () => globalThis.SQNSMZ_GENERAL?.statusHtml || '';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
@@ -1656,52 +1656,96 @@
     }
     return {items,skipped};
   }
+  const visitIdentity = visit => clinicalId(visit?.id ?? visit?.visitID);
+  function savedVisitIdentity(ch, before, selected, existing, after, patient) {
+    if (clinicalId(before.vis)) return before.vis;
+    if (before.vis !== 'new') return null;
+    const belongs = visit => !ownerId(visit) || ownerId(visit) === patient;
+    const assigned = [before.form, selected].filter(belongs).map(visitIdentity).filter(Boolean);
+    const fromOriginal = [...new Set(assigned)].filter(id => !existing.has(id));
+    if (fromOriginal.length === 1) return fromOriginal[0];
+    const current = ch.selectedVisit;
+    const id = visitIdentity(current);
+    if (!id || existing.has(id) || !belongs(current) || (after.vis && after.vis !== id)) return null;
+    // SQNS can rebuild both the editor and selected item when assigning the database ID.
+    const added = ch.caseHistory.visits.filter(v => visitIdentity(v) && !existing.has(visitIdentity(v)));
+    return added.length === 1 && visitIdentity(added[0]) === id && belongs(added[0]) ? id : null;
+  }
   function observeSave(ch) {
     if (clinicalHooks.has(ch) || typeof ch.saveAll!=='function') return;
     const original=ch.saveAll;
     ch.saveAll=function(...args) {
       const c=clinicalCard, success=args[1];
       try {
-        if (c?.ch===ch && cardStillOpen(c)) {
-          const before=pageKey(), selected=ch.selectedVisit;
-          const captured=before.form && visitSnapshot(c,{...before.form,id:before.form.id||1},true);
+        const before=c?.ch===ch && cardStillOpen(c) ? pageKey() : null;
+        if (before?.form && before.vis && (!before.clV || before.clV===c.patient)) {
+          const selected=ch.selectedVisit;
+          const captured=visitSnapshot(c,{...before.form,id:before.form.id||1},true);
           const diaries=c.journals && journalItemsOf(c,before.form);
-          const linked = c.plans && visitPlans(before.form, selected,
-            c.history.visits.find(v => clinicalId(v.id ?? v.visitID) === before.vis));
+          const existing=before.vis==='new' ?
+            new Set([...c.history.visits,selected].map(visitIdentity).filter(Boolean)) : null;
+          const previous=c.history.visits.find(v => visitIdentity(v) === before.vis);
+          const linked = c.plans && visitPlans(before.form, selected, previous);
           if (linked) for (const id of c.visitPlans.get(before.vis) || []) linked.add(id);
+          let handled = false;
+          function publish() {
+            if (handled || !cardStillOpen(c)) return true;
+            const after=pageKey(), id=savedVisitIdentity(ch,before,selected,existing,after,c.patient);
+            if (!id) return false;
+            handled = true;
+            const selectedAfter=visitIdentity(ch.selectedVisit)===id ? ch.selectedVisit : null;
+            const formAfter=after.vis===id ? after.form : null;
+            const history=c.history.visits.find(v => visitIdentity(v) === id);
+            const saved=selectedAfter || history;
+            const detached=history && history!==previous && history!==formAfter ? history : null;
+            const items=[];
+            if (captured) {
+              const current=visitSnapshot(c,formAfter || saved,true);
+              const shape=x=>JSON.stringify(x.rows.map(({rowId,...row})=>row));
+              items.push(current && shape(current)===shape(captured) ? current : {...captured,object:id});
+            } else if (detached && !detached.visitItems?.some(row => formAfter?.visitItems?.includes(row))) {
+              const visit=visitSnapshot(c,detached,true);
+              if (visit) items.push(visit);
+            }
+            if (c.journals) try {
+              const read=journalItemsOf(c,formAfter || saved);
+              // Prefer IDs assigned by SQNS when it returns the same content. The successful
+              // save confirms the submitted snapshot even if SQNS replaces the editor.
+              let confirmed = null;
+              if (diaries) confirmed=sameJournals(diaries,read) ? read : diaries.length ? diaries : null;
+              else if (detached && !detached.journals?.some(j=>formAfter?.journals?.some(
+                current=>j===current || j?.journalItems===current?.journalItems))) {
+                const historyJournals=journalItemsOf(c,detached);
+                if (historyJournals?.length) confirmed=historyJournals;
+              }
+              const diary=journalSnapshot(c,{...saved,...formAfter,id},confirmed,true);
+              if (diary) items.push(diary);
+            } catch {}
+            if (linked) {
+              const updated = visitPlans(formAfter, saved);
+              c.visitPlans.set(id, updated);
+              for (const plan of new Set([...linked, ...updated]))
+                readClinicalPlan(c, plan, true, true).catch(()=>{});
+            }
+            for (const item of items) c.confirmed.add(clinicalKey(item));
+            submitClinical(c,items).catch(()=>{
+              for (const item of items) {
+                c.sent.delete(clinicalKey(item));
+                c.confirmed.delete(clinicalKey(item));
+              }
+            });
+            return true;
+          }
           args[1]=function(...values) {
             try {
-              if ((captured || diaries || linked) && cardStillOpen(c)) {
-                const after=pageKey(), id=clinicalId(after.vis);
-                if (id && (before.vis===id || (before.vis==='new' && (selected===ch.selectedVisit || before.form===after.form))) &&
-                    String(ch.selectedVisit?.id)===id && after.clV===c.patient) {
-                  const confirmed=visitSnapshot(c,after.form,true);
-                  const shape=x=>JSON.stringify(x.rows.map(({rowId,...row})=>row));
-                  const items=[];
-                  if (captured && confirmed && shape(confirmed)===shape(captured)) items.push(confirmed);
-                  if (diaries) {
-                    const read=journalItemsOf(c,after.form);
-                    if (sameJournals(diaries,read)) {
-                      const diary=journalSnapshot(c,{...ch.selectedVisit,...after.form,id},read,true);
-                      if (diary) {
-                        c.confirmed.add(clinicalKey(diary));
-                        items.push(diary);
-                      }
-                    }
+              if (!publish()) {
+                // In some versions the new selection is assigned in the next digest.
+                (async()=>{
+                  for (const ms of [100, 250, 500, 1000]) {
+                    await sleep(ms);
+                    if (publish()) break;
                   }
-                  if (linked) {
-                    const updated = visitPlans(after.form, ch.selectedVisit);
-                    c.visitPlans.set(id, updated);
-                    for (const plan of new Set([...linked, ...updated]))
-                      readClinicalPlan(c, plan, true, true).catch(()=>{});
-                  }
-                  submitClinical(c,items).catch(()=>{
-                    for (const item of items) {
-                      c.sent.delete(clinicalKey(item));
-                      c.confirmed.delete(clinicalKey(item));
-                    }
-                  });
-                }
+                })().catch(()=>{});
               }
             } catch {}
             if (typeof success==='function') return success.apply(this,values);

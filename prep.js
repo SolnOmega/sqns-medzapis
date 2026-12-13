@@ -254,6 +254,8 @@
     try {
       const tab = tabScope(); if (!tab) throw new Error('Откройте карточку пациента');
       const mk = opt.mark || MARK, isMem = mk === MEMK;
+      const sync = isMem ? null : opt.transfer ? (opt.transfer.sync ||= globalThis.SQNSMZ_PLAN_CLINICAL?.prepSave()) :
+        globalThis.SQNSMZ_PLAN_CLINICAL?.prepSave();
       // подготовка — где она уже есть; память и подготовка с нуля — в служебном плане (новый — только если его нет)
       const cur0 = isMem ? null : latest(tab);
       let plan = opt.plan || (cur0 && cur0.plan) || null;
@@ -282,12 +284,21 @@
       if (fs.$emit) fs.$emit('formSetChanged', true);
       applyRoot(fs);
       const key = (tab.selectedTreatmentPlan || {}).__id__;
+      const marker = prepAt(f.comment, MARK);
+      const expected = marker ? f.comment.slice(marker.i + MARK.length, marker.j) : null;
       await savePlan(fs);
       const f2 = getF(formScope() || fs) || f;
       // список планов SQNS может обновиться не сразу — поправляем свою копию
       const t2 = tabScope() || tab, id = f2.id;
       const p = visiblePlans(t2).find((x) => x.id === id) || visiblePlans(t2).find((x) => x.__id__ === key);
       if (p) { p.comment = f2.comment; p.title = f2.title; if (!p.id) p.id = id; }
+      if (sync) {
+        const samePlan = f2 === f || (key != null && t2.selectedTreatmentPlan?.__id__ === key) || p?.id === id;
+        const saved = {id:plan?.id || (samePlan ? id : null), expected};
+        if (!opt.transfer) sync([saved]);
+        else if (!opt.transfer.target) opt.transfer.target = saved;
+        else sync([opt.transfer.target, saved]);
+      }
       return R;
     } finally { BUSYW = false; }
   }
@@ -680,8 +691,9 @@
         // куда: план лечения, из которого пришли; иначе — где подготовка уже есть; иначе — новый служебный план
         const fromSys = PP.fromSys;
         run(API, async () => {
-          await write((R) => { if (R.closed) archiveR(R); if (R.moved) { delete R.moved; R.items = []; R.note = ''; R.made = null; } mergeEdit(R, D, B); }, { allowSwitch: true, plan: tg, sys: true });
-          if (fromSys && tg) await write((R) => { R.moved = tg.id; }, { allowSwitch: true, plan: fromSys });   // служебный план больше не показывается
+          const transfer = fromSys && tg ? {} : null;
+          await write((R) => { if (R.closed) archiveR(R); if (R.moved) { delete R.moved; R.items = []; R.note = ''; R.made = null; } mergeEdit(R, D, B); }, { allowSwitch: true, plan: tg, sys: true, transfer });
+          if (fromSys && tg) await write((R) => { R.moved = tg.id; }, { allowSwitch: true, plan: fromSys, transfer });   // служебный план больше не показывается
           PP.mode = 'view'; PP.draft = null; PP.target = null; PP.fromPlan = 0; PP.fromSys = null;
         }, 'План подготовки сохранён в SQNS');
         return;
@@ -905,6 +917,6 @@
     return out;
   }
 
-  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, patientCount, planCount, progress, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, itemsFor, mem, memSet, memPending, memAutoFlush, unfinished, sysPlan: () => { const t = tabQuick() || tabScope(); return t ? sysPlan(t) : null; }, todayIso, isoOf, prepOf: (p) => { const R = PCget(p); return R && !R.closed ? R : null; },
+  globalThis.SQNSMZ_PREP = { css: CSS, render, bind, leave, strip, where, count, patientCount, planCount, progress, matches, mark, unmark, goto, isPrep, isSys, MARK, KINDS, newFromLines, openDraft, itemsFor, mem, memSet, memPending, memAutoFlush, unfinished, writing: () => BUSYW, parsePrep: PCget, sysPlan: () => { const t = tabQuick() || tabScope(); return t ? sysPlan(t) : null; }, todayIso, isoOf, prepOf: (p) => { const R = PCget(p); return R && !R.closed ? R : null; },
     _test: { svcKind, flagsOf, mpend, parse, latest: () => { const t = tabScope(); return t && latest(t); }, state: () => PP, reset: () => { PP = null; }, mergeEdit, pend, write } };
 })();

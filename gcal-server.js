@@ -87,7 +87,7 @@ const SQNS_GCAL_SERVER = (() => {
       if (!r.ok) return r.code==='invalid' ? error('upgrade','Обновите сервер.') : r;
       if (r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
       if ((clinicalBlock && !r.clinicalVisits) || (clinicalBlock === 'journal' && !r.clinicalJournals) ||
-          (clinicalBlock === 'plan' && !r.clinicalPlans)) return error('upgrade','Обновите сервер.');
+          (clinicalBlock === 'plan' && !r.clinicalPlans) || (clinicalBlock === 'prep' && !r.clinicalPrep)) return error('upgrade','Обновите сервер.');
       if (!printing) return endpoint;
       if (!r.printSettings) return error('upgrade','Обновите сервер для обмена настройками печати.');
       const print = url+'/api/server/v1/print';
@@ -396,6 +396,7 @@ const SQNS_GCAL_SERVER = (() => {
       }
     };
   }
+  const clinicalHash = async rows => hex(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(rows)))));
   const lock = (link,fn) => navigator.locks.request(ns+':clinical:'+link.instance,fn);
   let draining = false;
   async function drain() {
@@ -411,8 +412,12 @@ const SQNS_GCAL_SERVER = (() => {
           const item = await lock(link,async () => (await storage.read()).pending.find(
             x=>!unsupported.has(x.payload.block)));
           if (!item) break;
-          const {payload,objectKey,hash,session} = item;
-          let result = await send(link,payload);
+          const {payload,objectKey,hash,session,dependency} = item;
+          const ready = !dependency || await lock(link,async () => {
+            const {known} = await storage.read();
+            return !known[dependency.key]?.conflict && known[dependency.key]?.hash === dependency.hash;
+          });
+          let result = ready ? await send(link,payload) : {code:'clinical_conflict'};
           if (result.code==='offline' && link.local && link.external && link.local!==link.external &&
               clinicalLink()?.secret===link.secret) result=await send(link,payload,false,true);
           if (clinicalLink()?.secret !== link.secret) break;
@@ -427,7 +432,8 @@ const SQNS_GCAL_SERVER = (() => {
             const index=state.pending.findIndex(x=>x.payload.operation===payload.operation);
             if (index<0) return;
             state.pending.splice(index,1);
-            state.known[objectKey]={rev:result.rev||0,hash:conflict?null:hash,session,at:Date.now(),conflict,saved:payload.saved===true};
+            state.known[objectKey]={rev:result.rev ?? state.known[objectKey]?.rev ?? 0,
+              hash:conflict?null:hash,session,at:Date.now(),conflict,saved:payload.saved===true};
             if (conflict) {
               state.rejected ||= {};
               state.rejected[objectKey]=state.pending.filter(x=>x.objectKey===objectKey).at(-1) || item;
@@ -449,21 +455,31 @@ const SQNS_GCAL_SERVER = (() => {
   async function clinical(m) {
     const link = clinicalLink();
     if (!link || !navigator.locks) return {ok:false};
-    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance,journals:true,plans:true};
+    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance,journals:true,plans:true,prep:true};
     if (m.instance!==link.instance || !Array.isArray(m.items) || m.items.length>50) return {ok:false};
     const storage=await vault(link);
     const result=await lock(link,async () => {
       if (clinicalLink()?.secret!==link.secret) return {ok:false};
       const state=await storage.read();
       let conflicts=0;
-      for (const {patient,block,object,rows,saved,deleted} of m.items) {
+      const accepted = new Map();
+      for (const {patient,block,object,rows,saved,deleted,requires} of m.items) {
         const objectKey=JSON.stringify([patient,block,object]);
-        const hash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(rows)))));
+        const hash=await clinicalHash(rows);
+        const dependencyKey=requires && JSON.stringify([patient,block,requires]);
+        const dependency=dependencyKey && {key:dependencyKey,hash:accepted.get(dependencyKey)};
         const previous=state.pending.findLast(x=>x.objectKey===objectKey);
         const known=state.known[objectKey];
         const refreshVisit = block==='visit' && saved===true;
         if ((previous || known)?.hash===hash &&
-            (!refreshVisit || (previous ? previous.payload.saved : known.saved))) continue;
+            (!refreshVisit || (previous ? previous.payload.saved : known.saved))) {
+          accepted.set(objectKey,hash);
+          continue;
+        }
+        if (dependency && (block!=='prep' || !dependency.hash)) {
+          conflicts++;
+          continue;
+        }
         // A conflict needs a new SQNS card loaded after the rejection. Never rebase an old read.
         if (known && known.at>=m.opened && known.hash!==hash && (known.conflict || known.session!==m.session || !saved)) {
           conflicts++;
@@ -472,7 +488,8 @@ const SQNS_GCAL_SERVER = (() => {
         const payload={op:'clinical',patient,block,object,rows,...(deleted ? {deleted:true} : {}),
           ...(refreshVisit ? {saved:true} : {}),base:known?.rev||0,
           operation:hex(crypto.getRandomValues(new Uint8Array(16)))};
-        state.pending.push({payload,objectKey,hash,session:m.session});
+        state.pending.push({payload,objectKey,hash,session:m.session,...(dependency ? {dependency} : {})});
+        accepted.set(objectKey,hash);
       }
       await storage.save(state);
       return {ok:true,conflicts,pending:state.pending.length};

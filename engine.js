@@ -1558,7 +1558,7 @@
     let conflicts=0;
     for (let i=0;i<items.length;i+=40) {
       const slice = items.slice(i,i+40);
-      const plansOnly = slice.every(item=>item.block==='plan');
+      const plansOnly = slice.every(item=>item.block==='plan' || item.block==='prep');
       if (!cardStillOpen(c,plansOnly)) throw Error();
       const batch=slice.filter(item=>item.saved || !c.confirmed.has(clinicalKey(item)));
       if (!batch.length) continue;
@@ -1587,21 +1587,106 @@
       return {conflicts:await submitClinical(c,[item])};
     })();
   }
+  const prepModule = () => globalThis.SQNSMZ_PREP;
+  function prepMarker(plan) {
+    const prep = prepModule(), comment = String(plan.comment ?? '');
+    const start = comment.indexOf(prep.MARK);
+    return start < 0 ? null : comment.slice(start + prep.MARK.length).split('\n', 1)[0].trim();
+  }
+  async function readClinicalPrep(c, readings, saved = false) {
+    if (!c?.prep || !cardStillOpen(c,true) || !prepModule()?.parsePrep) return null;
+    const entries = readings.map(({id, expected}) => ({id:clinicalId(id), expected}));
+    if (entries.some(x=>!x.id) || new Set(entries.map(x=>x.id)).size !== entries.length) return null;
+    const sq = planTools(), generations = new Map(), collected = new Map();
+    function register(id) {
+      const generation = (c.prepReads.get(id) || 0) + 1;
+      generations.set(id,generation);
+      c.prepReads.set(id,generation);
+    }
+    function stillOpen() {
+      return cardStillOpen(c,true) && [...generations].every(([id,generation])=>c.prepReads.get(id)===generation);
+    }
+    for (const {id} of entries) register(id);
+    async function read({id,expected}) {
+      const result = await sq.readPlanJson(id, json => {
+        const plan = sq.clinicalPlanModel(json,id,c.patient,candidate => sq.clinicalPlanDeleted(candidate) ||
+          Object.hasOwn(candidate,'title') && (candidate.comment === null || typeof candidate.comment === 'string'));
+        if (!plan) return null;
+        const removed = sq.clinicalPlanDeleted(plan), marker = removed ? null : prepMarker(plan);
+        const recipe = marker === null ? null : prepModule().parsePrep(plan);
+        if ((marker !== null && !recipe) || (expected !== undefined && marker !== (expected?.trim() ?? null))) return null;
+        const moved = recipe?.moved == null ? null : clinicalId(recipe.moved);
+        if (recipe?.moved != null && (!moved || moved===id)) return null;
+        const rows = recipe ? [{title:prepModule().isSys(plan) ? '' : String(plan.title ?? ''),
+          system:prepModule().isSys(plan),active:!!+plan.applied,recipe}] : [];
+        return {id,moved,item:{patient:c.patient,block:'prep',object:id,rows,saved}};
+      },stillOpen,findWid());
+      if (!result || !stillOpen() || new TextEncoder().encode(JSON.stringify(result.item.rows)).length > 300000) return null;
+      collected.set(id,result);
+      return result;
+    }
+    for (const entry of entries) if (!await read(entry)) return null;
+    // Manual recovery may encounter an older transfer chain. Read the other
+    // carrier before publishing the moved record, even when it is on another plan.
+    for (const {moved} of collected.values()) {
+      if (!moved || collected.has(moved)) continue;
+      if (collected.size >= 40) return null;
+      register(moved);
+      if (!await read({id:moved})) return null;
+    }
+    const items = [], visiting = new Set(), ordered = new Set();
+    function append(id) {
+      if (ordered.has(id)) return true;
+      if (visiting.has(id)) return false;
+      visiting.add(id);
+      const {item,moved} = collected.get(id);
+      if (moved && !append(moved)) return false;
+      if (moved) item.requires = moved;
+      ordered.add(id);
+      items.push(item);
+      return true;
+    }
+    for (const id of collected.keys()) if (!append(id)) return null;
+    if (!stillOpen()) return null;
+    return {conflicts:await submitClinical(c,items)};
+  }
+  function capturePrepSave() {
+    const c = clinicalCard;
+    if (!c?.prep || !cardStillOpen(c,true)) return null;
+    return entries => {
+      const attempt = {};
+      for (const {id} of entries) c.prepSaves.set(clinicalId(id),attempt);
+      void (async () => {
+        if (await readClinicalPrep(c,entries,true) || !cardStillOpen(c,true)) return;
+        // SQNS can return from save before its read endpoint reflects the write.
+        await sleep(900);
+        if (entries.every(({id})=>c.prepSaves.get(clinicalId(id))===attempt))
+          await readClinicalPrep(c,entries,true);
+      })().catch(()=>{});
+    };
+  }
   function observePlanSave(fs) {
     if (!fs || planSaveHooks.has(fs) || typeof fs.save !== 'function') return;
     const original = fs.save;
     fs.save = function(...args) {
       const c = clinicalCard, sq = planTools();
-      let savedId, expected, confirmed = false;
+      let savedId, expected, expectedPrep, syncPrep, treatment, confirmed = false;
       try {
         const tab = sq?.tabScope(), form = sq?.getF(fs), selected = tab?.selectedTreatmentPlan;
         if (form && c?.plans && cardStillOpen(c,true) && clinicalId(sq.clientOf(tab)) === c.patient &&
-            (!ownerId(form) || ownerId(form) === c.patient) && !globalThis.SQNSMZ_PREP?.isSys(form)) {
+            (!ownerId(form) || ownerId(form) === c.patient)) {
           const id = clinicalId(form.id), success = args[1];
           const attempt = {};
           planSaveAttempts.set(fs, attempt);
           if (id) c.planReads.set(id, (c.planReads.get(id) || 0) + 1);
-          expected = sq.clinicalPlanSignature(form);
+          treatment = !prepModule()?.isSys(form);
+          if (treatment) expected = sq.clinicalPlanSignature(form);
+          const prep = prepModule();
+          if (c.prep && prep?.parsePrep && !prep.writing() &&
+              (prepMarker(form) !== null || (selected && prepMarker(selected) !== null) || c.sent.has('prep:'+id))) {
+            expectedPrep = prepMarker(form);
+            syncPrep = capturePrepSave();
+          }
           savedId = () => {
             if (planSaveAttempts.get(fs) !== attempt || !cardStillOpen(c,true)) return null;
             const current = sq.tabScope();
@@ -1619,7 +1704,8 @@
                 const actual = savedId();
                 if (actual) {
                   confirmed = true;
-                  readClinicalPlan(c, actual, true, true).catch(()=>{});
+                  if (treatment) readClinicalPlan(c, actual, true, true).catch(()=>{});
+                  syncPrep?.([{id:actual,expected:expectedPrep}]);
                   return true;
                 }
               } catch {}
@@ -1635,14 +1721,15 @@
         if (confirmed) return;
         try {
           const id = savedId();
-          if (id) readClinicalPlan(c, id, true, true, expected).catch(()=>{});
+          if (id && treatment) readClinicalPlan(c, id, true, true, expected).catch(()=>{});
+          if (id) syncPrep?.([{id,expected:expectedPrep}]);
         } catch {}
       }, 1800);
       return result;
     };
     planSaveHooks.add(fs);
   }
-  globalThis.SQNSMZ_PLAN_CLINICAL = {observe:observePlanSave};
+  globalThis.SQNSMZ_PLAN_CLINICAL = {observe:observePlanSave,prepSave:capturePrepSave};
   function scanOpenedPlan(c) {
     const sq = planTools(), tab = sq?.tabScope(), fs = sq?.formScope();
     if (!fs || clinicalId(sq.clientOf(tab)) !== c.patient) return;
@@ -1652,6 +1739,20 @@
         c.openedPlan === form || clinicalBusy || globalThis.SQNSMZ_PREP?.isSys(form)) return;
     c.openedPlan = form;
     readClinicalPlan(c, id, false).catch(()=>{});
+  }
+  function scanOpenedPrep(c) {
+    const sq = planTools(), prep = prepModule(), tab = sq?.tabScope();
+    if (!prep?.parsePrep || prep.writing() || clinicalBusy || c.scanningPrep ||
+        clinicalId(sq?.clientOf(tab)) !== c.patient) return;
+    const scope = sq.formScope(), form = scope && sq.getF(scope);
+    const selected = clinicalId(form?.id) === clinicalId(tab.selectedTreatmentPlan?.id) ? form : null;
+    const plan = [selected,...(tab.treatmentPlans || [])].find(p => {
+      const id = clinicalId(p?.id);
+      return id && p.visible !== false && p.visible !== 0 && !c.prepReads.has(id) && prepMarker(p) !== null;
+    });
+    if (!plan) return;
+    c.scanningPrep = true;
+    readClinicalPrep(c,[{id:plan.id}]).catch(()=>{}).finally(()=>{ c.scanningPrep = false; });
   }
   async function collectPlans(c) {
     const sq = planTools();
@@ -1676,15 +1777,18 @@
       }
       if (!cardStillOpen(c,true) || !listed(tab))
         return {count,skipped:null,conflicts};
-      const plans = tab.treatmentPlans.filter(p => clinicalId(p?.id) && !globalThis.SQNSMZ_PREP?.isSys(p) &&
+      const plans = tab.treatmentPlans.filter(p => clinicalId(p?.id) &&
         (p.visible !== false && p.visible !== 0 || p.deleted || p.isDeleted));
       for (const p of plans) {
         if (!cardStillOpen(c,true) || clinicalId(sq.clientOf(sq.tabScope())) !== c.patient ||
             (switched && !onPlanTab())) break;
         // Read the same details SQNS fetches on expansion, without replacing the selected form.
-        const result = await readClinicalPlan(c, clinicalId(p.id), false, true);
-        if (!result) skipped++;
-        else { count++; conflicts += result.conflicts; }
+        const id = clinicalId(p.id), treatment = !prepModule()?.isSys(p);
+        const result = treatment ? await readClinicalPlan(c,id,false,true) : null;
+        const prep = c.prep ? await readClinicalPrep(c,[{id}]) : null;
+        if ((treatment && !result) || (c.prep && !prep)) skipped++;
+        if (result) count++;
+        conflicts += (result?.conflicts || 0) + (prep?.conflicts || 0);
       }
       return {count,skipped,conflicts};
     } finally {
@@ -1887,7 +1991,7 @@
       }
       const plans = manual && c.plans ? await collectPlans(c) : null;
       return {conflicts:conflicts+(plans?.conflicts || 0),skipped,plans,complete:!ch || ch.pageEnd===true,
-        count:new Set([...c.sent].filter(key=>!key.startsWith('plan:')).map(key=>key.split(':')[1])).size};
+        count:new Set([...c.sent].filter(key=>key.startsWith('visit:') || key.startsWith('journal:')).map(key=>key.split(':')[1])).size};
     } finally { clinicalBusy=false; refreshClinicalButtons(); }
   }
   let clinicalChecking=false;
@@ -1910,12 +2014,14 @@
         if (!clinicalOpened.has(anchor)) clinicalOpened.set(anchor, Date.now());
         clinicalCard={ch,patient,history:ch?.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
           instance:clinicalInstance,session:crypto.randomUUID(),opened:clinicalOpened.get(anchor), plans:status.plans===true,
-          journals:status.journals===true,sent:new Set(),confirmed:new Set(),planReads:new Map(),visitPlans:new Map(),journalSaves:new Map()};
+          journals:status.journals===true,sent:new Set(),confirmed:new Set(),planReads:new Map(),prepReads:new Map(),prepSaves:new Map(),visitPlans:new Map(),journalSaves:new Map()};
         if (ch) observeSave(ch);
       }
       clinicalCard.journals=status.journals===true;
       clinicalCard.plans=status.plans===true;
+      clinicalCard.prep=status.prep===true;
       if (clinicalCard.plans) scanOpenedPlan(clinicalCard);
+      if (clinicalCard.prep) scanOpenedPrep(clinicalCard);
       if (ch && (clinicalCard.journals || clinicalCard.history.visits.length!==clinicalCard.scanned ||
           clinicalCard.last!==clinicalCard.ch.selectedVisit)) {
         const c=clinicalCard, length=c.history.visits.length, last=c.ch.selectedVisit;

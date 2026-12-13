@@ -5,7 +5,7 @@ const values = new Map(), writes=[];
 const link = {instance:'a'.repeat(32),secret:'b'.repeat(64),state:'approved',local:'https://local',external:'https://external'};
 const origin='https://test.sqns.ru';
 values.set('personal-v1:'+origin,link);
-let offline=true, clinicalJournals=false, clinicalPlans=false;
+let offline=true, clinicalJournals=false, clinicalPlans=false, clinicalPrep=false, conflictObject=null;
 const context = {location:{origin},document:{addEventListener(){}},window:{postMessage(){}},
   crypto,TextEncoder,TextDecoder,URL,AbortSignal,localStorage:{getItem:()=>JSON.stringify(link)},
   GM_getValue:(k,d)=>values.get(k)??d, GM_setValue:(k,v)=>values.set(k,v),
@@ -15,7 +15,9 @@ const context = {location:{origin},document:{addEventListener(){}},window:{postM
     if (offline || url.startsWith(link.local)) throw Error();
     const m=JSON.parse(params.body);
     if(m.op==='clinical') writes.push(m);
-    return {status:200,json:async()=>({ok:true,service:'sqns-personal',instance:link.instance,scriptCalendar:true,clinicalVisits:true,clinicalJournals,clinicalPlans,
+    if(m.op==='clinical' && m.object===conflictObject)
+      return {status:200,json:async()=>({ok:false,code:'clinical_conflict',rev:9})};
+    return {status:200,json:async()=>({ok:true,service:'sqns-personal',instance:link.instance,scriptCalendar:true,clinicalVisits:true,clinicalJournals,clinicalPlans,clinicalPrep,
       state:'approved',bearer:'test',operation:m.operation,rev:writes.length})};
   }};
 const server=vm.runInNewContext(fs.readFileSync('gcal-server.js','utf8')+'\nSQNS_GCAL_SERVER',context);
@@ -63,6 +65,23 @@ const wait=()=>new Promise(r=>setTimeout(r,60));
   await wait();
   assert.equal(writes[5].base,5);
   assert.equal(writes[5].deleted,true);
+  const move = (from, to) => [
+    {patient:'1',block:'prep',object:to,rows:[{recipe:{items:[]}}]},
+    {patient:'1',block:'prep',object:from,requires:to,rows:[{recipe:{items:[],moved:to}}]}
+  ];
+  msg.items=move('41','42');
+  await server.clinical(msg);
+  await wait();
+  assert.equal(writes.length,6);
+  clinicalPrep=true;
+  server.resumeClinical();
+  await wait();
+  assert.deepEqual(writes.slice(6).map(item=>item.object),['42','41']);
+  conflictObject='44';
+  msg.items=move('43','44');
+  await server.clinical(msg);
+  await wait();
+  assert.deepEqual(writes.slice(8).map(item=>item.object),['44']);
   values.get('personal-v1:'+origin).state='revoked';
   assert.equal((await server.clinical(msg)).ok,false);
   console.log('clinical outbox OK');

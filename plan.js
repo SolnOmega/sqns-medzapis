@@ -509,23 +509,32 @@
     if (changed) applyRoot(formScope() || tabScope());
     return true;
   }
-  function clinicalPlanIn(value, id, patient, depth = 0) {
+  function clinicalPlanModel(value, id, patient, accept, depth = 0) {
     if (!value || typeof value !== 'object' || depth > 7) return null;
-    if (String(value.id) === id && String(value.clientInfoID ?? value.clientInfo?.id ?? value.clientID) === patient) {
-      if (value.deleted === true || value.deleted === 1 || value.isDeleted === true || value.isDeleted === 1) return [];
-      const items = value.treatmentPlanItems, stages = value.treatmentPlanStages;
-      const flat = stages == null && Array.isArray(items) && items.length && items.every(row => row?.stageID == null);
-      if (Array.isArray(items) && (Array.isArray(stages) || flat) &&
-          Object.hasOwn(value, 'comment') && Object.hasOwn(value, 'title')) return clinicalPlanRows(value, id);
-    }
+    if (String(value.id) === id && String(value.clientInfoID ?? value.clientInfo?.id ?? value.clientID) === patient &&
+        accept(value)) return value;
     for (const child of Object.values(value)) {
-      const rows = clinicalPlanIn(child, id, patient, depth + 1);
-      if (rows) return rows;
+      const match = clinicalPlanModel(child, id, patient, accept, depth + 1);
+      if (match) return match;
     }
     return null;
   }
+  const clinicalPlanDeleted = value => [true, 1, '1'].includes(value.deleted) || [true, 1, '1'].includes(value.isDeleted);
+  function clinicalPlanIn(value, id, patient) {
+    const plan = clinicalPlanModel(value, id, patient, candidate => {
+      if (clinicalPlanDeleted(candidate)) return true;
+      const items = candidate.treatmentPlanItems, stages = candidate.treatmentPlanStages;
+      const flat = stages == null && Array.isArray(items) && items.length && items.every(row => row?.stageID == null);
+      return Array.isArray(items) && (Array.isArray(stages) || flat) &&
+        Object.hasOwn(candidate, 'comment') && Object.hasOwn(candidate, 'title');
+    });
+    if (!plan) return null;
+    return clinicalPlanDeleted(plan) ? [] : clinicalPlanRows(plan, id);
+  }
+
   const databaseId = value => /^[1-9]\d{0,13}$/.test(String(value)) ? String(value) : null;
   const numberText = value => String(value ?? '').match(/^-?\d{1,12}(?:\.\d{1,6})?$/)?.[0] ?? null;
+  const technicalPrepService = row => /(?:^|\s)Телемедицинская консультация\s*$/i.test(String(row?.name || '').trim());
   function clinicalPlanRows(f, id) {
     if (globalThis.SQNSMZ_PREP?.isSys(f) || String(f.comment || '').includes('[sqnsmz-mem:v1]')) return null;
     const {user, recipe: parsed} = splitComment(f.comment);
@@ -538,6 +547,7 @@
     const items = [];
     for (const row of f.treatmentPlanItems) {
       if (!row) return null;
+      if (technicalPrepService(row)) continue;
       const rowId = databaseId(row.id);
       if (!rowId || !row.name || (row.treatmentPlanID != null && databaseId(row.treatmentPlanID) !== id)) return null;
       items.push({id:rowId, stageId:databaseId(row.stageID), serviceId:databaseId(row.serviceID),
@@ -556,7 +566,7 @@
   // Stable database IDs and performance totals are assigned by SQNS.
   function clinicalPlanSignature(f) {
     const stages = sqStages(f);
-    const lines = (f.treatmentPlanItems || []).map(row => {
+    const lines = (f.treatmentPlanItems || []).filter(row=>!technicalPrepService(row)).map(row => {
       const stage = row.stageId ?? row.stageID;
       const index = stages.findIndex(x => stage != null && String(x.id) === String(stage));
       const service = row.serviceId ?? row.serviceID;
@@ -921,6 +931,6 @@
   function leave() { E.leave(); }
 
   // для печати (print.js): план и карточка пациента на странице
-  const sq = { freshProv, readPlanJson, clinicalPlanIn, clinicalPlanSignature, clinicalSavedSignature, clientOf, tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, joinComment, cutPrep, fpItems, perTooth, isSvc, planFormulas, addPlanItem, savePlan, showPlanTab };
+  const sq = { freshProv, readPlanJson, clinicalPlanIn, clinicalPlanModel, clinicalPlanDeleted, clinicalPlanSignature, clinicalSavedSignature, clientOf, tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, joinComment, cutPrep, fpItems, perTooth, isSvc, planFormulas, addPlanItem, savePlan, showPlanTab };
   globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, beginDraft, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, perTooth, provOf, MARK, reset: () => { PS = null; ACT = null; } } };
 })();

@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.17';
+  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.18';
   const serverStatus = () => globalThis.SQNSMZ_GENERAL?.statusHtml || '';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
@@ -85,7 +85,7 @@
                set: (k, v) => { try { localStorage.setItem('sqnsmz.' + k, JSON.stringify(v)); } catch (e) {} } };
 
   let S = null;          // состояние: blocks, position, duration, mode, edits, tab
-  let undoSnap = null;
+  let undoSnap = null, diarySaving = false;
   let uid = 1;
 
   function defaultParams(tpl) {
@@ -430,8 +430,9 @@
 
   function snapshot(ctx) {
     const { j, d } = ctx;
+    const {form,clV} = pageKey();
     return {
-      j,   // отмена — только для этого дневника (другой визит / другой дневник — отменять нечего)
+      j, form, patient:clV, index:ctx.idx,
       items: j.journalItems.map((it) => it.content), startTime: j.startTime, startDate: j.startDate,
       d: d ? JSON.parse(JSON.stringify({ f: EGISZ_FIELDS.map(([k]) => d[k]), pos: d.employeePosition, ac: d.admissionCondition, dg: d.diagnosesSemd227, sc: d.semdCode })) : null,
       mkb: (j.uniqueJournalItems || []).map((u) => ({ content: u.content, mkbDisease: u.mkbDisease })),
@@ -448,10 +449,31 @@
     });
   }
 
-  function doInsert() {
+  function sameUndoDiary(ctx, original) {
+    if (!ctx || !original) return false;
+    if (ctx.j === original.j) return true;
+    const {vis,clV} = pageKey();
+    const id = clinicalId(original.j.id);
+    if (!clV || clV !== original.patient || vis !== clinicalId(original.form?.id)) return false;
+    if (id) return clinicalId(ctx.j.id) === id;
+    return !!original.saved && ctx.idx === original.index && original.inserted?.length === ctx.j.journalItems.length &&
+      original.inserted.every((content,index)=>content === ctx.j.journalItems[index].content);
+  }
+
+  async function saveDiaryVisit(visitApi, vf, form) {
+    if (!vf || !form || pageKey().form !== form) return false;
+    try { return await visitApi.saveVisit(vf); }
+    catch (e) { return false; }
+  }
+
+  async function doInsert() {
+    if (diarySaving) return;
     const ctx = getCtx(); if (!ctx) return toast('Дневник не найден', 'bad');
     const { sc, j, d } = ctx; const R = compose(); const pi = positionInfo(); const ti = timeInfo(ctx);
-    undoSnap = snapshot(ctx);
+    const visit = SVCV()?.visit, vf = visit?.visitForm();
+    const inserted = undoSnap = snapshot(ctx);
+    const duration = S.duration;
+    JPICK = ctx.idx;
     const merge = (oldV, newV, html) => {
       if (!newV) return oldV;
       if (S.mode === 'append' && oldV && (html ? htmlToText(oldV) : String(oldV).trim())) return html ? oldV + newV : oldV + '\n' + newV;
@@ -496,18 +518,35 @@
       if (sc.startDateTimeChange) try { sc.startDateTimeChange(); } catch (e) {}
     });
     if (pi.key) LS.set('lastPosition', pi.key);
-    LS.set('duration', S.duration);
+    LS.set('duration', duration);
+    inserted.inserted = j.journalItems.map(it=>it.content);
+    diarySaving = true;
     render();
-    toast('Готово. Проверьте поля и сохраните визит.', 'ok');
+    inserted.saved = await saveDiaryVisit(visit, vf, inserted.form);
+    diarySaving = false;
+    if (isOpen) render();
+    if (undoSnap === inserted) toast(inserted.saved ? 'Дневник вставлен. Визит сохранён.' :
+      'Дневник заполнен. Автосохранение не подтверждено — проверьте визит в SQNS.', inserted.saved ? 'ok' : 'warn');
   }
 
-  function doUndo() {
+  async function doUndo() {
+    if (diarySaving) return;
     const ctx = getCtx(); if (!ctx || !undoSnap) return;
-    if (undoSnap.j !== ctx.j) { undoSnap = null; render(); toast('Вставка была в другом дневнике — отменять нечего', 'warn'); return; }
-    restore(ctx, undoSnap); undoSnap = null; render(); toast('Вставка отменена', 'ok');
+    if (!sameUndoDiary(ctx, undoSnap)) { undoSnap = null; render(); toast('Вставка была в другом дневнике — отменять нечего', 'warn'); return; }
+    const visit = SVCV()?.visit, vf = visit?.visitForm(), {form,clV:patient} = pageKey();
+    restore(ctx, undoSnap);
+    undoSnap = null;
+    diarySaving = true;
+    render();
+    const saved = await saveDiaryVisit(visit, vf, form);
+    diarySaving = false;
+    if (isOpen) render();
+    if (sameUndoDiary(getCtx(), {j:ctx.j, form, patient}))
+      toast(saved ? 'Отмена сохранена в визите' : 'Вставка отменена в форме. Проверьте сохранение визита в SQNS.', saved ? 'ok' : 'warn');
   }
 
   async function createDiary() {
+    if (diarySaving) return;
     JPICK = null;
     const before = getCtx(), oldJ = before && before.j, oldN = before && before.sc && before.sc.form && before.sc.form.journals ? before.sc.form.journals.length : 0;
     const btn = document.querySelector('.case-history-journal-add__button');
@@ -1439,14 +1478,14 @@
     return {patient:c.patient,block:'visit',object,rows,saved};
   }
   const clinicalKey = item => item.block + ':' + item.object;
-  function journalItemsOf(c, v) {
+  function journalItemsOf(c, v, editor = false) {
     if (!v || !Array.isArray(v.journals) || (ownerId(v) && ownerId(v)!==c.patient) ||
         v.journals.length>100) return;
     const seen=new Set(), journals=[];
     for (const j of v.journals) {
-      if (!Array.isArray(j?.journalItems) || !j.journalItems.length || j.journalItems.length>100) return;
-      const id=clinicalId(j.id);
-      if (j.id && !id) return;
+      if (!Array.isArray(j?.journalItems) || (!editor && !j.journalItems.length) || j.journalItems.length>100) return;
+      const sourceId=j.id ?? j.journalID, id=clinicalId(sourceId);
+      if (!editor && sourceId && !id) return;
       if (id && seen.has(id)) return;
       if (id) seen.add(id);
       const journalItems=[];
@@ -1458,6 +1497,34 @@
       journals.push({id,startDate:j.startDate,startTime:j.startTime,creatorID:j.creatorID,creator:j.creator,journalItems});
     }
     return journals;
+  }
+  function editorJournals(c, form) {
+    if (!form) return null;
+    const id = clinicalId(form.id ?? form.visitID);
+    let journals = Array.isArray(form.journals) ? form.journals.slice() : null;
+    // A newly created diary may still live in its Angular editor while the visit
+    // form contains the previous array. Match the editor to this exact visit.
+    for (const entry of allJournals()) {
+      let bound = false;
+      for (let sc=entry.sc; sc; sc=sc.$parent) {
+        const owner = sc.form;
+        const selected = c.ch?.selectedVisit;
+        const inSelectedVisit = sc===c.ch && (selected===form || (
+          id && clinicalId(selected?.id ?? selected?.visitID)===id && (!ownerId(selected) || ownerId(selected)===c.patient)));
+        if (owner === form || inSelectedVisit ||
+            (id && clinicalId(owner?.id ?? owner?.visitID) === id && ownerId(owner) === c.patient)) {
+          bound = true;
+          break;
+        }
+      }
+      if (!bound) continue;
+      if (entry.all && entry.all.length >= (journals?.length || 0)) journals = entry.all.slice();
+      journals ||= [];
+      const index = journals.findIndex(j => j===entry.j || (entry.j.id && String(j?.id)===String(entry.j.id)));
+      if (index >= 0) journals[index] = entry.j;
+      else journals.push(entry.j);
+    }
+    return journalItemsOf(c, {...form,journals}, true);
   }
   function journalSnapshot(c, v, journals, saved=false) {
     const object=clinicalId(v?.id ?? v?.visitID);
@@ -1671,6 +1738,53 @@
     const added = ch.caseHistory.visits.filter(v => visitIdentity(v) && !existing.has(visitIdentity(v)));
     return added.length === 1 && visitIdentity(added[0]) === id && belongs(added[0]) ? id : null;
   }
+  function enqueueSavedClinical(c, items) {
+    if (!items.length) return;
+    for (const item of items) c.confirmed.add(clinicalKey(item));
+    submitClinical(c,items).catch(()=>{
+      for (const item of items) {
+        c.sent.delete(clinicalKey(item));
+        c.confirmed.delete(clinicalKey(item));
+      }
+    });
+  }
+  function sharesVisitJournals(history, form) {
+    return !!history && !!form && (history===form || history.journals?.some(j=>form.journals?.some(
+      current=>j===current || j?.journalItems===current?.journalItems)));
+  }
+  function collectSavedJournal(c, id, captured, baseline, finalRead) {
+    const after = pageKey(), form = after.vis===id ? after.form : null;
+    const history = c.history.visits.find(v => visitIdentity(v) === id);
+    const editor = editorJournals(c,form);
+    const persisted = journalItemsOf(c,history);
+    const source = {...history,...form,id};
+    if (captured && !sameJournals(baseline,captured)) {
+      const match = [persisted,editor].find(journals=>sameJournals(captured,journals));
+      const submitted = journalSnapshot(c,source,match || captured,true);
+      if (submitted?.rows.length || (finalRead && match && submitted)) return submitted;
+    }
+    // A save callback can precede SQNS loading the newly created diary in the visit
+    // history. Read that exact saved visit again, never the next editor's draft.
+    if (persisted?.length && !sharesVisitJournals(history,form) && !sameJournals(baseline,persisted)) {
+      const stored = journalSnapshot(c,source,persisted,true);
+      if (stored?.rows.length) return stored;
+    }
+    if (finalRead && captured && sameJournals(captured,editor))
+      return journalSnapshot(c,source,editor,true);
+    return null;
+  }
+
+  async function publishSavedJournal(c, id, captured, baseline, attempt) {
+    for (const delay of [0, 100, 250, 500, 1000, 2000, 3000]) {
+      if (delay) await sleep(delay);
+      if (!cardStillOpen(c) || c.journalSaves.get(id)!==attempt) return;
+      const item = collectSavedJournal(c,id,captured,baseline,delay===3000);
+      if (item) {
+        enqueueSavedClinical(c,[item]);
+        return;
+      }
+    }
+  }
   function observeSave(ch) {
     if (clinicalHooks.has(ch) || typeof ch.saveAll!=='function') return;
     const original=ch.saveAll;
@@ -1681,10 +1795,17 @@
         if (before?.form && before.vis && (!before.clV || before.clV===c.patient)) {
           const selected=ch.selectedVisit;
           const captured=visitSnapshot(c,{...before.form,id:before.form.id||1},true);
-          const diaries=c.journals && journalItemsOf(c,before.form);
+          let diaries;
+          if (c.journals) {
+            try { diaries=editorJournals(c,before.form); }
+            catch { diaries=journalItemsOf(c,before.form,true); }
+          }
+          const attempt = {};
+          if (c.journals && clinicalId(before.vis)) c.journalSaves.set(before.vis,attempt);
           const existing=before.vis==='new' ?
             new Set([...c.history.visits,selected].map(visitIdentity).filter(Boolean)) : null;
           const previous=c.history.visits.find(v => visitIdentity(v) === before.vis);
+          const diaryBaseline=c.journals && !sharesVisitJournals(previous,before.form) && journalItemsOf(c,previous);
           const linked = c.plans && visitPlans(before.form, selected, previous);
           if (linked) for (const id of c.visitPlans.get(before.vis) || []) linked.add(id);
           let handled = false;
@@ -1707,33 +1828,17 @@
               const visit=visitSnapshot(c,detached,true);
               if (visit) items.push(visit);
             }
-            if (c.journals) try {
-              const read=journalItemsOf(c,formAfter || saved);
-              // Prefer IDs assigned by SQNS when it returns the same content. The successful
-              // save confirms the submitted snapshot even if SQNS replaces the editor.
-              let confirmed = null;
-              if (diaries) confirmed=sameJournals(diaries,read) ? read : diaries.length ? diaries : null;
-              else if (detached && !detached.journals?.some(j=>formAfter?.journals?.some(
-                current=>j===current || j?.journalItems===current?.journalItems))) {
-                const historyJournals=journalItemsOf(c,detached);
-                if (historyJournals?.length) confirmed=historyJournals;
-              }
-              const diary=journalSnapshot(c,{...saved,...formAfter,id},confirmed,true);
-              if (diary) items.push(diary);
-            } catch {}
             if (linked) {
               const updated = visitPlans(formAfter, saved);
               c.visitPlans.set(id, updated);
               for (const plan of new Set([...linked, ...updated]))
                 readClinicalPlan(c, plan, true, true).catch(()=>{});
             }
-            for (const item of items) c.confirmed.add(clinicalKey(item));
-            submitClinical(c,items).catch(()=>{
-              for (const item of items) {
-                c.sent.delete(clinicalKey(item));
-                c.confirmed.delete(clinicalKey(item));
-              }
-            });
+            enqueueSavedClinical(c,items);
+            if (c.journals) {
+              if (before.vis==='new' && !c.journalSaves.has(id)) c.journalSaves.set(id,attempt);
+              publishSavedJournal(c,id,diaries,diaryBaseline,attempt).catch(()=>{});
+            }
             return true;
           }
           args[1]=function(...values) {
@@ -1805,7 +1910,7 @@
         if (!clinicalOpened.has(anchor)) clinicalOpened.set(anchor, Date.now());
         clinicalCard={ch,patient,history:ch?.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
           instance:clinicalInstance,session:crypto.randomUUID(),opened:clinicalOpened.get(anchor), plans:status.plans===true,
-          journals:status.journals===true,sent:new Set(),confirmed:new Set(),planReads:new Map(),visitPlans:new Map()};
+          journals:status.journals===true,sent:new Set(),confirmed:new Set(),planReads:new Map(),visitPlans:new Map(),journalSaves:new Map()};
         if (ch) observeSave(ch);
       }
       clinicalCard.journals=status.journals===true;
@@ -2287,10 +2392,14 @@
     // Проблемы
     if (iss.length) h += '<div class="sec"><h2>Проверка</h2><div class="iss">' + iss.map((i) => '<div class="' + i.lvl + '">' + (i.lvl === 'bad' ? '⛔' : '⚠️') + ' ' + esc(i.text) + '</div>').join('') + '</div></div>';
 
-    if (undoSnap && undoSnap.j !== ctx.j) undoSnap = null;
-    h += '</div><div class="ft">' + (undoSnap ? '<div class="ftnote">✓ Вставлено. Проверьте поля и нажмите «Сохранить» в визите.</div><button class="btn sec2" id="undo">↶ Отменить вставку</button>' : '') +
-      (ctx ? '<button class="btn sec2" id="mkdiary2" title="Добавить ещё один дневник приёма в этот визит">＋ Ещё дневник</button>' : '') +
-      '<button class="btn pri" id="insert"' + (hasBad ? ' disabled title="Исправьте пункты с ⛔"' : '') + '>' + (undoSnap ? 'Вставить заново' : 'Вставить в визит') + '</button></div>';
+    if (undoSnap && !diarySaving && !sameUndoDiary(ctx,undoSnap)) undoSnap = null;
+    const savingDisabled = diarySaving ? ' disabled' : '';
+    h += '</div><div class="ft">' + (undoSnap ? '<div class="ftnote">' +
+      (diarySaving ? 'Сохраняю визит…' : undoSnap.saved ? '✓ Визит сохранён' : 'Сохранение визита не подтверждено') +
+      '</div><button class="btn sec2" id="undo"' + savingDisabled + '>↶ Отменить вставку</button>' : '') +
+      (ctx ? '<button class="btn sec2" id="mkdiary2"' + savingDisabled + ' title="Добавить ещё один дневник приёма в этот визит">＋ Ещё дневник</button>' : '') +
+      '<button class="btn pri" id="insert"' + (hasBad ? ' disabled title="Исправьте пункты с ⛔"' : savingDisabled) + '>' +
+      (diarySaving ? 'Сохраняю…' : undoSnap ? 'Вставить заново' : 'Вставить в визит') + '</button></div>';
 
     P.innerHTML = h; bind(P); bindHist(P);
     const fit = (t) => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; };

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.6.6
+// @version      1.6.7
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,9 +18,9 @@
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
 // @connect      *
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/3d47b4d5c4ffba1c9b61a8843b769ce3a7d05a16/gcal-server.js?v=1.6.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-server.js?v=1.6.7
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/gcal-direct.js?v=1.6.6
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.7
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js
@@ -29,7 +29,7 @@
 
 (function () {
   'use strict';
-  const V = '1.6.6';
+  const V = '1.6.7';
   const server = SQNS_GCAL_SERVER;
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
@@ -215,7 +215,7 @@
     document.body.appendChild(host);
     const R = host.attachShadow({ mode: 'closed' });
     const c = cfg();
-    const active = server.active() ? (server.strict()?'only':'server') : direct.status().mode;
+    const active = server.active() ? 'server' : direct.status().mode;
     R.innerHTML = '<style>*{box-sizing:border-box;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}' +
       '.sh{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center}' +
       '.bx{background:#fff;color:#0f172a;border-radius:18px;padding:20px 22px;width:min(520px,92vw);max-height:92vh;overflow:auto;box-shadow:0 24px 64px rgba(15,23,42,.35);font-size:13.5px}' +
@@ -237,7 +237,6 @@
       '<div class="ft"><span class="sp"></span><button class="sec" id="cx">Закрыть</button><button class="pri" id="sv"></button></div></div></div>';
     const $ = id => R.getElementById(id);
     if (server.current()?.state==='approved') {
-      $('mode').insertBefore(new Option('Только сервер','only'),$('mode').firstChild);
       $('mode').insertBefore(new Option('Сервер','server'),$('mode').firstChild);
     }
     const st = (cls, t) => { $('st').className = 'st ' + cls; $('st').textContent = t; };
@@ -247,7 +246,7 @@
     function fields() {
       generation++;
       const name = mode(), p = direct.profile(name);
-      const remote = name==='server' || name==='only';
+      const remote = name==='server';
       $('oauth').hidden = remote || name === 'script';
       $('script').hidden = name !== 'script';
       $('home').hidden = name !== 'home';
@@ -302,9 +301,9 @@
     });
     $('sv').onclick = async () => {
       const current = generation, name = mode(), p = values();
-      if (name==='server' || name==='only') {
+      if (name==='server') {
         if (server.current()?.state!=='approved') return st('bad','Подключите сервер в общих настройках.');
-        server.manual(false,name==='only');
+        server.manual(false);
         announce(); close(); return;
       }
       if (name !== 'script') {

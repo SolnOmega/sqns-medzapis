@@ -7,11 +7,11 @@ const form=structuredClone(visit);
 const ch={caseHistory:{visits:[visit]},selectedVisit:visit,pageEnd:false,
   clickLoadMore(){this.caseHistory.visits.push({...visit,id:4});this.pageEnd=true;if(changed)patient='8';},
   saveAll(_,ok){saved=ok;}};
-const env={crypto,setInterval(){},localStorage:{getItem:()=>1},chScope:()=>ch,
+const env={root:null,window:{addEventListener(){}},crypto,setInterval(){},localStorage:{getItem:()=>1},chScope:()=>ch,
   PATV:()=>({current:()=>({id:patient})}),meEid:()=>2,pageKey:()=>({form,vis:'3',clV:'7'}),
   visitsAll:x=>x.caseHistory.visits,apply:(_,fn)=>fn(),sleep:async()=>{},
   bridge:async(op,m)=>{if(m)sent.push(...m.items);return {ok:true,instance:'X',conflicts:0};}};
-const api=vm.runInNewContext(code+'\nclinicalMessage=bridge; ({tick:clinicalTick,more:()=>collectClinical(clinicalCard,true)})',env);
+const api=vm.runInNewContext(code+'\nclinicalMessage=bridge; ({bind:bindClinicalButton,tick:clinicalTick,more:()=>collectClinical(clinicalCard,true)})',env);
 (async()=>{
   await api.tick();
   assert.equal(sent.length,1);
@@ -23,7 +23,18 @@ const api=vm.runInNewContext(code+'\nclinicalMessage=bridge; ({tick:clinicalTick
   assert.equal(sent.length,1);
   saved();
   assert.equal(sent[1].rows[0].teeth[0],'23');
-  await api.more();
+  const buttons=[];
+  env.document={createElement:()=>({dataset:{},setAttribute(){}})};
+  env.root={querySelectorAll:()=>buttons,querySelector:()=>null};
+  env.isOpen=false;
+  env.toast=()=>{};
+  for(const header of [true,false]) api.bind({before:b=>buttons.push(b)},header);
+  assert.deepEqual(buttons.map(b=>b.className),['x','link']);
+  const loading=buttons[0].onclick();
+  assert(buttons.every(b=>b.disabled && !b.hidden));
+  await buttons[1].onclick();
+  await loading;
+  assert(buttons.every(b=>!b.disabled));
   assert.equal(sent[2].object,'4');
   ch.pageEnd=false;
   changed=true;

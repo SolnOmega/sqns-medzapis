@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.13';
+  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.14';
   const serverStatus = () => globalThis.SQNSMZ_GENERAL?.statusHtml || '';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
@@ -615,6 +615,10 @@
   .open .panel{transform:none;pointer-events:auto} .open .shade{opacity:1;pointer-events:auto}
   .hd{padding:16px 18px;background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff;display:flex;align-items:center;gap:12px}
   .hd h1{margin:0;font-size:17px;font-weight:700;flex:1} .hd small{display:block;font-weight:500;opacity:.85;font-size:12px;margin-top:2px}
+  [data-clinical-sync]{flex:none}
+  [data-clinical-sync][hidden]{display:none}
+  .pnow .link[data-clinical-sync]{font-size:18px;line-height:1}
+  [data-clinical-sync]:disabled{opacity:.5;cursor:wait}
   .x{border:0;background:rgba(255,255,255,.18);color:#fff;width:32px;height:32px;border-radius:10px;font-size:18px;cursor:pointer}
   .x:hover{background:rgba(255,255,255,.3)}
   .body{flex:1;overflow:auto;padding:14px 14px 6px}
@@ -1493,6 +1497,7 @@
     const {ch}=c;
     let conflicts=0, skipped=0;
     try {
+      refreshClinicalButtons();
       const initial=pageKey();
       for (;;) {
         if (!cardStillOpen(c)) throw Error();
@@ -1511,7 +1516,7 @@
         }
       }
       return {conflicts,skipped,complete:ch.pageEnd===true,count:c.sent.size};
-    } finally { clinicalBusy=false; }
+    } finally { clinicalBusy=false; refreshClinicalButtons(); }
   }
   let clinicalChecking=false;
   async function clinicalTick() {
@@ -1519,11 +1524,11 @@
     clinicalChecking=true;
     try {
       const ch=chScope();
-      if (!ch) { clinicalCard=null; return; }
-      if (!clinicalOpened.has(ch.caseHistory)) clinicalOpened.set(ch.caseHistory,Date.now());
+      if (!ch && !PATV()?.current()?.id) { clinicalCard=null; clinicalInstance=null; return; }
+      if (ch && !clinicalOpened.has(ch.caseHistory)) clinicalOpened.set(ch.caseHistory,Date.now());
       const status=await clinicalMessage('clinicalStatus');
       clinicalInstance=status.ok?status.instance:null;
-      if (!clinicalInstance || ch!==chScope() || !meEid() || !localStorage.getItem("currentUserId")) { clinicalCard=null; return; }
+      if (!ch || !clinicalInstance || ch!==chScope() || !meEid() || !localStorage.getItem("currentUserId")) { clinicalCard=null; return; }
       if (!cardStillOpen(clinicalCard)) {
         const patient=clinicalId(PATV()?.current()?.id);
         if (!patient || !Array.isArray(ch.caseHistory?.visits)) return;
@@ -1535,9 +1540,58 @@
         const c=clinicalCard, length=c.history.visits.length, last=c.ch.selectedVisit;
         if (await collectClinical(c,false)) { c.scanned=length; c.last=last; }
       }
-    } finally { clinicalChecking=false; }
+    } finally { clinicalChecking=false; refreshClinicalButtons(); }
   }
   setInterval(()=>clinicalTick().catch(()=>{}),2000);
+  function refreshClinicalButtons() {
+    if (!root) return;
+    for (const button of root.querySelectorAll('[data-clinical-sync]')) {
+      button.hidden=!clinicalInstance || !button.dataset.clinicalSync;
+      button.disabled=clinicalBusy;
+      button.setAttribute('aria-busy',String(clinicalBusy));
+      button.title=clinicalBusy?'Загружаю историю…':'Дозагрузить историю в ОМЕГУ';
+      button.setAttribute('aria-label',button.title);
+    }
+    const more=root.querySelector('[data-vmore]');
+    if (more) more.disabled=clinicalBusy;
+  }
+  function bindClinicalButton(anchor,header) {
+    const patient=clinicalId(PATV()?.current()?.id);
+    if (!anchor || !patient) return;
+    const button=document.createElement('button');
+    button.type='button';
+    button.className=header?'x':'link';
+    button.dataset.clinicalSync=patient;
+    button.textContent='↻';
+    button.onclick=async()=>{
+      if (clinicalBusy || patient!==clinicalId(PATV()?.current()?.id)) return;
+      const c=clinicalCard;
+      if (!cardStillOpen(c) || c.patient!==patient)
+        return toast('Откройте «Историю болезни» пациента в SQNS и повторите загрузку.','bad');
+      if (c.conflict) return toast('Данные изменились. Откройте карточку заново.','bad');
+      try {
+        const result=await collectClinical(c,true);
+        if (!result || !cardStillOpen(c)) return;
+        if (isOpen && VIEW==='svc' && VLIST) render();
+        if (result.conflicts || c.conflict) return toast('Данные изменились. Откройте карточку заново.','bad');
+        const partial=result.skipped || !result.complete;
+        toast((partial?'История прочитана частично. ':'')+'Обработано визитов: '+result.count+
+          (result.skipped?' · пропущено: '+result.skipped:'')+'. Отправка в фоне.',partial?'bad':'ok');
+      } catch {
+        if (cardStillOpen(c)) toast('Дозагрузка прервана. Уже собранные визиты сохранены в очереди.','bad');
+      }
+    };
+    anchor.before(button);
+    refreshClinicalButtons();
+  }
+  window.addEventListener('message',e=>{
+    if (e.origin!==location.origin || e.source!==window || e.data?.sqnsgc!=='clinicalConflict') return;
+    const c=clinicalCard;
+    if (c?.patient===e.data.patient && cardStillOpen(c)) {
+      c.conflict=true;
+      if (root) toast('Данные изменились. Откройте карточку заново.','bad');
+    }
+  });
   function visitsBody() {
     const ch = chScope();
     if (!ch) return { body: '<div class="card empty">Откройте карточку пациента — вкладку «История болезни».</div>', foot: '' };
@@ -1564,6 +1618,7 @@
     P.innerHTML = '<div class="hd"><div style="font-size:26px">🗓</div><h1>Визиты<small>выберите визит или создайте новый · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + alertBar() + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
+    bindClinicalButton(P.querySelector("#close"),true);
     bindVisits(P);
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }
@@ -1788,6 +1843,7 @@
     P.innerHTML = '<div class="hd"><div style="font-size:26px">👤</div><h1>Пациенты<small>поиск по ФИО или телефону · открыть карточку · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + v.body + '</div><div class="ft">' + v.foot + '</div>';
     P.querySelector('#close').onclick = closePanel;
+    bindClinicalButton(P.querySelector('.pnow [data-pp="closecard"]'),false);
     PATV().bind(P, SVC_API);
     renderDock();
   }

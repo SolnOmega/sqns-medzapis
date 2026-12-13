@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.14';
+  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.15';
   const serverStatus = () => globalThis.SQNSMZ_GENERAL?.statusHtml || '';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
@@ -1435,29 +1435,91 @@
     if (rows.length>500 || JSON.stringify(rows).length>95000) return;
     return {patient:c.patient,block:'visit',object,rows,saved};
   }
+  const clinicalKey = item => item.block + ':' + item.object;
+  function journalItemsOf(c, v) {
+    if (!v || !Array.isArray(v.journals) || (ownerId(v) && ownerId(v)!==c.patient) ||
+        v.journals.length>100) return;
+    const seen=new Set(), journals=[];
+    for (const j of v.journals) {
+      if (!Array.isArray(j?.journalItems) || !j.journalItems.length || j.journalItems.length>100) return;
+      const id=clinicalId(j.id);
+      if (j.id && !id) return;
+      if (id && seen.has(id)) return;
+      if (id) seen.add(id);
+      const journalItems=[];
+      for (const it of j.journalItems) {
+        if (!it?.section || (it.content!=null && typeof it.content!=='string')) return;
+        const {handle, name, title}=it.section;
+        journalItems.push({section:{handle, name, title}, content:it.content||''});
+      }
+      journals.push({id,startDate:j.startDate,startTime:j.startTime,creatorID:j.creatorID,creator:j.creator,journalItems});
+    }
+    return journals;
+  }
+  function journalSnapshot(c, v, journals, saved=false) {
+    const object=clinicalId(v?.id ?? v?.visitID);
+    if (!object || !journals) return;
+    const rows=[];
+    let sourceLength=0;
+    for (const j of journals) {
+      sourceLength+=j.journalItems.reduce((sum,it)=>sum+it.content.length,0);
+      if (sourceLength>300000) return;
+      const items=j.journalItems.map(it=>{
+        const body=document.createElement('div');
+        body.append(journalHtml(it.content));
+        return {...it,content:body.innerHTML};
+      });
+      const e=describeJournal(v,{...j,journalItems:items},false,0);
+      if (!e) continue;
+      rows.push({id:j.id,date:e.date,time:String(e.time).slice(0,32),title:e.title,subtitle:e.sub,kind:e.kind,
+        doctor:String(e.doc?.name || '').slice(0,250),
+        color:/^#[0-9a-f]{6}$/i.test(e.doc?.color || '') ? e.doc.color : '',
+        mkb:e.mkb.slice(0,200),sections:e.items.map(it=>({label:hLabel(it).slice(0,250),html:it.content}))});
+    }
+    if (new TextEncoder().encode(JSON.stringify(rows)).length>300000) return;
+    return {patient:c.patient,block:'journal',object,rows,saved};
+  }
+  function sameJournals(before, after) {
+    if (!before || !after || before.length!==after.length) return false;
+    return before.every((j, i)=>(!j.id || j.id===after[i].id) &&
+      JSON.stringify(j.journalItems)===JSON.stringify(after[i].journalItems));
+  }
   async function submitClinical(c,items) {
     let conflicts=0;
     for (let i=0;i<items.length;i+=40) {
       if (!cardStillOpen(c)) throw Error();
-      const batch=items.slice(i,i+40);
+      const batch=items.slice(i,i+40).filter(item=>item.saved || !c.confirmed.has(clinicalKey(item)));
+      if (!batch.length) continue;
       const result=await clinicalMessage('clinicalQueue',{items:batch,opened:c.opened,session:c.session,instance:c.instance});
       if (!result.ok || !cardStillOpen(c)) throw Error();
       conflicts+=result.conflicts;
-      for (const item of batch) c.sent.add(item.object);
+      for (const item of batch) c.sent.add(clinicalKey(item));
     }
     return conflicts;
   }
   function historyItems(c) {
-    const form=pageKey().form;
+    const {form,vis}=pageKey();
     const items=[];
     let skipped=0;
     for (const v of visitsAll(c.ch)) {
-      if (!v.id || c.sent.has(String(v.id))) continue;
-      // A mutable editor may share row references with the selected history entry.
-      if (form && (v===form || v.visitItems===form.visitItems ||
-          v.visitItems?.some(it=>form.visitItems?.includes(it)))) { skipped++; continue; }
-      const item=visitSnapshot(c,v);
-      if (item) items.push(item); else skipped++;
+      const id=clinicalId(v.id ?? v.visitID);
+      if (!id) continue;
+      let incomplete=false;
+      if (!c.sent.has('visit:'+id)) {
+        // A mutable editor may share row references with the selected history entry.
+        const editing=form && (v===form || v.visitItems===form.visitItems ||
+          v.visitItems?.some(it=>form.visitItems?.includes(it)));
+        const item=!editing && visitSnapshot(c,v);
+        if (item) items.push(item); else incomplete=true;
+      }
+      if (c.journals && !c.sent.has('journal:'+id) && !c.confirmed.has('journal:'+id)) {
+        // The current editor can mutate the same diary before saveAll completes.
+        const editing=form && (id===vis || v===form || v.journals===form.journals ||
+          v.journals?.some(j=>form.journals?.some(d=>j===d || j?.journalItems===d?.journalItems)));
+        const item=!editing && journalSnapshot(c,v,journalItemsOf(c,v));
+        if (item) items.push(item); else incomplete=true;
+      }
+      if (incomplete) skipped++;
     }
     return {items,skipped};
   }
@@ -1470,16 +1532,33 @@
         if (c?.ch===ch && cardStillOpen(c)) {
           const before=pageKey(), selected=ch.selectedVisit;
           const captured=before.form && visitSnapshot(c,{...before.form,id:before.form.id||1},true);
+          const diaries=c.journals && journalItemsOf(c,before.form);
           args[1]=function(...values) {
             try {
-              if (captured && cardStillOpen(c)) {
+              if ((captured || diaries) && cardStillOpen(c)) {
                 const after=pageKey(), id=clinicalId(after.vis);
                 if (id && (before.vis===id || (before.vis==='new' && (selected===ch.selectedVisit || before.form===after.form))) &&
                     String(ch.selectedVisit?.id)===id && after.clV===c.patient) {
                   const confirmed=visitSnapshot(c,after.form,true);
                   const shape=x=>JSON.stringify(x.rows.map(({rowId,...row})=>row));
-                  if (confirmed && shape(confirmed)===shape(captured))
-                    submitClinical(c,[confirmed]).catch(()=>c.sent.delete(id));
+                  const items=[];
+                  if (captured && confirmed && shape(confirmed)===shape(captured)) items.push(confirmed);
+                  if (diaries) {
+                    const read=journalItemsOf(c,after.form);
+                    if (sameJournals(diaries,read)) {
+                      const diary=journalSnapshot(c,{...ch.selectedVisit,...after.form,id},read,true);
+                      if (diary) {
+                        c.confirmed.add(clinicalKey(diary));
+                        items.push(diary);
+                      }
+                    }
+                  }
+                  submitClinical(c,items).catch(()=>{
+                    for (const item of items) {
+                      c.sent.delete(clinicalKey(item));
+                      c.confirmed.delete(clinicalKey(item));
+                    }
+                  });
                 }
               }
             } catch {}
@@ -1515,7 +1594,7 @@
           if (n===99) throw Error();
         }
       }
-      return {conflicts,skipped,complete:ch.pageEnd===true,count:c.sent.size};
+      return {conflicts,skipped,complete:ch.pageEnd===true,count:new Set([...c.sent].map(key=>key.split(':')[1])).size};
     } finally { clinicalBusy=false; refreshClinicalButtons(); }
   }
   let clinicalChecking=false;
@@ -1533,10 +1612,13 @@
         const patient=clinicalId(PATV()?.current()?.id);
         if (!patient || !Array.isArray(ch.caseHistory?.visits)) return;
         clinicalCard={ch,patient,history:ch.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
-          instance:clinicalInstance,session:crypto.randomUUID(),opened:clinicalOpened.get(ch.caseHistory),sent:new Set()};
+          instance:clinicalInstance,session:crypto.randomUUID(),opened:clinicalOpened.get(ch.caseHistory),
+          journals:status.journals===true,sent:new Set(),confirmed:new Set()};
         observeSave(ch);
       }
-      if (clinicalCard.history.visits.length!==clinicalCard.scanned || clinicalCard.last!==clinicalCard.ch.selectedVisit) {
+      clinicalCard.journals=status.journals===true;
+      if (clinicalCard.journals || clinicalCard.history.visits.length!==clinicalCard.scanned ||
+          clinicalCard.last!==clinicalCard.ch.selectedVisit) {
         const c=clinicalCard, length=c.history.visits.length, last=c.ch.selectedVisit;
         if (await collectClinical(c,false)) { c.scanned=length; c.last=last; }
       }
@@ -1714,10 +1796,49 @@
     if (/K0[2-5]\.|кариес|пульпит|периодонтит|пломб|гигиен|канал|герметизац|фторирован/i.test(all)) return 'ther';
     return '';
   }
+  function journalHtml(html, doc = document) {
+    // Template contents are inert. Rebuild only the formatting the diary displays.
+    const input = doc.createElement('template');
+    input.innerHTML = html;
+    const output = doc.createDocumentFragment();
+    const tags = new Set('p br b strong i em u s ul ol li table thead tbody tfoot tr td th span div sup sub h1 h2 h3 h4 h5 h6 col colgroup'.split(' '));
+    const dropped = new Set('script style iframe frame object embed img svg math link meta base form input button textarea select video audio source template'.split(' '));
+    const styles = ['color', 'background-color', 'text-align', 'vertical-align', 'font-weight', 'font-style',
+      'text-decoration-line', 'font-size', 'white-space', 'width', 'min-width', 'height', 'padding', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-collapse'];
+    function append(parent, source, depth = 0) {
+      if (depth > 100) return;
+      if (source.nodeType === 3) { parent.append(source.data); return; }
+      if (source.nodeType !== 1 || source.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
+      const tag = source.localName;
+      if (dropped.has(tag)) return;
+      const node = tags.has(tag) ? doc.createElement(tag) : null;
+      if (node) {
+        for (const attr of ['rowspan', 'colspan', 'span', 'border', 'cellpadding', 'cellspacing']) {
+          const value = source.getAttribute(attr);
+          if (/^[1-9][0-9]?$/.test(value || '')) node.setAttribute(attr, value);
+        }
+        for (const prop of styles) {
+          const value = source.style.getPropertyValue(prop);
+          if (value && /^[a-z0-9#.,% ()+-]+$/i.test(value) &&
+              !(/\b(?!rgba?\(|hsla?\()[a-z-]+\(/i.test(value))) node.style.setProperty(prop, value);
+        }
+        parent.append(node);
+      }
+      for (const child of source.childNodes) append(node || parent, child, depth + 1);
+    }
+    for (const node of input.content.childNodes) append(output, node);
+    return output;
+  }
   function hEntry(v, j, cur, i) {
     const items = (j.journalItems || []).filter((it) => it && it.section);
     const sig = items.map((it) => String(it.content || '').length).join(',') + '|' + (j.startDate || '') + (j.startTime || '');
     const c = HCACHE.get(j); if (c && c.sig === sig) return c.e;
+    const e = describeJournal(v, j, cur, i);
+    HCACHE.set(j, { sig, e });
+    return e;
+  }
+  function describeJournal(v, j, cur, i) {
+    const items = (j.journalItems || []).filter((it) => it && it.section);
     const filled = items.filter((it) => hText(it.content) || /<table/i.test(String(it.content || ''))).sort((a, b) => hOrder(a) - hOrder(b));
     let e = null;
     if (filled.length) {
@@ -1734,7 +1855,6 @@
       e = { key: String(v.id != null ? v.id : v.visitID) + ':' + (j.id != null ? j.id : i), v, j, cur, date: D.s, t: D.t, time: j.startTime || '', title, sub, mkb, kind,
         doc: hDoc(v, j), items: filled, search: all + ' ' + all.replace(/(\d)\.(\d)/g, '$1$2') + ' ' + D.s + ' ' + (KINDS[kind] || '').toLowerCase() };
     }
-    HCACHE.set(j, { sig, e });
     return e;
   }
   function histEntries() {

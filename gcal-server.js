@@ -72,7 +72,7 @@ const SQNS_GCAL_SERVER = (() => {
       });
     });
   }
-  async function route(link, printing = false, externalOnly = false, clinicalRequest = false) {
+  async function route(link, printing = false, externalOnly = false, clinicalBlock = null) {
     for (const url of new Set([externalOnly ? null : link.local,link.external])) {
       if (!url) continue;
       // The extension Origin is not a SQNS page Origin. Probe without credentials.
@@ -86,7 +86,7 @@ const SQNS_GCAL_SERVER = (() => {
       if (r.code === 'offline') continue;
       if (!r.ok) return r.code==='invalid' ? error('upgrade','Обновите сервер.') : r;
       if (r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
-      if (clinicalRequest && !r.clinicalVisits) return error('upgrade','Обновите сервер.');
+      if ((clinicalBlock && !r.clinicalVisits) || (clinicalBlock === 'journal' && !r.clinicalJournals)) return error('upgrade','Обновите сервер.');
       if (!printing) return endpoint;
       if (!r.printSettings) return error('upgrade','Обновите сервер для обмена настройками печати.');
       const print = url+'/api/server/v1/print';
@@ -134,7 +134,7 @@ const SQNS_GCAL_SERVER = (() => {
     return r;
   }
   async function send(link, payload, printing = false, externalOnly = false) {
-    const url=await route(link,printing,externalOnly,payload.op==='clinical');
+    const url=await route(link,printing,externalOnly,payload.op==='clinical' ? payload.block : null);
     if (typeof url!=='string') {
       if (!printing && url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
       return url;
@@ -405,20 +405,27 @@ const SQNS_GCAL_SERVER = (() => {
       const storage = await vault(link);
       await navigator.locks.request(ns+':delivery:'+link.instance,{ifAvailable:true},async held => {
         if (!held) return;
+        let journalsSupported=true;
         while (clinicalLink()?.secret === link.secret) {
-          const item = await lock(link,async () => (await storage.read()).pending[0]);
+          const item = await lock(link,async () => (await storage.read()).pending.find(
+            x=>journalsSupported || x.payload.block!=='journal'));
           if (!item) break;
           const {payload,objectKey,hash,session} = item;
           let result = await send(link,payload);
           if (result.code==='offline' && link.local && link.external && link.local!==link.external &&
               clinicalLink()?.secret===link.secret) result=await send(link,payload,false,true);
           if (clinicalLink()?.secret !== link.secret) break;
+          if (payload.block==='journal' && result.code==='upgrade') {
+            journalsSupported=false;
+            continue;
+          }
           const conflict = result.code==='clinical_conflict' || result.code==='invalid';
           if (!conflict && (!result.ok || result.operation!==payload.operation)) break;
           await lock(link,async () => {
             const state = await storage.read();
-            if (state.pending[0]?.payload.operation !== payload.operation) return;
-            state.pending.shift();
+            const index=state.pending.findIndex(x=>x.payload.operation===payload.operation);
+            if (index<0) return;
+            state.pending.splice(index,1);
             state.known[objectKey]={rev:result.rev||0,hash:conflict?null:hash,session,at:Date.now(),conflict};
             if (conflict) {
               state.rejected ||= {};
@@ -441,7 +448,7 @@ const SQNS_GCAL_SERVER = (() => {
   async function clinical(m) {
     const link = clinicalLink();
     if (!link || !navigator.locks) return {ok:false};
-    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance};
+    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance,journals:true};
     if (m.instance!==link.instance || !Array.isArray(m.items) || m.items.length>50) return {ok:false};
     const storage=await vault(link);
     const result=await lock(link,async () => {

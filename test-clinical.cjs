@@ -5,7 +5,7 @@ const values = new Map(), writes=[];
 const link = {instance:'a'.repeat(32),secret:'b'.repeat(64),state:'approved',local:'https://local',external:'https://external'};
 const origin='https://test.sqns.ru';
 values.set('personal-v1:'+origin,link);
-let offline=true;
+let offline=true, clinicalJournals=false;
 const context = {location:{origin},document:{addEventListener(){}},window:{postMessage(){}},
   crypto,TextEncoder,TextDecoder,URL,AbortSignal,localStorage:{getItem:()=>JSON.stringify(link)},
   GM_getValue:(k,d)=>values.get(k)??d, GM_setValue:(k,v)=>values.set(k,v),
@@ -15,7 +15,7 @@ const context = {location:{origin},document:{addEventListener(){}},window:{postM
     if (offline || url.startsWith(link.local)) throw Error();
     const m=JSON.parse(params.body);
     if(m.op==='clinical') writes.push(m);
-    return {status:200,json:async()=>({ok:true,service:'sqns-personal',instance:link.instance,scriptCalendar:true,clinicalVisits:true,
+    return {status:200,json:async()=>({ok:true,service:'sqns-personal',instance:link.instance,scriptCalendar:true,clinicalVisits:true,clinicalJournals,
       state:'approved',bearer:'test',operation:m.operation,rev:writes.length})};
   }};
 const server=vm.runInNewContext(fs.readFileSync('gcal-server.js','utf8')+'\nSQNS_GCAL_SERVER',context);
@@ -39,6 +39,18 @@ const wait=()=>new Promise(r=>setTimeout(r,60));
   await server.clinical(msg);
   await wait();
   assert.equal(writes[1].base,1);
+  msg.items=[
+    {patient:'1',block:'journal',object:'2',rows:[{title:'Diary'}]},
+    {patient:'1',block:'visit',object:'3',rows:[]}];
+  await server.clinical(msg);
+  await wait();
+  assert.equal(writes.length,3);
+  assert.equal(writes[2].block,'visit');
+  clinicalJournals=true;
+  server.resumeClinical();
+  await wait();
+  assert.equal(writes.length,4);
+  assert.equal(writes[3].block,'journal');
   values.get('personal-v1:'+origin).state='revoked';
   assert.equal((await server.clinical(msg)).ok,false);
   console.log('clinical outbox OK');

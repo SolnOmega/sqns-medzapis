@@ -1,0 +1,45 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const values = new Map(), writes=[];
+const link = {instance:'a'.repeat(32),secret:'b'.repeat(64),state:'approved',local:'https://local',external:'https://external'};
+const origin='https://test.sqns.ru';
+values.set('personal-v1:'+origin,link);
+let offline=true;
+const context = {location:{origin},document:{addEventListener(){}},window:{postMessage(){}},
+  crypto,TextEncoder,TextDecoder,URL,AbortSignal,localStorage:{getItem:()=>JSON.stringify(link)},
+  GM_getValue:(k,d)=>values.get(k)??d, GM_setValue:(k,v)=>values.set(k,v),
+  navigator:{locks:{request:(name,...args)=>args.at(-1)(true)}},
+  GM_xmlhttpRequest:r=>r.onerror(),
+  fetch:async(url,params)=>{
+    if (offline || url.startsWith(link.local)) throw Error();
+    const m=JSON.parse(params.body);
+    if(m.op==='clinical') writes.push(m);
+    return {status:200,json:async()=>({ok:true,service:'sqns-personal',instance:link.instance,scriptCalendar:true,
+      state:'approved',bearer:'test',operation:m.operation,rev:writes.length})};
+  }};
+const server=vm.runInNewContext(fs.readFileSync('gcal-server.js','utf8')+'\nSQNS_GCAL_SERVER',context);
+const msg={op:'clinicalQueue',instance:link.instance,session:'one',opened:1,items:[
+  {patient:'1',block:'visit',object:'2',rows:[{name:'Private service'}]}]};
+const wait=()=>new Promise(r=>setTimeout(r,60));
+(async()=>{
+  assert.equal((await server.clinical(msg)).pending,1);
+  await wait();
+  assert.equal(writes.length,0);
+  assert(!JSON.stringify([...values.values()]).includes('Private service'));
+  assert.equal((await server.clinical(msg)).pending,1);
+  await wait();
+  offline=false;
+  server.resumeClinical();
+  await wait();
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].base,0);
+  msg.items[0].rows=[];
+  msg.items[0].saved=true;
+  await server.clinical(msg);
+  await wait();
+  assert.equal(writes[1].base,1);
+  values.get('personal-v1:'+origin).state='revoked';
+  assert.equal((await server.clinical(msg)).ok,false);
+  console.log('clinical outbox OK');
+})().catch(e=>{console.error(e);process.exitCode=1;});

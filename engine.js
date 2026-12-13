@@ -31,7 +31,7 @@
   const LAT = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X' };
   const normCode = (name) => ((name || '').trim().split(/\s+/)[0] || '').replace(/[АВСЕКМНОРТХ]/g, (c) => LAT[c]);
 
-  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.12';
+  const ENGINE_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.29.4.13';
   const serverStatus = () => globalThis.SQNSMZ_GENERAL?.statusHtml || '';
   // В визите может быть несколько дневников: SQNS держит их все на странице (каждый со своим journalIndex).
   // Какой открыт, по странице не понять, поэтому: выбранный в панели → иначе последний пустой → иначе последний.
@@ -1383,6 +1383,161 @@
       (doc ? ' · ' + esc(doc.name) : '') + (old ? '<br><span class="vbw">' + (!today ? 'Визит не сегодняшний — услуги добавятся в него' : 'Визит другого врача') + '</span>' : '') + '</span>' +
       (old ? '<button class="vbb" data-vnew="1"' + (VBUSY ? ' disabled' : '') + '>＋ Новый визит</button>' : '') + '<button class="link" data-vlist="1">Визиты</button></div>';
   }
+  // Clinical reads never select another visit or invoke save. Only saved history
+  // objects and a successful SQNS save callback may produce a snapshot.
+  let clinicalCard = null, clinicalBusy = false, clinicalInstance = null;
+  const clinicalHooks = new WeakSet(), clinicalOpened = new WeakMap();
+  const clinicalId = x => /^[1-9]\d{0,13}$/.test(String(x)) ? String(x) : null;
+  const ownerId = v => clinicalId(v?.clientInfoID ?? v?.clientInfo?.id ?? v?.clientID);
+  function cardStillOpen(c) {
+    if (!c || clinicalCard!==c || c.ch!==chScope() || c.ch.$$destroyed ||
+        c.instance!==clinicalInstance || c.doctor!==meEid() || c.user!==localStorage.getItem('currentUserId') ||
+        c.history!==c.ch.caseHistory || c.patient!==clinicalId(PATV()?.current()?.id)) return false;
+    const k=pageKey();
+    return [k.clV,k.clT,ownerId(c.history),ownerId(c.ch.selectedVisit)].every(id=>!id || id===c.patient);
+  }
+  function clinicalMessage(op, fields={}) {
+    return new Promise(resolve=>{
+      const id='clinic-'+crypto.randomUUID();
+      const finish=r=>{clearTimeout(timer); window.removeEventListener('message',receive); resolve(r);};
+      const receive=e=>{
+        if (e.origin===location.origin && e.source===window && e.data?.sqnsgc==='a' && e.data.id===id) finish(e.data);
+      };
+      const timer=setTimeout(()=>finish({ok:false}),5000);
+      window.addEventListener('message',receive);
+      window.postMessage({sqnsgc:'q',op,id,...fields},location.origin);
+    });
+  }
+  function visitSnapshot(c,v,saved=false) {
+    const object=clinicalId(v?.id);
+    if (!object || !Array.isArray(v.visitItems) || (ownerId(v) && ownerId(v)!==c.patient)) return;
+    const rows=[];
+    const num=x=>x==null || x==='' ? null : String(x).trim().replace(',','.');
+    for (const it of v.visitItems) {
+      if (!it) return;
+      if (it.type && it.type!=='service') continue;
+      if (!it.name || (it.teeth!=null && !Array.isArray(it.teeth))) return;
+      const teeth=(it.teeth||[]).map(t=>String(t).replace('.',''));
+      if (teeth.some(t=>!/^([1-8])([1-8])$/.test(t))) return;
+      const name=String(it.name).trim();
+      const code=String(it.code || it.service?.code || (/^\S*\d\S*\s/.test(name)?name.split(/\s/)[0]:''));
+      const row={rowId:clinicalId(it.id??it.visitItemID),serviceId:clinicalId(it.serviceID??it.service?.id),
+        planId:clinicalId(it.treatmentPlanID),planItemId:clinicalId(it.treatmentPlanItemID),
+        name,code,quantity:num(it.qty??it.amount),price:num(it.price??it.sellPrice),sum:num(it.paySum??it.sum),teeth};
+      if (!name || name.length>1000 || code.length>100 || teeth.length>52 ||
+          [row.price,row.quantity,row.sum].some(x=>x!=null && !/^-?\d{1,12}(?:\.\d{1,6})?$/.test(x))) return;
+      rows.push(row);
+    }
+    if (rows.length>500 || JSON.stringify(rows).length>95000) return;
+    return {patient:c.patient,block:'visit',object,rows,saved};
+  }
+  async function submitClinical(c,items) {
+    let conflicts=0;
+    for (let i=0;i<items.length;i+=40) {
+      if (!cardStillOpen(c)) throw Error();
+      const batch=items.slice(i,i+40);
+      const result=await clinicalMessage('clinicalQueue',{items:batch,opened:c.opened,session:c.session,instance:c.instance});
+      if (!result.ok || !cardStillOpen(c)) throw Error();
+      conflicts+=result.conflicts;
+      for (const item of batch) c.sent.add(item.object);
+    }
+    return conflicts;
+  }
+  function historyItems(c) {
+    const form=pageKey().form;
+    const items=[];
+    let skipped=0;
+    for (const v of visitsAll(c.ch)) {
+      if (!v.id || c.sent.has(String(v.id))) continue;
+      // A mutable editor may share row references with the selected history entry.
+      if (form && (v===form || v.visitItems===form.visitItems ||
+          v.visitItems?.some(it=>form.visitItems?.includes(it)))) { skipped++; continue; }
+      const item=visitSnapshot(c,v);
+      if (item) items.push(item); else skipped++;
+    }
+    return {items,skipped};
+  }
+  function observeSave(ch) {
+    if (clinicalHooks.has(ch) || typeof ch.saveAll!=='function') return;
+    const original=ch.saveAll;
+    ch.saveAll=function(...args) {
+      const c=clinicalCard, success=args[1];
+      try {
+        if (c?.ch===ch && cardStillOpen(c)) {
+          const before=pageKey(), selected=ch.selectedVisit;
+          const captured=before.form && visitSnapshot(c,{...before.form,id:before.form.id||1},true);
+          args[1]=function(...values) {
+            try {
+              if (captured && cardStillOpen(c)) {
+                const after=pageKey(), id=clinicalId(after.vis);
+                if (id && (before.vis===id || (before.vis==='new' && (selected===ch.selectedVisit || before.form===after.form))) &&
+                    String(ch.selectedVisit?.id)===id && after.clV===c.patient) {
+                  const confirmed=visitSnapshot(c,after.form,true);
+                  const shape=x=>JSON.stringify(x.rows.map(({rowId,...row})=>row));
+                  if (confirmed && shape(confirmed)===shape(captured))
+                    submitClinical(c,[confirmed]).catch(()=>c.sent.delete(id));
+                }
+              }
+            } catch {}
+            if (typeof success==='function') return success.apply(this,values);
+          };
+        }
+      } catch {}
+      return original.apply(this,args);
+    };
+    clinicalHooks.add(ch);
+  }
+  async function collectClinical(c,manual) {
+    if (clinicalBusy || !cardStillOpen(c)) return;
+    clinicalBusy=true;
+    const {ch}=c;
+    let conflicts=0, skipped=0;
+    try {
+      const initial=pageKey();
+      for (;;) {
+        if (!cardStillOpen(c)) throw Error();
+        const page=historyItems(c);
+        skipped=page.skipped;
+        conflicts+=await submitClinical(c,page.items);
+        if (!manual || ch.pageEnd!==false) break;
+        if (!cardStillOpen(c) || typeof ch.clickLoadMore!=='function') throw Error();
+        const count=c.history.visits.length;
+        apply(ch,()=>ch.clickLoadMore());
+        for (let n=0;n<100;n++) {
+          await sleep(150);
+          if (!cardStillOpen(c) || pageKey().form!==initial.form || pageKey().vis!==initial.vis) throw Error();
+          if (c.history.visits.length>count || ch.pageEnd===true) break;
+          if (n===99) throw Error();
+        }
+      }
+      return {conflicts,skipped,complete:ch.pageEnd===true,count:c.sent.size};
+    } finally { clinicalBusy=false; }
+  }
+  let clinicalChecking=false;
+  async function clinicalTick() {
+    if (clinicalChecking) return;
+    clinicalChecking=true;
+    try {
+      const ch=chScope();
+      if (!ch) { clinicalCard=null; return; }
+      if (!clinicalOpened.has(ch.caseHistory)) clinicalOpened.set(ch.caseHistory,Date.now());
+      const status=await clinicalMessage('clinicalStatus');
+      clinicalInstance=status.ok?status.instance:null;
+      if (!clinicalInstance || ch!==chScope() || !meEid() || !localStorage.getItem("currentUserId")) { clinicalCard=null; return; }
+      if (!cardStillOpen(clinicalCard)) {
+        const patient=clinicalId(PATV()?.current()?.id);
+        if (!patient || !Array.isArray(ch.caseHistory?.visits)) return;
+        clinicalCard={ch,patient,history:ch.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
+          instance:clinicalInstance,session:crypto.randomUUID(),opened:clinicalOpened.get(ch.caseHistory),sent:new Set()};
+        observeSave(ch);
+      }
+      if (clinicalCard.history.visits.length!==clinicalCard.scanned || clinicalCard.last!==clinicalCard.ch.selectedVisit) {
+        const c=clinicalCard, length=c.history.visits.length, last=c.ch.selectedVisit;
+        if (await collectClinical(c,false)) { c.scanned=length; c.last=last; }
+      }
+    } finally { clinicalChecking=false; }
+  }
+  setInterval(()=>clinicalTick().catch(()=>{}),2000);
   function visitsBody() {
     const ch = chScope();
     if (!ch) return { body: '<div class="card empty">Откройте карточку пациента — вкладку «История болезни».</div>', foot: '' };

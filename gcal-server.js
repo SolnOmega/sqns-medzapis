@@ -72,8 +72,8 @@ const SQNS_GCAL_SERVER = (() => {
       });
     });
   }
-  async function route(link, printing = false) {
-    for (const url of new Set([link.local,link.external])) {
+  async function route(link, printing = false, externalOnly = false) {
+    for (const url of new Set([externalOnly ? null : link.local,link.external])) {
       if (!url) continue;
       // The extension Origin is not a SQNS page Origin. Probe without credentials.
       const endpoint=url+'/api/server/v1/calendar';
@@ -126,13 +126,14 @@ const SQNS_GCAL_SERVER = (() => {
     const url=await route(link);
     if (typeof url!=='string') return url;
     const r=await handshake(link,url,manual);
+    if (manual && r.state==='approved') GM_deleteValue(cacheKey(link)+'.denied');
     if (r.ok && r.state!==link.state) notify();
     if (r.state==='approved' && GM_getValue(cacheKey(link),null)?.dirty && active())
       void handle({op:'config'},SQNS_GCAL_DIRECT).catch(()=>{});
     return r;
   }
-  async function send(link, payload, printing = false) {
-    const url=await route(link,printing);
+  async function send(link, payload, printing = false, externalOnly = false) {
+    const url=await route(link,printing,externalOnly);
     if (typeof url!=='string') {
       if (!printing && url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
       return url;
@@ -367,5 +368,105 @@ const SQNS_GCAL_SERVER = (() => {
   async function blocked(m) {
     return ['create','update','remove','move'].includes(m.op) && GM_getValue(await intent(m),null);
   }
-  return {active,connect,handle,manual,blocked,uncertain,current,printSettings};
+  // Only the isolated bridge holds the device secret, encrypted outbox and receipts.
+  const encoder = new TextEncoder();
+  const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
+  const clinicalLink = () => {
+    const link = active();
+    return link?.state === 'approved' && !GM_getValue(cacheKey(link)+'.denied',false) ? link : null;
+  };
+  async function vault(link) {
+    const name = cacheKey(link)+':clinical';
+    const raw = await crypto.subtle.digest('SHA-256', encoder.encode(name+link.secret));
+    const key = await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']);
+    const params = iv => ({name:'AES-GCM',iv:new Uint8Array(iv),additionalData:encoder.encode(name)});
+    return {
+      async read() {
+        const saved = GM_getValue(name,null);
+        if (!saved) return {pending:[],known:{}};
+        const plain = await crypto.subtle.decrypt(params(saved.iv),key,new Uint8Array(saved.body));
+        return JSON.parse(new TextDecoder().decode(plain));
+      },
+      async save(state) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const body = await crypto.subtle.encrypt(params(iv),key,encoder.encode(JSON.stringify(state)));
+        GM_setValue(name,{iv:[...iv],body:[...new Uint8Array(body)]});
+      }
+    };
+  }
+  const lock = (link,fn) => navigator.locks.request(ns+':clinical:'+link.instance,fn);
+  let draining = false;
+  async function drain() {
+    const link = clinicalLink();
+    if (!link || draining || !navigator.locks) return;
+    draining = true;
+    try {
+      const storage = await vault(link);
+      await navigator.locks.request(ns+':delivery:'+link.instance,{ifAvailable:true},async held => {
+        if (!held) return;
+        while (clinicalLink()?.secret === link.secret) {
+          const item = await lock(link,async () => (await storage.read()).pending[0]);
+          if (!item) break;
+          const {payload,objectKey,hash,session} = item;
+          let result = await send(link,payload);
+          if (result.code==='offline' && link.local && link.external && link.local!==link.external &&
+              clinicalLink()?.secret===link.secret) result=await send(link,payload,false,true);
+          if (clinicalLink()?.secret !== link.secret) break;
+          const conflict = result.code==='clinical_conflict' || result.code==='invalid';
+          if (!conflict && (!result.ok || result.operation!==payload.operation)) break;
+          await lock(link,async () => {
+            const state = await storage.read();
+            if (state.pending[0]?.payload.operation !== payload.operation) return;
+            state.pending.shift();
+            state.known[objectKey]={rev:result.rev||0,hash:conflict?null:hash,session,at:Date.now(),conflict};
+            if (conflict) {
+              state.rejected ||= {};
+              state.rejected[objectKey]=state.pending.filter(x=>x.objectKey===objectKey).at(-1) || item;
+              state.pending=state.pending.filter(x=>x.objectKey!==objectKey);
+            }
+            else {
+              if (state.rejected) delete state.rejected[objectKey];
+              const next=state.pending.find(x=>x.objectKey===objectKey);
+              if (next && next.session===session) next.payload.base=result.rev;
+            }
+            await storage.save(state);
+          });
+          if (conflict) window.postMessage({sqnsgc:'clinicalConflict',patient:payload.patient},location.origin);
+        }
+      });
+    } finally { draining=false; }
+  }
+  const resumeClinical = () => drain().catch(()=>{});
+  async function clinical(m) {
+    const link = clinicalLink();
+    if (!link || !navigator.locks) return {ok:false};
+    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance};
+    if (m.instance!==link.instance || !Array.isArray(m.items) || m.items.length>50) return {ok:false};
+    const storage=await vault(link);
+    const result=await lock(link,async () => {
+      if (clinicalLink()?.secret!==link.secret) return {ok:false};
+      const state=await storage.read();
+      let conflicts=0;
+      for (const {patient,block,object,rows,saved} of m.items) {
+        const objectKey=JSON.stringify([patient,block,object]);
+        const hash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(rows)))));
+        const previous=state.pending.findLast(x=>x.objectKey===objectKey);
+        const known=state.known[objectKey];
+        if ((previous || known)?.hash===hash) continue;
+        // A conflict needs a new SQNS card loaded after the rejection. Never rebase an old read.
+        if (known && known.at>=m.opened && (known.conflict || known.session!==m.session || !saved)) {
+          conflicts++;
+          continue;
+        }
+        const payload={op:'clinical',patient,block,object,rows,base:known?.rev||0,
+          operation:hex(crypto.getRandomValues(new Uint8Array(16)))};
+        state.pending.push({payload,objectKey,hash,session:m.session});
+      }
+      await storage.save(state);
+      return {ok:true,conflicts,pending:state.pending.length};
+    });
+    resumeClinical();
+    return result;
+  }
+  return {clinical,resumeClinical,active,connect,handle,manual,blocked,uncertain,current,printSettings};
 })();

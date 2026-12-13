@@ -67,6 +67,7 @@
   }
   // сохранение плана: колбэк SQNS или (запасной путь) у плана, этапов и строк появились номера из базы
   function savePlan(fs) {
+    globalThis.SQNSMZ_PLAN_CLINICAL?.observe(fs);
     return new Promise((res, rej) => {
       let done = false; const t0 = Date.now();
       const ok = () => { if (done) return; done = true; clearInterval(iv); clearTimeout(to); setTimeout(res, 400); };
@@ -471,27 +472,105 @@
     for (const k of Object.keys(o)) { const r = itemsIn(o[k], d + 1); if (r) return r; }
     return null;
   }
-  async function freshProv(f) {
-    if (!f || !f.id || !(f.treatmentPlanItems || []).length) return false;
-    const w = widNow(), id = f.id;
-    const urls = (w ? ['/admin/treatmentPlan/getJson/page/0/wid/' + w + '/id/' + id + '/sessionKeyAction'] : []).concat(['/admin/treatmentPlan/getJson/page/0/id/' + id + '/sessionKeyAction', '/admin/treatmentPlan/getJson/id/' + id]);
-    for (const u of urls) {
+  async function readPlanJson(id, pick, stillOpen = () => true, wid = widNow()) {
+    const urls = (wid ? ['/admin/treatmentPlan/getJson/page/0/wid/' + wid + '/id/' + id + '/sessionKeyAction'] : [])
+      .concat(['/admin/treatmentPlan/getJson/page/0/id/' + id + '/sessionKeyAction', '/admin/treatmentPlan/getJson/id/' + id]);
+    for (const url of urls) {
+      if (!stillOpen()) return null;
       try {
-        const r = await fetch(u, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
-        if (!r.ok) continue;
-        const L = itemsIn(await r.json(), 0); if (!L) continue;
-        const by = {}; L.forEach((x) => { if (x && x.id != null) by[String(x.id)] = x; });
-        let n = 0;
-        (f.treatmentPlanItems || []).forEach((it) => {
-          const x = by[String(it.id)]; if (!x) return;
-          const pq = +x.providedQty || 0, vi = Array.isArray(x.visitInfo) ? x.visitInfo : [];
-          if ((+it.providedQty || 0) !== pq || (it.visitInfo || []).length !== vi.length) { it.providedQty = pq; it.visitInfo = vi; n++; }
-        });
-        if (n) applyRoot(formScope() || tabScope());
-        return true;
+        const response = await fetch(url, { credentials: 'same-origin',
+          headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000) });
+        if (!response.ok) continue;
+        const json = await response.json();
+        if (!stillOpen()) return null;
+        const value = pick(json);
+        if (value) return value;
       } catch (e) { /* следующий адрес */ }
     }
-    return false;
+    return null;
+  }
+  async function freshProv(f) {
+    if (!f || !f.id || !(f.treatmentPlanItems || []).length) return false;
+    const items = await readPlanJson(f.id, json => itemsIn(json, 0));
+    if (!items) return false;
+    const byId = new Map(items.filter(x => x && x.id != null).map(x => [String(x.id), x]));
+    let changed = false;
+    for (const it of f.treatmentPlanItems) {
+      const row = byId.get(String(it.id));
+      if (!row) continue;
+      const qty = +row.providedQty || 0, visits = Array.isArray(row.visitInfo) ? row.visitInfo : [];
+      if ((+it.providedQty || 0) !== qty || JSON.stringify(it.visitInfo || []) !== JSON.stringify(visits)) {
+        it.providedQty = qty;
+        it.visitInfo = visits;
+        changed = true;
+      }
+    }
+    if (changed) applyRoot(formScope() || tabScope());
+    return true;
+  }
+  function clinicalPlanIn(value, id, patient, depth = 0) {
+    if (!value || typeof value !== 'object' || depth > 7) return null;
+    if (String(value.id) === id && String(value.clientInfoID ?? value.clientInfo?.id ?? value.clientID) === patient) {
+      if (value.deleted === true || value.deleted === 1 || value.isDeleted === true || value.isDeleted === 1) return [];
+      const items = value.treatmentPlanItems, stages = value.treatmentPlanStages;
+      const flat = stages == null && Array.isArray(items) && items.length && items.every(row => row?.stageID == null);
+      if (Array.isArray(items) && (Array.isArray(stages) || flat) &&
+          Object.hasOwn(value, 'comment') && Object.hasOwn(value, 'title')) return clinicalPlanRows(value, id);
+    }
+    for (const child of Object.values(value)) {
+      const rows = clinicalPlanIn(child, id, patient, depth + 1);
+      if (rows) return rows;
+    }
+    return null;
+  }
+  const databaseId = value => /^[1-9]\d{0,13}$/.test(String(value)) ? String(value) : null;
+  const numberText = value => String(value ?? '').match(/^-?\d{1,12}(?:\.\d{1,6})?$/)?.[0] ?? null;
+  function clinicalPlanRows(f, id) {
+    if (globalThis.SQNSMZ_PREP?.isSys(f) || String(f.comment || '').includes('[sqnsmz-mem:v1]')) return null;
+    const {user, recipe: parsed} = splitComment(f.comment);
+    const recipe = parsed && Array.isArray(parsed.stages) ? parsed : null;
+    const stages = sqStages(f).map((stage, index) => {
+      const r = recipe?.stages?.[index];
+      return {id:databaseId(stage.id), name:String(stage.name || ''), after:String(r?.after || '')};
+    });
+    if (stages.some(stage => !stage.id)) return null;
+    const items = [];
+    for (const row of f.treatmentPlanItems) {
+      if (!row) return null;
+      const rowId = databaseId(row.id);
+      if (!rowId || !row.name || (row.treatmentPlanID != null && databaseId(row.treatmentPlanID) !== id)) return null;
+      items.push({id:rowId, stageId:databaseId(row.stageID), serviceId:databaseId(row.serviceID),
+        name:String(row.name), type:String(row.type || (row.serviceID ? 'service' : '')),
+        quantity:numberText(row.qty), price:numberText(row.price), sum:numberText(row.sum),
+        discount:numberText(row.discount), provided:numberText(row.providedQty),
+        teeth:(row.teeth || []).map(x => String(x).replace('.', '')).filter(x => /^[1-8][1-8]$/.test(x)).sort()});
+    }
+    const dates = value => String(value ?? '').slice(0, 40);
+    return [{title:String(f.title || ''), date:dates(f.dateFormatted || f.date),
+      created:dates(f.created_at || f.createdAt || f.date), active:f.applied === true || +f.applied === 1,
+      fixed:f.fixedPriceItems === true || +f.fixedPriceItems === 1, status:String(f.status ?? '').slice(0, 100),
+      total:numberText(f.totalPrice), discount:numberText(f.totalDiscount), comment:user, recipe, stages, items}];
+  }
+  // Compare only editable fields when SQNS does not call the success callback.
+  // Stable database IDs and performance totals are assigned by SQNS.
+  function clinicalPlanSignature(f) {
+    const stages = sqStages(f);
+    const lines = (f.treatmentPlanItems || []).map(row => {
+      const stage = row.stageId ?? row.stageID;
+      const index = stages.findIndex(x => stage != null && String(x.id) === String(stage));
+      const service = row.serviceId ?? row.serviceID;
+      return [index, String(service ?? ''), row.name, String(row.type || (service ? 'service' : '')),
+        +(row.quantity ?? row.qty) || 0, +row.discount || 0,
+        (row.teeth || []).map(x => String(x).replace('.', '')).sort()];
+    });
+    const {user, recipe} = Array.isArray(f.items) ? {user:f.comment, recipe:f.recipe} : splitComment(f.comment);
+    const comment = joinComment(user, recipe);
+    return JSON.stringify([String(f.title || ''), +f.applied === 1 || f.active === true,
+      +f.fixedPriceItems === 1 || f.fixed === true, comment, stages.map(stage => String(stage.name || '')), lines]);
+  }
+  function clinicalSavedSignature(row) {
+    return clinicalPlanSignature({...row, treatmentPlanStages:row.stages, treatmentPlanItems:row.items});
   }
   async function openPlan(API, p) {
     const me = PS = Object.assign(blank(), { view: 'build', client: PS.client, planId: p.id, title: p.title || '', verifying: true });
@@ -842,6 +921,6 @@
   function leave() { E.leave(); }
 
   // для печати (print.js): план и карточка пациента на странице
-  const sq = { freshProv, tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, joinComment, cutPrep, fpItems, perTooth, isSvc, planFormulas, addPlanItem, savePlan, showPlanTab };
+  const sq = { freshProv, readPlanJson, clinicalPlanIn, clinicalPlanSignature, clinicalSavedSignature, clientOf, tabScope, formScope, getF, sqStages, visiblePlans, loadSqnsPlan, splitComment, joinComment, cutPrep, fpItems, perTooth, isSvc, planFormulas, addPlanItem, savePlan, showPlanTab };
   globalThis.SQNSMZ_PLANVIEW = { css: CSS, render, bind, leave, beginDraft, sq, _test: { state: () => PS, act: () => ACT, splitComment, joinComment, fpItems, fpLines, perTooth, provOf, MARK, reset: () => { PS = null; ACT = null; } } };
 })();

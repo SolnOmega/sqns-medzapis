@@ -86,7 +86,8 @@ const SQNS_GCAL_SERVER = (() => {
       if (r.code === 'offline') continue;
       if (!r.ok) return r.code==='invalid' ? error('upgrade','Обновите сервер.') : r;
       if (r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
-      if ((clinicalBlock && !r.clinicalVisits) || (clinicalBlock === 'journal' && !r.clinicalJournals)) return error('upgrade','Обновите сервер.');
+      if ((clinicalBlock && !r.clinicalVisits) || (clinicalBlock === 'journal' && !r.clinicalJournals) ||
+          (clinicalBlock === 'plan' && !r.clinicalPlans)) return error('upgrade','Обновите сервер.');
       if (!printing) return endpoint;
       if (!r.printSettings) return error('upgrade','Обновите сервер для обмена настройками печати.');
       const print = url+'/api/server/v1/print';
@@ -405,18 +406,18 @@ const SQNS_GCAL_SERVER = (() => {
       const storage = await vault(link);
       await navigator.locks.request(ns+':delivery:'+link.instance,{ifAvailable:true},async held => {
         if (!held) return;
-        let journalsSupported=true;
+        const unsupported = new Set();
         while (clinicalLink()?.secret === link.secret) {
           const item = await lock(link,async () => (await storage.read()).pending.find(
-            x=>journalsSupported || x.payload.block!=='journal'));
+            x=>!unsupported.has(x.payload.block)));
           if (!item) break;
           const {payload,objectKey,hash,session} = item;
           let result = await send(link,payload);
           if (result.code==='offline' && link.local && link.external && link.local!==link.external &&
               clinicalLink()?.secret===link.secret) result=await send(link,payload,false,true);
           if (clinicalLink()?.secret !== link.secret) break;
-          if (payload.block==='journal' && result.code==='upgrade') {
-            journalsSupported=false;
+          if (result.code==='upgrade') {
+            unsupported.add(payload.block);
             continue;
           }
           const conflict = result.code==='clinical_conflict' || result.code==='invalid';
@@ -448,14 +449,14 @@ const SQNS_GCAL_SERVER = (() => {
   async function clinical(m) {
     const link = clinicalLink();
     if (!link || !navigator.locks) return {ok:false};
-    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance,journals:true};
+    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance,journals:true,plans:true};
     if (m.instance!==link.instance || !Array.isArray(m.items) || m.items.length>50) return {ok:false};
     const storage=await vault(link);
     const result=await lock(link,async () => {
       if (clinicalLink()?.secret!==link.secret) return {ok:false};
       const state=await storage.read();
       let conflicts=0;
-      for (const {patient,block,object,rows,saved} of m.items) {
+      for (const {patient,block,object,rows,saved,deleted} of m.items) {
         const objectKey=JSON.stringify([patient,block,object]);
         const hash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(rows)))));
         const previous=state.pending.findLast(x=>x.objectKey===objectKey);
@@ -466,7 +467,7 @@ const SQNS_GCAL_SERVER = (() => {
           conflicts++;
           continue;
         }
-        const payload={op:'clinical',patient,block,object,rows,base:known?.rev||0,
+        const payload={op:'clinical',patient,block,object,rows,...(deleted ? {deleted:true} : {}),base:known?.rev||0,
           operation:hex(crypto.getRandomValues(new Uint8Array(16)))};
         state.pending.push({payload,objectKey,hash,session:m.session});
       }

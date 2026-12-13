@@ -1591,26 +1591,29 @@
     if (!sq) return {count:0,skipped:0,conflicts:0};
     const planLink = document.querySelector('a[href="#treatmentPlan"]');
     const active = planLink?.closest('.ui-tabs')?.querySelector('.ui-tabs-nav > .ui-state-active > a');
+    const onPlanTab = () => planLink?.parentElement?.classList.contains('ui-state-active');
+    const listed = tab => clinicalId(sq.clientOf(tab)) === c.patient && Array.isArray(tab.treatmentPlans) &&
+      (tab.treatmentPlans.length > 0 || !planLink || onPlanTab());
     let switched = false;
     let count = 0, skipped = 0, conflicts = 0;
     try {
       let tab = sq.tabScope();
-      if ((!tab || !Array.isArray(tab.treatmentPlans)) && planLink && active && active !== planLink && !pageKey().form && !sq.formScope()) {
+      if (!listed(tab) && planLink && active && active !== planLink && !pageKey().form && !sq.formScope()) {
         switched = true;
         await sq.showPlanTab();
         for (let i=0; i<35 && cardStillOpen(c,true); i++) {
           tab = sq.tabScope();
-          if (clinicalId(sq.clientOf(tab)) === c.patient && Array.isArray(tab.treatmentPlans)) break;
+          if (listed(tab) && (tab.treatmentPlans.length || i >= 5)) break;
           await sleep(150);
         }
       }
-      if (!cardStillOpen(c,true) || clinicalId(sq.clientOf(tab)) !== c.patient || !Array.isArray(tab.treatmentPlans))
+      if (!cardStillOpen(c,true) || !listed(tab))
         return {count,skipped:null,conflicts};
       const plans = tab.treatmentPlans.filter(p => clinicalId(p?.id) && !globalThis.SQNSMZ_PREP?.isSys(p) &&
         (p.visible !== false && p.visible !== 0 || p.deleted || p.isDeleted));
       for (const p of plans) {
         if (!cardStillOpen(c,true) || clinicalId(sq.clientOf(sq.tabScope())) !== c.patient ||
-            (switched && !planLink.parentElement.classList.contains('ui-state-active'))) break;
+            (switched && !onPlanTab())) break;
         // Read the same details SQNS fetches on expansion, without replacing the selected form.
         const result = await readClinicalPlan(c, clinicalId(p.id), false, true);
         if (!result) skipped++;
@@ -1619,7 +1622,7 @@
       return {count,skipped,conflicts};
     } finally {
       if (switched && cardStillOpen(c,true) && active.isConnected &&
-          planLink.parentElement.classList.contains('ui-state-active')) active.click();
+          onPlanTab()) active.click();
     }
   }
   function visitPlans(...visits) {

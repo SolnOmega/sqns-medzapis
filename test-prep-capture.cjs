@@ -22,7 +22,7 @@ const form = {$$phase:true, getForm:()=>tab.selectedTreatmentPlan, save(_, callb
   callback();
 }};
 const env = {root:null,SQNSMZ_SVCVIEW:{plan:{}},window:{addEventListener(){}},crypto,AbortSignal,TextEncoder,
-  setInterval,clearInterval,setTimeout,clearTimeout,localStorage:{getItem:key=>key==='currentEmployeeId'?null:'1'},
+  setInterval:(fn,delay)=>setInterval(fn,delay).unref(),clearInterval,setTimeout,clearTimeout,localStorage:{getItem:key=>key==='currentEmployeeId'?null:'1'},
   chScope:()=>null,PATV:()=>({current:()=>({id:7})}),meEid:()=>doctor,pageKey:()=>({clT:'7'}),
   sleep:async()=>{},findWid:()=>null,performance:{getEntriesByType:()=>[]},
   document:{querySelector:()=>null},PLANV:()=>env.SQNSMZ_PLANVIEW,

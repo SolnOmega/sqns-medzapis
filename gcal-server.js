@@ -72,7 +72,7 @@ const SQNS_GCAL_SERVER = (() => {
       });
     });
   }
-  async function route(link, printing = false, externalOnly = false) {
+  async function route(link, printing = false, externalOnly = false, clinicalRequest = false) {
     for (const url of new Set([externalOnly ? null : link.local,link.external])) {
       if (!url) continue;
       // The extension Origin is not a SQNS page Origin. Probe without credentials.
@@ -86,6 +86,7 @@ const SQNS_GCAL_SERVER = (() => {
       if (r.code === 'offline') continue;
       if (!r.ok) return r.code==='invalid' ? error('upgrade','Обновите сервер.') : r;
       if (r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
+      if (clinicalRequest && !r.clinicalVisits) return error('upgrade','Обновите сервер.');
       if (!printing) return endpoint;
       if (!r.printSettings) return error('upgrade','Обновите сервер для обмена настройками печати.');
       const print = url+'/api/server/v1/print';
@@ -133,7 +134,7 @@ const SQNS_GCAL_SERVER = (() => {
     return r;
   }
   async function send(link, payload, printing = false, externalOnly = false) {
-    const url=await route(link,printing,externalOnly);
+    const url=await route(link,printing,externalOnly,payload.op==='clinical');
     if (typeof url!=='string') {
       if (!printing && url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
       return url;

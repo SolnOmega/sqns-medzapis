@@ -15,7 +15,7 @@ const context = {location:{origin},document:{addEventListener(){}},window:{postM
     if (offline || url.startsWith(link.local)) throw Error();
     const m=JSON.parse(params.body);
     if(m.op==='clinical') writes.push(m);
-    return {status:200,json:async()=>({ok:true,service:'sqns-personal',instance:link.instance,scriptCalendar:true,
+    return {status:200,json:async()=>({ok:true,service:'sqns-personal',instance:link.instance,scriptCalendar:true,clinicalVisits:true,
       state:'approved',bearer:'test',operation:m.operation,rev:writes.length})};
   }};
 const server=vm.runInNewContext(fs.readFileSync('gcal-server.js','utf8')+'\nSQNS_GCAL_SERVER',context);

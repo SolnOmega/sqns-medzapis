@@ -161,6 +161,7 @@ const SQNS_GCAL_SERVER = (() => {
           .map(key => [key, value[group][key]])),
       ])),
       logo: typeof value?.logo === 'string' ? value.logo : '',
+      ...(typeof value?.logoColor === 'string' ? {logoColor:value.logoColor} : {}),
     };
   }
   async function printSettings(m) {

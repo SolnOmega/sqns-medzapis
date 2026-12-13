@@ -64,10 +64,13 @@ const direct={getConfig:()=>({data:{v:1,cals:{one:{color:'11',reception:{secret:
   assert.equal(first.data.cals.one.color,'11');
   assert.ok(first.data.cals.one.reception.secret);
   const seed={org:{name:'Клиника', patientId:'private'},logo:'data:image/png;base64,AAAA',
+    logoColor:'data:image/png;base64,BBBB',
     fixed:{fio:'Тестовый'},sign:{formula:'doctor'},texts:{actNote:'Тест'}};
   const print=await bridge.printSettings({op:'getPrint',seed});
   assert.equal(print.data.org.name,'Клиника');
   assert.equal(print.data.org.patientId,undefined);
+  assert.equal(print.data.logo,seed.logo);
+  assert.equal(print.data.logoColor,seed.logoColor);
   assert.equal((await bridge.printSettings({op:'peekPrint'})).rev,print.rev);
   assert.equal(print.bearer,undefined);
   network='down';
@@ -77,6 +80,7 @@ const direct={getConfig:()=>({data:{v:1,cals:{one:{color:'11',reception:{secret:
   const synced=await bridge.printSettings({op:'getPrint'});
   assert.equal(printWrites.length,1);
   assert.equal(synced.data.logo,'');
+  assert.equal(synced.data.logoColor,seed.logoColor);
   network='down';
   const edit={...seed,org:{name:'Офлайн'}};
   assert.ok((await bridge.printSettings({op:'setPrint',rev:synced.rev,value:edit})).pending);

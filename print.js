@@ -9,6 +9,7 @@
 (function () {
   'use strict';
   const LSK = 'sqnsmz.print';
+  const LOGOS = [['logo', 'Чёрно-белый логотип'], ['logoColor', 'Цветной логотип']];
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const badge = (lvl, t) => '<span class="badge ' + lvl + '"><span class="dot"></span>' + esc(t) + '</span>';
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,11 +28,12 @@
     planNote: 'План лечения является ориентировочным. Объём и стоимость лечения могут измениться по клиническим показаниям, о чём пациент информируется заранее. Сроки между этапами указаны примерно и зависят от заживления и индивидуальных особенностей.',
   };
   const DOCS_LIST = [['plan', 'План лечения'], ['act', 'Акт'], ['formula', 'Зубная формула']];
-  const blankSet = () => ({ v: 1, org: { name: '', inn: '', addr: '', phone: '', lic: '', extra: '' }, logo: '', sign: { plan: 'fixed', act: 'fixed', formula: 'doctor' }, fixed: { pos: 'Директор', fio: '' }, texts: {} });
+  const blankSet = () => ({ v: 1, org: { name: '', inn: '', addr: '', phone: '', lic: '', extra: '' }, logo: '', logoColor: '', sign: { plan: 'fixed', act: 'fixed', formula: 'doctor' }, fixed: { pos: 'Директор', fio: '' }, texts: {} });
   function normalize(s) {
     const b = blankSet();
     if (!s || typeof s !== 'object') return b;
-    return { v: 1, org: Object.assign(b.org, s.org || {}), logo: typeof s.logo === 'string' ? s.logo : '', sign: Object.assign(b.sign, s.sign || {}), fixed: Object.assign(b.fixed, s.fixed || {}), texts: Object.assign({}, s.texts || {}) };
+    for (const [key] of LOGOS) if (typeof s[key] === 'string') b[key] = s[key];
+    return { ...b, org: Object.assign(b.org, s.org || {}), sign: Object.assign(b.sign, s.sign || {}), fixed: Object.assign(b.fixed, s.fixed || {}), texts: Object.assign({}, s.texts || {}) };
   }
   function localSet() {
     try { return normalize(JSON.parse(localStorage.getItem(LSK) || 'null')); }
@@ -115,7 +117,9 @@
         const img = new Image();
         img.onerror = () => rej(new Error('Это не картинка (нужен PNG, JPG или SVG)'));
         img.onload = () => {
-          const H = 360, k = Math.min(1, H / (img.naturalHeight || H)), w = Math.max(1, Math.round((img.naturalWidth || H) * k)), h = Math.max(1, Math.round((img.naturalHeight || H) * k));
+          const width = img.naturalWidth || 360, height = img.naturalHeight || 360;
+          const scale = Math.min(1, 1080 / width, 360 / height);
+          const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
           const c = document.createElement('canvas'); c.width = w; c.height = h;
           c.getContext('2d').drawImage(img, 0, 0, w, h);
           try { res(c.toDataURL('image/png')); } catch (e) { rej(e); }
@@ -538,8 +542,12 @@
     const seg = (doc) => '<div class="seg">' + [['none', 'Без подписи'], ['fixed', 'Постоянное лицо'], ['doctor', 'Текущий врач']].map(([v, l]) => '<button data-prs="' + doc + '" data-v="' + v + '" class="' + (s.sign[doc] === v ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
     const ta = (k, l) => '<div class="pr-tl"><span>' + esc(l) + '</span>' + (s.texts[k] != null ? '<button class="link" data-prdef="' + k + '">вернуть по умолчанию</button>' : '') + '</div><textarea class="pr-ta" data-prt="' + k + '">' + esc(text(s, k)) + '</textarea>';
     let h = '<div class="sec"><button class="link" data-pr="back">← К документам</button></div>';
-    h += '<div class="sec"><h2>Шапка документов</h2><div class="card"><div class="pr-logo"><div class="pr-lb">' + (s.logo ? '<img src="' + esc(s.logo) + '" alt="">' : 'логотип') + '</div><div>' +
-      '<button class="pr-btn" data-pr="logo">Загрузить…</button> ' + (s.logo ? '<button class="link" data-pr="nologo">убрать</button>' : '') + '<div class="hint" style="margin:6px 0 0">PNG, JPG или SVG, любой формы</div></div></div>' +
+    const logos = LOGOS.map(([key, label]) => row(label,
+      '<div class="pr-logo"><div class="pr-lb">' + (s[key] ? '<img src="' + esc(s[key]) + '" alt="">' : 'логотип') + '</div><div>' +
+      '<button class="pr-btn" data-pr="logo" data-logo="' + key + '">Загрузить…</button> ' +
+      (s[key] ? '<button class="link" data-pr="nologo" data-logo="' + key + '">убрать</button>' : '') + '</div></div>')).join('');
+    h += '<div class="sec"><h2>Шапка документов</h2><div class="card">' + logos +
+      '<div class="hint">PNG, JPG или SVG</div>' +
       row('Название', inp('name', 'ООО «…»')) + row('ИНН / ОГРН', inp('inn', 'ИНН … · ОГРН …')) + row('Адрес', inp('addr')) + row('Телефон', inp('phone')) + row('Лицензия', inp('lic', '№ … от …')) + row('Своя строка', inp('extra', 'например, сайт или e-mail')) +
       '<div class="hint">Пустые поля не печатаются.</div></div></div>';
     h += '<div class="sec"><h2>Кто подписывает</h2><div class="card">' + DOCS_LIST.map(([k, l]) => row(l, seg(k))).join('') +
@@ -657,18 +665,32 @@
         } finally { saving = false; }
         return;
       }
-      if (a === 'logo') { const f = await pickFile('image/png,image/jpeg,image/svg+xml,image/*'); if (!f) return;
-        try { DRAFT.logo = await shrinkLogo(f); rr(); } catch (er) { API.toast(String(er.message || er), 'bad'); } return; }
-      if (a === 'nologo') { DRAFT.logo = ''; rr(); return; }
+      if (a === 'logo' || a === 'nologo') {
+        const key = e.currentTarget.dataset.logo, draft = DRAFT;
+        if (!draft || !LOGOS.some(([field]) => field === key)) return;
+        if (a === 'logo') {
+          const f = await pickFile('image/png,image/jpeg,image/svg+xml,image/*');
+          if (!f || DRAFT !== draft) return;
+          try {
+            const logo = await shrinkLogo(f);
+            if (DRAFT !== draft) return;
+            draft[key] = logo;
+          } catch (er) { API.toast(String(er.message || er), 'bad'); return; }
+        } else draft[key] = '';
+        rr();
+        return;
+      }
       if (a === 'export') {
         const blob = new Blob([JSON.stringify(DRAFT || getSet(), null, 1)], { type: 'application/json' });
         const u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = 'sqns-nastroyki-pechati.json'; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 2000);
         API.toast('Файл настроек сохранён в «Загрузки»', 'ok'); return;
       }
       if (a === 'import') {
-        const f = await pickFile('application/json,.json'); if (!f) return;
+        const draft = DRAFT, f = await pickFile('application/json,.json');
+        if (!f || DRAFT !== draft) return;
         try { const j = JSON.parse(await f.text()); if (!j || typeof j !== 'object' || !j.org) throw new Error('это не файл настроек печати');
-          DRAFT = Object.assign(blankSet(), { org: Object.assign(blankSet().org, j.org), logo: typeof j.logo === 'string' ? j.logo : '', sign: Object.assign(blankSet().sign, j.sign || {}), fixed: Object.assign(blankSet().fixed, j.fixed || {}), texts: Object.assign({}, j.texts || {}) });
+          if (DRAFT !== draft) return;
+          DRAFT = normalize({...j, logoColor: typeof j.logoColor === 'string' ? j.logoColor : draft.logoColor});
           API.toast('Настройки загружены — проверьте и нажмите «Сохранить»', 'ok'); rr();
         } catch (er) { API.toast('Импорт: ' + (er.message || er), 'bad'); }
       }

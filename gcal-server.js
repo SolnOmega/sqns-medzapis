@@ -45,6 +45,7 @@ const SQNS_GCAL_SERVER = (() => {
         redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(timeout),
         headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       if (response.status===401 || response.status===403 || response.redirected) return denied();
+      if ([502,503,504].includes(response.status)) return offline();
       const result=await response.json().catch(()=>null);
       if (response.status===200 && result?.ok===true) return result;
       const code=result?.code || 'response';
@@ -59,6 +60,7 @@ const SQNS_GCAL_SERVER = (() => {
         onload(r) {
           if (r.finalUrl && r.finalUrl !== url) return resolve(denied());
           if (r.status === 401 || r.status === 403) return resolve(denied());
+          if ([502,503,504].includes(r.status)) return resolve(offline());
           try {
             const result = JSON.parse(r.responseText);
             if (r.status === 200 && result?.ok === true) return resolve(result);
@@ -125,7 +127,7 @@ const SQNS_GCAL_SERVER = (() => {
     if (typeof url!=='string') return url;
     const r=await handshake(link,url,manual);
     if (r.ok && r.state!==link.state) notify();
-    if (!strict() && r.state==='approved' && GM_getValue(cacheKey(link),null)?.dirty && active())
+    if (r.state==='approved' && GM_getValue(cacheKey(link),null)?.dirty && active())
       void handle({op:'config'},SQNS_GCAL_DIRECT).catch(()=>{});
     return r;
   }
@@ -201,7 +203,6 @@ const SQNS_GCAL_SERVER = (() => {
       }
       if (['offline','unavailable','response','server'].includes(result.code)) {
         if (!saving) return previous || result;
-        if (strict()) return result;
         const edit=crypto.randomUUID();
         GM_setValue(key,{rev:cached.rev,edit,data:payload.value});
         return {ok:true,rev:edit,data:payload.value,pending:true};
@@ -235,9 +236,7 @@ const SQNS_GCAL_SERVER = (() => {
     const link=current();
     return link && ['approved','unknown'].includes(link.state) && !GM_getValue(ns+':manual',false) ? link : null;
   }
-  const strict=()=>GM_getValue(ns+':strict',false);
-  function manual(value,only=false) {
-    GM_setValue(ns+':strict',only);
+  function manual(value) {
     GM_setValue(ns+':manual',value);
   }
   async function intent(m) {
@@ -298,6 +297,7 @@ const SQNS_GCAL_SERVER = (() => {
       GM_setValue(marker,{id:payload.operationId,reqId:payload.reqId});
     }
     r ||= await send(link,payload);
+    if (r.code==='unavailable') r=offline();
     if (r.code==='offline' && GM_getValue(key+'.denied',false)) r=denied();
     // Without a verified catalog there is no safe automatic fallback.
     if (mutation) {
@@ -305,7 +305,7 @@ const SQNS_GCAL_SERVER = (() => {
       if (r.code!=='uncertain') GM_deleteValue(marker);
     }
     if (current()?.secret!==link.secret) return denied();
-    if (!strict() && r.code==='offline' && cached) {
+    if (r.code==='offline' && cached) {
       if (m.op==='setConfig') {
         if (JSON.stringify(m.rev)!==JSON.stringify(cached.rev)) return {...error('conflict',messages.conflict),data:cached.config,rev:cached.rev};
         for (const id of new Set([...Object.keys(cached.config.cals),...Object.keys(payload.config.cals)])) {
@@ -367,5 +367,5 @@ const SQNS_GCAL_SERVER = (() => {
   async function blocked(m) {
     return ['create','update','remove','move'].includes(m.op) && GM_getValue(await intent(m),null);
   }
-  return {active,connect,handle,manual,blocked,uncertain,current,strict,printSettings};
+  return {active,connect,handle,manual,blocked,uncertain,current,printSettings};
 })();

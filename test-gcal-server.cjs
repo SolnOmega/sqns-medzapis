@@ -15,6 +15,7 @@ const ctx=vm.createContext({
     calls.push(q.url);
     const reply=obj=>q.onload({status:200,finalUrl:q.url,responseText:JSON.stringify(obj)});
     if (network==='down'||q.url.startsWith(address.local)) return q.onerror();
+    if (network==='gateway') return q.onload({status:503,finalUrl:q.url,responseText:'Gateway offline'});
     assert.equal(q.method,'POST');
     if (body.op==='status') assert.equal(body.credential,undefined);
     if (body.op==='status') return reply({ok:true,instance:address.instance,service:'sqns-personal',scriptCalendar:true,printSettings:true});
@@ -73,6 +74,7 @@ const direct={getConfig:()=>({data:{v:1,cals:{one:{color:'11',reception:{secret:
   assert.equal(print.data.logoColor,seed.logoColor);
   assert.equal((await bridge.printSettings({op:'peekPrint'})).rev,print.rev);
   assert.equal(print.bearer,undefined);
+  gm.set('personal-v1:'+origin+':strict',true);
   network='down';
   const offlinePrint=await bridge.printSettings({op:'setPrint',rev:print.rev,value:{...seed,logo:''}});
   assert.equal(offlinePrint.pending,true);
@@ -115,15 +117,13 @@ const direct={getConfig:()=>({data:{v:1,cals:{one:{color:'11',reception:{secret:
   assert.equal(fallback,0);
   network='ok';
   await bridge.handle({op:'boot'},direct);
-  network='down';
-  bridge.manual(false,true);
-  assert.equal((await bridge.handle({op:'list',cals:['one']},direct)).code,'offline');
-  assert.equal(fallback,0);
-  bridge.manual(false);
-  assert.equal((await bridge.handle({op:'create',cal:'one'},direct)).code,'uncertain');
-  assert.equal(fallback,0);
-  await bridge.handle({op:'list',cals:['one']},direct);
+  network='gateway';
+  assert.equal((await bridge.handle({op:'boot'},direct)).config.cals.one.color,'11');
+  assert.equal((await bridge.handle({op:'list',cals:['one']},direct)).ok,true);
   assert.equal(fallback,1);
+  assert.equal((await bridge.handle({op:'create',cal:'one'},direct)).code,'uncertain');
+  assert.equal(fallback,1);
+  network='down';
   b.config.cals.one.color='7';
   assert.ok((await bridge.handle({op:'setConfig',config:b.config,rev:b.rev},direct)).pending);
   network='ok';

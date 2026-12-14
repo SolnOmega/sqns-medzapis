@@ -1478,6 +1478,16 @@
     return {patient:c.patient,block:'visit',object,rows,saved};
   }
   const clinicalKey = item => item.block + ':' + item.object;
+  const formulaSnapshot = json => PRIMV()?.clinicalSnapshot?.(json);
+  function latestFormulaVisit(c) {
+    return visitsAll(c.ch).filter(v => visitIdentity(v) && (!ownerId(v) || ownerId(v) === c.patient))
+      .sort((a,b) => (vDate(b) || hDate(b.date).t) - (vDate(a) || hDate(a.date).t) ||
+        Number(visitIdentity(b)) - Number(visitIdentity(a)))[0];
+  }
+  function formulaItem(c, snapshot, visit = null, date = '') {
+    return {patient:c.patient,block:'formula',object:c.patient,rows:[snapshot],
+      ...(visit ? {saved:true,visit,date} : {})};
+  }
   function journalItemsOf(c, v, editor = false) {
     if (!v || !Array.isArray(v.journals) || (ownerId(v) && ownerId(v)!==c.patient) ||
         v.journals.length>100) return;
@@ -1894,6 +1904,7 @@
     const original=ch.saveAll;
     ch.saveAll=function(...args) {
       const c=clinicalCard, success=args[1];
+      let submittedFormula, formulaForm, originalFormula, formulaDate;
       try {
         const before=c?.ch===ch && cardStillOpen(c) ? pageKey() : null;
         if (before?.form && before.vis && (!before.clV || before.clV===c.patient)) {
@@ -1909,6 +1920,22 @@
           const existing=before.vis==='new' ?
             new Set([...c.history.visits,selected].map(visitIdentity).filter(Boolean)) : null;
           const previous=c.history.visits.find(v => visitIdentity(v) === before.vis);
+          if (c.formula && before.clV === c.patient) {
+            try {
+              const fx = SVCV()?.fx, comp = fx?.fComp();
+              const baseline = formulaSnapshot(before.form.dentalFormula);
+              const live = comp?.form === before.form ? formulaSnapshot(fx.fJson(comp)) : null;
+              const latest = latestFormulaVisit(c);
+              if (!latest || before.vis === 'new' || visitIdentity(latest) === before.vis ||
+                  (live && (comp.needToSaveDentalFormula === true ||
+                    baseline && JSON.stringify(live) !== JSON.stringify(baseline)))) {
+                formulaForm = before.form;
+                originalFormula = formulaForm.dentalFormula;
+                submittedFormula = live || baseline;
+                formulaDate = hDate(formulaForm.date || previous?.date).s;
+              }
+            } catch {}
+          }
           const diaryBaseline=c.journals && !sharesVisitJournals(previous,before.form) && journalItemsOf(c,previous);
           const linked = c.plans && visitPlans(before.form, selected, previous);
           if (linked) for (const id of c.visitPlans.get(before.vis) || []) linked.add(id);
@@ -1924,6 +1951,8 @@
             const saved=selectedAfter || history;
             const detached=history && history!==previous && history!==formAfter ? history : null;
             const items=[];
+            if (submittedFormula) items.push(formulaItem(c,submittedFormula,id,
+              formulaDate || hDate(saved?.date || formAfter?.date).s));
             if (captured) {
               const current=visitSnapshot(c,formAfter || saved,true);
               const shape=x=>JSON.stringify(x.rows.map(({rowId,...row})=>row));
@@ -1961,7 +1990,13 @@
           };
         }
       } catch {}
-      return original.apply(this,args);
+      const result = original.apply(this,args);
+      // SQNS rebuilds dentalFormula from its service in saveAll before posting the form.
+      // Copy it in this turn, before the next edit or patient switch.
+      if (formulaForm && (formulaForm.dentalFormula !== originalFormula || !submittedFormula)) {
+        try { submittedFormula = formulaSnapshot(formulaForm.dentalFormula) || submittedFormula; } catch {}
+      }
+      return result;
     };
     clinicalHooks.add(ch);
   }
@@ -1973,6 +2008,21 @@
     try {
       refreshClinicalButtons();
       const initial=pageKey();
+      let formula = manual && c.formula ? false : null;
+      if (manual && c.formula && ch) {
+        const latest = latestFormulaVisit(c);
+        // The history list supplies the saved copy, even while a visit editor is open.
+        // The current editor is a fallback only for the newest visit and while its formula is clean.
+        const editor = initial.vis === visitIdentity(latest) && initial.clV === c.patient ? initial.form : null;
+        const fx = editor && SVCV()?.fx, comp = fx && fx.fComp?.();
+        const snapshot = latest && (latest !== initial.form && formulaSnapshot(latest.dentalFormula) ||
+          editor && !editor.needToSaveDentalFormula && !comp?.needToSaveDentalFormula &&
+          (formulaSnapshot(editor.dentalFormula) || comp?.form === editor && formulaSnapshot(fx.fJson(comp))));
+        if (snapshot) {
+          conflicts += await submitClinical(c,[formulaItem(c,snapshot)]);
+          formula = true;
+        }
+      }
       while (ch) {
         if (!cardStillOpen(c)) throw Error();
         const page=historyItems(c);
@@ -1990,7 +2040,7 @@
         }
       }
       const plans = manual && c.plans ? await collectPlans(c) : null;
-      return {conflicts:conflicts+(plans?.conflicts || 0),skipped,plans,complete:!ch || ch.pageEnd===true,
+      return {conflicts:conflicts+(plans?.conflicts || 0),skipped,plans,formula,complete:!ch || ch.pageEnd===true,
         count:new Set([...c.sent].filter(key=>key.startsWith('visit:') || key.startsWith('journal:')).map(key=>key.split(':')[1])).size};
     } finally { clinicalBusy=false; refreshClinicalButtons(); }
   }
@@ -2020,6 +2070,7 @@
       clinicalCard.journals=status.journals===true;
       clinicalCard.plans=status.plans===true;
       clinicalCard.prep=status.prep===true;
+      clinicalCard.formula=status.formula===true;
       if (clinicalCard.plans) scanOpenedPlan(clinicalCard);
       if (clinicalCard.prep) scanOpenedPrep(clinicalCard);
       if (ch && (clinicalCard.journals || clinicalCard.history.visits.length!==clinicalCard.scanned ||
@@ -2062,11 +2113,14 @@
         if (isOpen && VIEW==='svc' && VLIST) render();
         if (result.conflicts || c.conflict) return toast('Данные изменились. Откройте карточку заново.','bad');
         const plans=result.plans;
-        const partial=result.skipped || !result.complete || (plans && plans.skipped!==0);
+        const partial=result.skipped || !result.complete || (plans && plans.skipped!==0) || result.formula===false;
         const planSummary=!plans?'':plans.skipped===null?' · откройте «Планы лечения» в SQNS и повторите ↻':
           ' · планов: '+plans.count+(plans.skipped?' · пропущено планов: '+plans.skipped:'');
         toast((partial?'История прочитана частично. ':'')+'Обработано визитов: '+result.count+
-          (result.skipped?' · пропущено: '+result.skipped:'')+planSummary+'. Отправка в фоне.',partial?'bad':'ok');
+          (result.skipped?' · пропущено: '+result.skipped:'')+planSummary+
+          (result.formula===null?'':result.formula?' · зубная формула прочитана':
+            ' · откройте последний сохранённый визит и повторите ↻ для зубной формулы')+
+          '. Отправка в фоне.',partial?'bad':'ok');
       } catch {
         if (cardStillOpen(c,true)) toast('Дозагрузка прервана. Собранные данные сохранены в очереди.','bad');
       }

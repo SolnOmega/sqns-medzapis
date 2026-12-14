@@ -87,7 +87,8 @@ const SQNS_GCAL_SERVER = (() => {
       if (!r.ok) return r.code==='invalid' ? error('upgrade','Обновите сервер.') : r;
       if (r.instance !== link.instance || r.service !== 'sqns-personal' || !r.scriptCalendar) return denied();
       if ((clinicalBlock && !r.clinicalVisits) || (clinicalBlock === 'journal' && !r.clinicalJournals) ||
-          (clinicalBlock === 'plan' && !r.clinicalPlans) || (clinicalBlock === 'prep' && !r.clinicalPrep)) return error('upgrade','Обновите сервер.');
+          (clinicalBlock === 'plan' && !r.clinicalPlans) || (clinicalBlock === 'prep' && !r.clinicalPrep) ||
+          (clinicalBlock === 'formula' && !r.clinicalFormula)) return error('upgrade','Обновите сервер.');
       if (!printing) return endpoint;
       if (!r.printSettings) return error('upgrade','Обновите сервер для обмена настройками печати.');
       const print = url+'/api/server/v1/print';
@@ -455,7 +456,7 @@ const SQNS_GCAL_SERVER = (() => {
   async function clinical(m) {
     const link = clinicalLink();
     if (!link || !navigator.locks) return {ok:false};
-    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance,journals:true,plans:true,prep:true};
+    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance,journals:true,plans:true,prep:true,formula:true};
     if (m.instance!==link.instance || !Array.isArray(m.items) || m.items.length>50) return {ok:false};
     const storage=await vault(link);
     const result=await lock(link,async () => {
@@ -463,7 +464,7 @@ const SQNS_GCAL_SERVER = (() => {
       const state=await storage.read();
       let conflicts=0;
       const accepted = new Map();
-      for (const {patient,block,object,rows,saved,deleted,requires} of m.items) {
+      for (const {patient,block,object,rows,saved,deleted,requires,visit,date} of m.items) {
         const objectKey=JSON.stringify([patient,block,object]);
         const hash=await clinicalHash(rows);
         const dependencyKey=requires && JSON.stringify([patient,block,requires]);
@@ -471,7 +472,8 @@ const SQNS_GCAL_SERVER = (() => {
         const previous=state.pending.findLast(x=>x.objectKey===objectKey);
         const known=state.known[objectKey];
         const refreshVisit = block==='visit' && saved===true;
-        if ((previous || known)?.hash===hash &&
+        const confirmFormula = block==='formula' && saved===true && !!visit;
+        if ((previous || (!confirmFormula && known))?.hash===hash &&
             (!refreshVisit || (previous ? previous.payload.saved : known.saved))) {
           accepted.set(objectKey,hash);
           continue;
@@ -486,7 +488,8 @@ const SQNS_GCAL_SERVER = (() => {
           continue;
         }
         const payload={op:'clinical',patient,block,object,rows,...(deleted ? {deleted:true} : {}),
-          ...(refreshVisit ? {saved:true} : {}),base:known?.rev||0,
+          ...(refreshVisit || confirmFormula ? {saved:true} : {}),
+          ...(confirmFormula ? {visit,date} : {}),base:known?.rev||0,
           operation:hex(crypto.getRandomValues(new Uint8Array(16)))};
         state.pending.push({payload,objectKey,hash,session:m.session,...(dependency ? {dependency} : {})});
         accepted.set(objectKey,hash);

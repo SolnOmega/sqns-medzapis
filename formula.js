@@ -669,6 +669,43 @@
   // неподвижная схема (план, печать): без точек «изменено» и без кружков-перемычек
   const staticSvg = (M) => withModel(M, () => TD.map({ view: (t) => Object.assign(view(t), { chg: false }), linked: (a, b) => !!F.links[lk(a, b)], cls: 'omap pmap', attr: 'data-pt',
     labels: (t) => esc(letters(F.t[t], false)) }));
+  function clinicalSnapshot(json) {
+    let j = json;
+    try { if (typeof j === 'string') j = JSON.parse(j); } catch { return null; }
+    if (!j?.permanentTeeth) return null;
+    const model = {t:{},links:{}}, teeth = {};
+    const labelOf = (entry, fallback) => String(
+      (typeof entry === 'string' ? entry : entry?.name || entry?.title) || fallback
+    ).trim().slice(0,160);
+    for (const t of ALL) {
+      if (!j.permanentTeeth[t]?.locations) continue;
+      const active = activeStates(j,t).sort();
+      model.t[t] = fromStates(active,t);
+      teeth[t] = {states:active.map(code => {
+        const [location,state] = code.split(':');
+        const name = labelOf(j.stateNames?.[state],state.replace(/_/g,' '));
+        const root = /^canal/.test(location) ? TD.canalRoot(t,location) : null;
+        const fallbackArea = location === 'canalExtra' ? 'дополнительный канал' :
+          root && TD.rootsOf(t).length > 1 ? TD.ROOT_NAME[root] + ' канал' : '';
+        const area = labelOf(j.surfaceLocationNames?.[location] || j.locationNames?.[location],fallbackArea);
+        return [code, name + (area ? ' · ' + area : '')];
+      })};
+    }
+    if (!Object.keys(teeth).length) return null;
+    for (const jaw of Object.values(SEQ)) jaw.forEach((t,i) => {
+      const next = jaw[i+1], a = model.t[t], b = model.t[next];
+      if (a && b && hasFix(a) && hasFix(b) && (a.cons.k === 'pont' || b.cons.k === 'pont'))
+        model.links[lk(t,next)] = true;
+    });
+    return withModel(model, () => {
+      for (const [t,tooth] of Object.entries(teeth)) {
+        const {chg,...drawing} = view(t);
+        tooth.view = drawing;
+        tooth.label = letters(F.t[t],false,t);
+      }
+      return {teeth,links:Object.keys(model.links)};
+    });
+  }
   // схема формулы пациента для других вкладок (подготовка): рисунок не редактируется, клик — по атрибуту o.attr,
   // подписи и подсветка зубов — свои (o.labels, o.gcls)
   const mapSvg = (M, o) => withModel(M, () => TD.map({ view: (t) => Object.assign(view(t), { chg: false }), linked: (a, b) => !!F.links[lk(a, b)],
@@ -1136,7 +1173,7 @@
     // перед сборкой медзаписи: другой пациент / визит — сброс; без правки на вкладке — формула перечитается при обращении
     sync: () => { guard(); if (F && fresh() && !BUSY && !Object.keys(FS).some((k) => FS[k] && (FS[k].src === 'user' || FS[k].src === 'chips'))) F = null; },
     descr: () => (F ? descr() : ''), diags: () => diags(), forDiary,
-    modelFromJson, staticSvg, mapSvg, modelOfPage, legendHtml, legendKeysOf, anamTable, current,
+    modelFromJson, staticSvg, mapSvg, modelOfPage, legendHtml, legendKeysOf, anamTable, current, clinicalSnapshot,
     descrOf: (M) => withModel(M, descr), tableOf: (M) => withModel(M, tableHtml), diagOf: (M) => withModel(M, diagText), letters: (t, full) => (F ? letters(F.t[t], full, t) : ''), LEGEND_TXT, colOf,
     _test: { detect, toggleIn, ALG, INF, pendOf, pendAdd, whoNow, model: () => F, setBrush, setRoot, clickTooth, allOps, opsFor, fromStates, fromCell, letters, descr, diagText, anamChanges, tableRow, FS: () => FS, load },
   };

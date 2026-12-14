@@ -91,6 +91,7 @@ const api = vm.runInNewContext(code + '\nclinicalMessage=bridge; ({tick:clinical
   assert.equal(result.formula,true);
   assert.equal(result.skipped,0);
   assert.equal(result.plans.count,1);
+  assert.equal(result.plans.carriers,1);
   assert.equal(result.plans.skipped,0);
   assert.deepEqual(switches,['history','plans','info']);
   assert.deepEqual(visited,[20,15]);
@@ -108,6 +109,13 @@ const api = vm.runInNewContext(code + '\nclinicalMessage=bridge; ({tick:clinical
   await api.refresh();
   assert.equal(selected,previous);
   assert.deepEqual(visited.slice(-2),[20,15]);
+  assert.equal(tab,'history');
+
+  form={...previous,needToSaveDentalFormula:true};
+  const beforeDraft = visited.length;
+  const blocked = await api.refresh();
+  assert.equal(blocked.formula,false);
+  assert.equal(visited.length,beforeDraft);
   assert.equal(tab,'history');
 
   selected=previous;

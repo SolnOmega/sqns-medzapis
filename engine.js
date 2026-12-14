@@ -1432,8 +1432,15 @@
   const clinicalHooks = new WeakSet(), planSaveHooks = new WeakSet(), planSaveAttempts = new WeakMap(), clinicalOpened = new WeakMap();
   const clinicalId = x => /^[1-9]\d{0,13}$/.test(String(x)) ? String(x) : null;
   const ownerId = v => clinicalId(v?.clientInfoID ?? v?.clientInfo?.id ?? v?.clientID);
+  function clinicalTabLink(hash) {
+    if (typeof document === 'undefined') return null;
+    const selector = 'a[href="' + hash + '"]';
+    const links = document.querySelectorAll?.(selector);
+    return links?.[links.length-1] || document.querySelector?.(selector);
+  }
   function sameClinicalPatient(c) {
     if (!c || clinicalCard!==c || c.instance!==clinicalInstance || c.doctor!==meEid() ||
+        c.cardLink?.isConnected === false ||
         c.user!==localStorage.getItem('currentUserId') || c.patient!==clinicalId(PATV()?.current()?.id)) return false;
     const ch = chScope(), k = pageKey();
     return [k.clV,k.clT,ownerId(ch?.caseHistory),ownerId(ch?.selectedVisit)].every(id=>!id || id===c.patient);
@@ -1522,6 +1529,15 @@
     return !!(form && !visitIdentity(form) && (form.visitItems?.length || form.journals?.length || String(form.comment || '').trim()) ||
       form?.needToSaveDentalFormula ||
       scope?.needToSaveDentalFormula || scope?.$dirty);
+  }
+  function visitEditorDirty() {
+    const root = typeof document !== 'undefined' && document.querySelector?.('[ng-controller="VisitFormController"]');
+    return !!(root?.getClientRects?.().length &&
+      (root.matches('.ng-dirty') || root.querySelector('form.ng-dirty, [ng-form].ng-dirty')));
+  }
+  function clinicalNavigationBlocked(c) {
+    const {form} = pageKey();
+    return clinicalDraft(form,visitFormulaComponent(c.ch,form)) || visitEditorDirty() || PATV()?.dirty?.();
   }
   function expandClinicalFormula() {
     if (typeof document === 'undefined') return null;
@@ -1821,16 +1837,16 @@
   async function collectPlans(c) {
     const sq = planTools();
     if (!sq) return {count:0,skipped:0,conflicts:0};
-    const planLink = document.querySelector('a[href="#treatmentPlan"]');
+    const planLink = clinicalTabLink('#treatmentPlan');
     const onPlanTab = () => planLink?.parentElement?.classList.contains('ui-state-active');
     const listed = tab => clinicalId(sq.clientOf(tab)) === c.patient && Array.isArray(tab.treatmentPlans) &&
       (tab.treatmentPlans.length > 0 || !planLink || onPlanTab());
     let switched = false;
     let count = 0, carriers = 0, skipped = 0, conflicts = 0;
     let tab = sq.tabScope();
-    if (!listed(tab) && planLink && !onPlanTab() && !clinicalDraft(pageKey().form)) {
+    if (!listed(tab) && planLink && !onPlanTab() && !clinicalNavigationBlocked(c)) {
       switched = true;
-      await sq.showPlanTab();
+      planLink.click();
       for (let i=0; i<35 && cardStillOpen(c,true); i++) {
         tab = sq.tabScope();
         if (listed(tab) && (tab.treatmentPlans.length || i >= 5)) break;
@@ -2062,11 +2078,10 @@
   }
   async function openClinicalVisit(c, visit) {
     const id = visitIdentity(visit), ch = c.ch;
-    const current = pageKey().form;
     const editor = selectedClinicalVisit(c,id);
     if (editor) return editor;
     if (!cardStillOpen(c) || typeof ch.clickSelectVisit !== 'function' ||
-        clinicalDraft(current,visitFormulaComponent(ch,current))) return null;
+        clinicalNavigationBlocked(c)) return null;
     PAGE_QUIET = Date.now();
     apply(ch,()=>ch.clickSelectVisit(visit));
     for (let i=0; i<40 && cardStillOpen(c); i++) {
@@ -2122,10 +2137,7 @@
       let visitItem, diaryItem;
       if (editor) {
         const comp = needsFormula ? visitFormulaComponent(ch,editor) : null;
-        const visitRoot = typeof document !== 'undefined' && document.querySelector?.('[ng-controller="VisitFormController"]');
-        const dirtyEditor = visitRoot && (visitRoot.matches?.('.ng-dirty') ||
-          visitRoot.querySelector?.('form.ng-dirty, [ng-form].ng-dirty'));
-        if (!clinicalDraft(editor,comp) && !dirtyEditor) {
+        if (!clinicalDraft(editor,comp) && !visitEditorDirty()) {
           if (services) visitItem = visitSnapshot(c,{...editor,id});
           if (journals) {
             let diaries = journalItemsOf(c,editor) || journalItemsOf(c,ch.selectedVisit);
@@ -2166,8 +2178,8 @@
   async function collectClinical(c,manual) {
     if (clinicalBusy || !(manual ? sameClinicalPatient(c) : cardStillOpen(c,true))) return;
     clinicalBusy=true;
-    const historyLink = manual && typeof document !== 'undefined' && document.querySelector?.('a[href="#caseHistory"]');
-    const planLink = manual && typeof document !== 'undefined' && document.querySelector?.('a[href="#treatmentPlan"]');
+    const historyLink = manual && clinicalTabLink('#caseHistory');
+    const planLink = manual && clinicalTabLink('#treatmentPlan');
     const nav = (historyLink || planLink || null)?.closest('.ui-tabs');
     const originalTab = nav?.querySelector('.ui-tabs-nav > .ui-state-active > a');
     const originalSelection = chScope()?.selectedVisit;
@@ -2181,7 +2193,7 @@
           document.addEventListener?.('pointerdown',cancel,true);
           document.addEventListener?.('keydown',cancel,true);
         }
-        if (historyLink && originalTab !== historyLink && !clinicalDraft(pageKey().form)) historyLink.click();
+        if (historyLink && originalTab !== historyLink && !clinicalNavigationBlocked(c)) historyLink.click();
         if (historyLink) {
           for (let i=0; i<40 && cardStillOpen(c,true); i++) {
             const ch = chScope();
@@ -2197,7 +2209,7 @@
       }
       const result = await collectClinicalHistory(c,manual);
       if (manual && originalId && cardStillOpen(c) && visitIdentity(c.ch?.selectedVisit) !== originalId &&
-          !clinicalDraft(pageKey().form)) {
+          !clinicalNavigationBlocked(c)) {
         const original = visitsAll(c.ch).find(visit=>visitIdentity(visit) === originalId);
         if (original) await openClinicalVisit(c,original);
       }
@@ -2206,7 +2218,8 @@
         count:new Set([...c.sent].filter(key=>key.startsWith('visit:') || key.startsWith('journal:')).map(key=>key.split(':')[1])).size};
     } finally {
       if (manual) {
-        if (originalTab?.isConnected && cardStillOpen(c,true) && !originalTab.parentElement?.classList.contains('ui-state-active'))
+        if (originalTab?.isConnected && cardStillOpen(c,true) && !clinicalNavigationBlocked(c) &&
+            !originalTab.parentElement?.classList.contains('ui-state-active'))
           originalTab.click();
         if (typeof document !== 'undefined') {
           document.removeEventListener?.('pointerdown',cancel,true);
@@ -2235,11 +2248,11 @@
         const sq = status.plans ? planTools() : null, tab = sq?.tabScope();
         if (!patient || (ch && !Array.isArray(ch.caseHistory?.visits))) return;
         if (!ch && PATV()?.current()?.src !== 'card' && clinicalId(sq?.clientOf(tab)) !== patient) return;
-        if (!ch && clinicalCard?.patient === patient && clinicalCard.instance === clinicalInstance &&
-            clinicalCard.user === localStorage.getItem('currentUserId') && clinicalCard.doctor === meEid()) return;
-        const anchor = ch?.caseHistory || tab;
+        const cardLink = clinicalTabLink('#caseHistory');
+        if (!ch && sameClinicalPatient(clinicalCard) && clinicalCard.cardLink === cardLink) return;
+        const anchor = ch?.caseHistory || cardLink || tab;
         if (anchor && !clinicalOpened.has(anchor)) clinicalOpened.set(anchor, Date.now());
-        clinicalCard={ch,patient,history:ch?.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
+        clinicalCard={ch,patient,cardLink,history:ch?.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
           instance:clinicalInstance,session:crypto.randomUUID(),opened:anchor ? clinicalOpened.get(anchor) : Date.now(), plans:status.plans===true,
           journals:status.journals===true,sent:new Set(),confirmed:new Set(),planReads:new Map(),prepReads:new Map(),prepSaves:new Map(),visitPlans:new Map(),journalSaves:new Map()};
         if (ch) observeSave(ch);

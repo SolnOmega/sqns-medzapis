@@ -545,6 +545,7 @@
   .col{background:#fff;border:1.5px dashed #cbd5e1;border-radius:14px;padding:10px;min-height:300px;display:flex;flex-direction:column;gap:8px;transition:background .12s,border-color .12s}
   .col.dz{border-color:#6366f1;background:#eef2ff}
   .col h3{margin:0;font-size:13px;font-weight:800;color:#334155;display:flex;align-items:center;gap:8px} .col h3 .n{font-size:11.5px;color:#64748b;font-weight:700}
+  .rgc .col h3{flex-wrap:wrap}
   .col .empty{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:#94a3b8;padding:14px;line-height:1.5}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
   .tl{position:relative;background:#f1f5f9;border-radius:10px;overflow:hidden;border:1px solid #e2e8f0}
@@ -806,7 +807,8 @@
     const ph = all.filter((p) => ofKind(p, UI.kind)), rg = UI.kind === 'xray';
     return kindTabs(all) + '<div class="cols' + (rg ? ' rgc' : '') + '">' + SECT.map(([k, l]) => {
       const L = ph.filter((p) => p.section === k).sort((a, b) => (a.added || 0) - (b.added || 0));
-      return '<div class="col" data-drop="' + k + '"><h3>' + l + ' <span class="n">' + (L.length || '') + '</span><span class="sp"></span><button class="btn sm pri" data-a="pick" data-s="' + k + '">＋ Добавить</button></h3>' +
+      const paste = rg ? '<button class="btn sm" data-a="pasteRg" data-s="' + k + '">Вставить из буфера</button>' : '';
+      return '<div class="col" data-drop="' + k + '"><h3>' + l + ' <span class="n">' + (L.length || '') + '</span><span class="sp"></span>' + paste + '<button class="btn sm pri" data-a="pick" data-s="' + k + '">＋ Добавить</button></h3>' +
         (L.length ? '<div class="grid">' + L.map((p) => tile(p)).join('') + '</div>' : '<div class="empty">' + (rg ? 'Перетащите снимки сюда<br>или «＋ Добавить»<br>JPEG-экспорт из EasyDent' : 'Перетащите фото сюда<br>или «＋ Добавить»<br>CR3, JPEG, фото с телефона') + '</div>') + '</div>';
     }).join('') + '</div>';
   }
@@ -953,6 +955,43 @@
     if (!A.caseId) { draft = A.draft || (A.draft = { title: A.title.trim(), teeth: sortT(A.teeth) }); draft.title = A.title.trim(); draft.teeth = sortT(A.teeth); }
     enqueue(UI.pid, files, { visitId: v.length === 1 ? String(v[0].id) : null, vs: v.length === 1 ? v[0].sum || '' : '', date: A.date, section: section || 'before', teeth: sortT(A.teeth), caseId: A.caseId || null, caseDraft: draft, doc: UI.ctx.doc || '', type: UI.kind });
   }
+  async function pasteRadiograph(section, button) {
+    const outside = UI.mode === 'add';
+    const selected = outside ? UI.add : UI.caseDraft;
+    const caseId = outside ? selected?.caseId : UI.caseId;
+    if (!caseId && !selected) { mini('Выберите случай'); return; }
+    if (!caseId && !selected.title.trim()) { mini('Укажите название случая'); return; }
+    if (!navigator.clipboard?.read) { mini('Браузер не поддерживает чтение буфера. Используйте «Добавить».'); return; }
+    const context = () => {
+      const draft = outside ? UI.add : UI.caseDraft;
+      return JSON.stringify([UI.open, UI.pid, UI.mode, UI.kind, UI.visitId, UI.caseId, UI.ctx?.doc,
+        draft?.caseId, draft?.date, draft?.title, draft?.teeth]);
+    };
+    const target = context();
+    const formats = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+    const files = [];
+    button.disabled = true;
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const type = Object.keys(formats).find((format) => item.types.includes(format));
+        if (!type) continue;
+        const blob = await item.getType(type);
+        if (blob.size) files.push(new File([blob], 'Rg-' + uid() + '.' + formats[type], { type }));
+      }
+    } catch (e) {
+      mini(e?.name === 'NotAllowedError' ? 'Разрешите браузеру чтение буфера обмена и повторите' : 'Не удалось прочитать буфер обмена');
+      return;
+    } finally { button.disabled = false; }
+    const current = ctxNow();
+    if (context() !== target || String(current?.pid) !== UI.pid || current?.doc !== UI.ctx?.doc) {
+      if (UI.open) mini('Альбом изменился. Повторите вставку в нужном разделе.');
+      return;
+    }
+    if (!files.length) { mini('В буфере обмена нет снимка. Скопируйте изображение из программы.'); return; }
+    if (outside) addOutside(files, section);
+    else addToVisit(section, files);
+  }
   async function saveSoft(msg) {
     try { await saveIdx(UI.pid); if (msg) mini(msg); } catch (e) { mini('Не сохранилось: ' + ((e && e.message) || e)); }
     if (API && API.onCounts) API.onCounts();
@@ -1046,6 +1085,7 @@
         case 'pickcase': UI.pick = !UI.pick; render(); return;
         case 'editT': UI.editT = !UI.editT; render(); return;
         case 'pick': { const s0 = el.dataset.s; if (UI.mode === 'add' && !UI.add.caseId && !UI.add.title.trim()) { mini('Укажите название случая'); return; } pickFiles((f) => (UI.mode === 'add' ? addOutside(f, s0) : addToVisit(s0, f))); return; }
+        case 'pasteRg': await pasteRadiograph(el.dataset.s, el); return;
         case 'menu': UI.menu = UI.menu === id ? null : id; render(); return;
         case 'mvto': { const p = d && live(d.photos).find((x) => x.id === id); if (p) { touch(p, { section: el.dataset.s }); UI.menu = null; render(); saveSoft('Перенесено: ' + SECT_L[el.dataset.s]); } return; }
         case 'del': UI.menu = null; delPhoto(id); return;

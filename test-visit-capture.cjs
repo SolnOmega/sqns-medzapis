@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const script=fs.readFileSync('engine.js','utf8');
-const code=script.slice(script.indexOf('  // Clinical reads'),script.indexOf('  function visitsBody()'));
+const code=script.slice(script.indexOf('  // The background scan'),script.indexOf('  function visitsBody()'));
 const drawing={SQNSMZ_SVCVIEW:{fx:{toothOf:(formula,tooth)=>formula.permanentTeeth[tooth]}}};
 vm.createContext(drawing);
 for (const path of ['teeth-draw.js','formula.js']) vm.runInContext(fs.readFileSync(path,'utf8'),drawing);

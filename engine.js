@@ -1426,18 +1426,23 @@
       (doc ? ' · ' + esc(doc.name) : '') + (old ? '<br><span class="vbw">' + (!today ? 'Визит не сегодняшний — услуги добавятся в него' : 'Визит другого врача') + '</span>' : '') + '</span>' +
       (old ? '<button class="vbb" data-vnew="1"' + (VBUSY ? ' disabled' : '') + '>＋ Новый визит</button>' : '') + '<button class="link" data-vlist="1">Визиты</button></div>';
   }
-  // Clinical reads never select another visit or invoke save. Only saved history
-  // objects and a successful SQNS save callback may produce a snapshot.
+  // The background scan only reads loaded history. Explicit refresh may open SQNS
+  // tabs and saved visits through their normal navigation, without invoking save.
   let clinicalCard = null, clinicalBusy = false, clinicalInstance = null;
   const clinicalHooks = new WeakSet(), planSaveHooks = new WeakSet(), planSaveAttempts = new WeakMap(), clinicalOpened = new WeakMap();
   const clinicalId = x => /^[1-9]\d{0,13}$/.test(String(x)) ? String(x) : null;
   const ownerId = v => clinicalId(v?.clientInfoID ?? v?.clientInfo?.id ?? v?.clientID);
-  function cardStillOpen(c, plansOnly = false) {
+  function sameClinicalPatient(c) {
     if (!c || clinicalCard!==c || c.instance!==clinicalInstance || c.doctor!==meEid() ||
         c.user!==localStorage.getItem('currentUserId') || c.patient!==clinicalId(PATV()?.current()?.id)) return false;
     const ch = chScope(), k = pageKey();
-    if (![k.clV,k.clT,ownerId(ch?.caseHistory),ownerId(ch?.selectedVisit)].every(id=>!id || id===c.patient)) return false;
+    return [k.clV,k.clT,ownerId(ch?.caseHistory),ownerId(ch?.selectedVisit)].every(id=>!id || id===c.patient);
+  }
+  function cardStillOpen(c, plansOnly = false) {
+    if (!sameClinicalPatient(c) || c.manual?.cancelled) return false;
+    const ch = chScope();
     if (c.ch && c.ch===ch && !ch.$$destroyed && c.history===ch.caseHistory) return true;
+    if (plansOnly && c.manual) return true;
     if (!plansOnly || ch || !c.plans) return false;
     const sq = planTools(), tab = sq?.tabScope();
     return !!tab && !tab.$$destroyed && clinicalId(sq.clientOf(tab)) === c.patient;
@@ -1455,7 +1460,7 @@
     });
   }
   function visitSnapshot(c,v,saved=false) {
-    const object=clinicalId(v?.id);
+    const object=visitIdentity(v);
     if (!object || !Array.isArray(v.visitItems) || (ownerId(v) && ownerId(v)!==c.patient)) return;
     const rows=[];
     const num=x=>x==null || x==='' ? null : String(x).trim().replace(',','.');
@@ -1478,7 +1483,55 @@
     return {patient:c.patient,block:'visit',object,rows,saved};
   }
   const clinicalKey = item => item.block + ':' + item.object;
-  const formulaSnapshot = json => PRIMV()?.clinicalSnapshot?.(json);
+  function formulaSnapshot(json) {
+    try { return PRIMV()?.clinicalSnapshot?.(json); } catch { return null; }
+  }
+  function storedFormula(visit) {
+    return formulaSnapshot(visit?.dentalFormula) || formulaSnapshot(visit?.dentalFormulaVisit);
+  }
+  function visitFormulaComponent(ch, form) {
+    if (!form) return null;
+    const fx = SVCV()?.fx, candidate = fx?.fComp?.();
+    const matches = comp => {
+      if (!comp || comp.$$destroyed || typeof comp.getDentalFormulaFromService !== 'function') return false;
+      for (let sc=comp; sc; sc=sc.$parent) {
+        if (sc.form === form) return true;
+        if (visitIdentity(sc.form) && visitIdentity(sc.form) !== visitIdentity(form)) return false;
+        if (sc === ch) return true;
+      }
+      return false;
+    };
+    if (candidate?.form === form || matches(candidate)) return candidate;
+    // The global lookup can keep a still-mounted component from another tab.
+    const root = typeof document !== 'undefined' && document.querySelector?.('[ng-controller="VisitFormController"]');
+    const start = root && scopeOf(root);
+    const pending = start ? [start] : [];
+    while (pending.length) {
+      const sc = pending.pop();
+      if (Object.hasOwn(sc,'getDentalFormulaFromService') && matches(sc)) return sc;
+      for (let child=sc.$$childHead; child; child=child.$$nextSibling) pending.push(child);
+    }
+    return null;
+  }
+  function liveFormulaSnapshot(comp) {
+    try {
+      return comp && (formulaSnapshot(SVCV()?.fx?.fJson?.(comp)) || formulaSnapshot(comp.getJsonDentalFormula?.()));
+    } catch { return null; }
+  }
+  function clinicalDraft(form, scope) {
+    return !!(form && !visitIdentity(form) && (form.visitItems?.length || form.journals?.length || String(form.comment || '').trim()) ||
+      form?.needToSaveDentalFormula ||
+      scope?.needToSaveDentalFormula || scope?.$dirty);
+  }
+  function expandClinicalFormula() {
+    if (typeof document === 'undefined') return null;
+    const visit = document.querySelector?.('[ng-controller="VisitFormController"]');
+    const toggles = [...(visit?.querySelectorAll('button[aria-expanded="false"], a[aria-expanded="false"], details:not([open]) > summary') || [])]
+      .filter(el=>el.textContent.trim().toLowerCase() === 'зубная формула');
+    if (toggles.length !== 1) return null;
+    toggles[0].click();
+    return toggles[0];
+  }
   function latestFormulaVisit(c) {
     return visitsAll(c.ch).filter(v => visitIdentity(v) && (!ownerId(v) || ownerId(v) === c.patient))
       .sort((a,b) => (vDate(b) || hDate(b.date).t) - (vDate(a) || hDate(a.date).t) ||
@@ -1658,7 +1711,8 @@
     }
     for (const id of collected.keys()) if (!append(id)) return null;
     if (!stillOpen()) return null;
-    return {conflicts:await submitClinical(c,items)};
+    return {conflicts:await submitClinical(c,items),
+      carriers:entries.filter(({id})=>collected.get(id).item.rows.length).length};
   }
   function capturePrepSave() {
     const c = clinicalCard;
@@ -1768,43 +1822,38 @@
     const sq = planTools();
     if (!sq) return {count:0,skipped:0,conflicts:0};
     const planLink = document.querySelector('a[href="#treatmentPlan"]');
-    const active = planLink?.closest('.ui-tabs')?.querySelector('.ui-tabs-nav > .ui-state-active > a');
     const onPlanTab = () => planLink?.parentElement?.classList.contains('ui-state-active');
     const listed = tab => clinicalId(sq.clientOf(tab)) === c.patient && Array.isArray(tab.treatmentPlans) &&
       (tab.treatmentPlans.length > 0 || !planLink || onPlanTab());
     let switched = false;
-    let count = 0, skipped = 0, conflicts = 0;
-    try {
-      let tab = sq.tabScope();
-      if (!listed(tab) && planLink && active && active !== planLink && !pageKey().form && !sq.formScope()) {
-        switched = true;
-        await sq.showPlanTab();
-        for (let i=0; i<35 && cardStillOpen(c,true); i++) {
-          tab = sq.tabScope();
-          if (listed(tab) && (tab.treatmentPlans.length || i >= 5)) break;
-          await sleep(150);
-        }
+    let count = 0, carriers = 0, skipped = 0, conflicts = 0;
+    let tab = sq.tabScope();
+    if (!listed(tab) && planLink && !onPlanTab() && !clinicalDraft(pageKey().form)) {
+      switched = true;
+      await sq.showPlanTab();
+      for (let i=0; i<35 && cardStillOpen(c,true); i++) {
+        tab = sq.tabScope();
+        if (listed(tab) && (tab.treatmentPlans.length || i >= 5)) break;
+        await sleep(150);
       }
-      if (!cardStillOpen(c,true) || !listed(tab))
-        return {count,skipped:null,conflicts};
-      const plans = tab.treatmentPlans.filter(p => clinicalId(p?.id) &&
-        (p.visible !== false && p.visible !== 0 || p.deleted || p.isDeleted));
-      for (const p of plans) {
-        if (!cardStillOpen(c,true) || clinicalId(sq.clientOf(sq.tabScope())) !== c.patient ||
-            (switched && !onPlanTab())) break;
-        // Read the same details SQNS fetches on expansion, without replacing the selected form.
-        const id = clinicalId(p.id), treatment = !prepModule()?.isSys(p);
-        const result = treatment ? await readClinicalPlan(c,id,false,true) : null;
-        const prep = c.prep ? await readClinicalPrep(c,[{id}]) : null;
-        if ((treatment && !result) || (c.prep && !prep)) skipped++;
-        if (result) count++;
-        conflicts += (result?.conflicts || 0) + (prep?.conflicts || 0);
-      }
-      return {count,skipped,conflicts};
-    } finally {
-      if (switched && cardStillOpen(c,true) && active.isConnected &&
-          onPlanTab()) active.click();
     }
+    if (!cardStillOpen(c,true) || !listed(tab))
+      return {count,carriers,skipped:null,conflicts};
+    const plans = tab.treatmentPlans.filter(p => clinicalId(p?.id) &&
+      (p.visible !== false && p.visible !== 0 || p.deleted || p.isDeleted));
+    for (const p of plans) {
+      if (!cardStillOpen(c,true) || clinicalId(sq.clientOf(sq.tabScope())) !== c.patient ||
+          (switched && !onPlanTab())) throw Error();
+      // Read the same details SQNS fetches on expansion, without replacing the selected form.
+      const id = clinicalId(p.id), treatment = !prepModule()?.isSys(p);
+      const result = treatment ? await readClinicalPlan(c,id,false,true) : null;
+      const prep = c.prep ? await readClinicalPrep(c,[{id}]) : null;
+      if ((treatment && !result) || (c.prep && !prep)) skipped++;
+      if (result) count++;
+      carriers += prep?.carriers || 0;
+      conflicts += (result?.conflicts || 0) + (prep?.conflicts || 0);
+    }
+    return {count,carriers,skipped,conflicts};
   }
   function visitPlans(...visits) {
     return new Set(visits.flatMap(v => (v?.visitItems || []).map(row =>
@@ -1813,29 +1862,29 @@
   function historyItems(c) {
     const {form,vis}=pageKey();
     const items=[];
-    let skipped=0;
+    const missing=[];
     for (const v of visitsAll(c.ch)) {
       const id=clinicalId(v.id ?? v.visitID);
       if (!id) continue;
       if (c.plans && !c.visitPlans.has(id)) c.visitPlans.set(id,visitPlans(v));
-      let incomplete=false;
+      const incomplete={visit:v};
       if (!c.sent.has('visit:'+id)) {
         // A mutable editor may share row references with the selected history entry.
         const editing=form && (v===form || v.visitItems===form.visitItems ||
           v.visitItems?.some(it=>form.visitItems?.includes(it)));
         const item=!editing && visitSnapshot(c,v);
-        if (item) items.push(item); else incomplete=true;
+        if (item) items.push(item); else incomplete.services=true;
       }
       if (c.journals && !c.sent.has('journal:'+id) && !c.confirmed.has('journal:'+id)) {
         // The current editor can mutate the same diary before saveAll completes.
         const editing=form && (id===vis || v===form || v.journals===form.journals ||
           v.journals?.some(j=>form.journals?.some(d=>j===d || j?.journalItems===d?.journalItems)));
         const item=!editing && journalSnapshot(c,v,journalItemsOf(c,v));
-        if (item) items.push(item); else incomplete=true;
+        if (item) items.push(item); else incomplete.journals=true;
       }
-      if (incomplete) skipped++;
+      if (incomplete.services || incomplete.journals) missing.push(incomplete);
     }
-    return {items,skipped};
+    return {items,missing};
   }
   const visitIdentity = visit => clinicalId(visit?.id ?? visit?.visitID);
   function savedVisitIdentity(ch, before, selected, existing, after, patient) {
@@ -1920,11 +1969,11 @@
           const existing=before.vis==='new' ?
             new Set([...c.history.visits,selected].map(visitIdentity).filter(Boolean)) : null;
           const previous=c.history.visits.find(v => visitIdentity(v) === before.vis);
-          if (c.formula && before.clV === c.patient) {
+          if (c.formula && (!before.clV || before.clV === c.patient)) {
             try {
-              const fx = SVCV()?.fx, comp = fx?.fComp();
-              const baseline = formulaSnapshot(before.form.dentalFormula);
-              const live = comp?.form === before.form ? formulaSnapshot(fx.fJson(comp)) : null;
+              const comp = visitFormulaComponent(ch,before.form);
+              const baseline = storedFormula(before.form);
+              const live = liveFormulaSnapshot(comp);
               const latest = latestFormulaVisit(c);
               if (!latest || before.vis === 'new' || visitIdentity(latest) === before.vis ||
                   (live && (comp.needToSaveDentalFormula === true ||
@@ -1994,76 +2043,204 @@
       // SQNS rebuilds dentalFormula from its service in saveAll before posting the form.
       // Copy it in this turn, before the next edit or patient switch.
       if (formulaForm && (formulaForm.dentalFormula !== originalFormula || !submittedFormula)) {
-        try { submittedFormula = formulaSnapshot(formulaForm.dentalFormula) || submittedFormula; } catch {}
+        try { submittedFormula = storedFormula(formulaForm) || submittedFormula; } catch {}
       }
       return result;
     };
     clinicalHooks.add(ch);
   }
+  function selectedClinicalVisit(c, id) {
+    const ch = c.ch;
+    if (!cardStillOpen(c) || !id || (visitIdentity(ch.selectedVisit) || clinicalId(ch.selectedVisitID)) !== id) return null;
+    const valid = form => visitIdentity(form) === id && (!ownerId(form) || ownerId(form) === c.patient);
+    const {form} = pageKey();
+    if (valid(form)) return form;
+    const root = typeof document !== 'undefined' && document.querySelector?.('[ng-controller="VisitFormController"]');
+    for (let sc=root && scopeOf(root); sc && sc!==ch; sc=sc.$parent)
+      if (valid(sc.form)) return sc.form;
+    return null;
+  }
+  async function openClinicalVisit(c, visit) {
+    const id = visitIdentity(visit), ch = c.ch;
+    const current = pageKey().form;
+    const editor = selectedClinicalVisit(c,id);
+    if (editor) return editor;
+    if (!cardStillOpen(c) || typeof ch.clickSelectVisit !== 'function' ||
+        clinicalDraft(current,visitFormulaComponent(ch,current))) return null;
+    PAGE_QUIET = Date.now();
+    apply(ch,()=>ch.clickSelectVisit(visit));
+    for (let i=0; i<40 && cardStillOpen(c); i++) {
+      const loaded = selectedClinicalVisit(c,id);
+      if (loaded) return loaded;
+      await sleep(150);
+    }
+    return null;
+  }
+  async function collectClinicalHistory(c, manual) {
+    const ch = c.ch;
+    let conflicts = 0, missing = [];
+    let complete = true, formula = c.formula && manual ? false : null;
+    if (!ch || !cardStillOpen(c)) return {conflicts,skipped:0,complete:false,formula};
+    const initial = pageKey();
+    while (cardStillOpen(c)) {
+      const page = historyItems(c);
+      missing = page.missing;
+      conflicts += await submitClinical(c,page.items);
+      if (!manual || ch.pageEnd !== false) break;
+      if (typeof ch.clickLoadMore !== 'function') { complete = false; break; }
+      const count = c.history.visits.length;
+      apply(ch,()=>ch.clickLoadMore());
+      for (let i=0; i<100; i++) {
+        await sleep(150);
+        if (!cardStillOpen(c) || pageKey().form !== initial.form || pageKey().vis !== initial.vis) throw Error();
+        if (c.history.visits.length > count || ch.pageEnd === true) break;
+        if (i===99) complete = false;
+      }
+      if (!complete) break;
+    }
+    if (!manual) return {conflicts,skipped:missing.length,complete,formula};
+    const latest = latestFormulaVisit(c);
+    // Start from the saved list. Open the newest visit when its formula is only in the editor.
+    const selected = selectedClinicalVisit(c,visitIdentity(latest));
+    let snapshot = c.formula && latest !== selected && storedFormula(latest);
+    if (snapshot) {
+      conflicts += await submitClinical(c,[formulaItem(c,snapshot)]);
+      formula = true;
+    }
+    const targets = c.formula && latest ? [
+      {visit:latest,...missing.find(entry=>visitIdentity(entry.visit) === visitIdentity(latest))},
+      ...missing.filter(entry=>visitIdentity(entry.visit) !== visitIdentity(latest))
+    ] : missing;
+    const unresolved = new Set(missing.map(({visit})=>visitIdentity(visit)));
+    for (const {visit,services,journals} of targets) {
+      if (!cardStillOpen(c)) throw Error();
+      const id = visitIdentity(visit);
+      const needsFormula = c.formula && id === visitIdentity(latest) && !snapshot;
+      if (!services && !journals && !needsFormula) continue;
+      const editor = await openClinicalVisit(c,visit);
+      if (!cardStillOpen(c)) throw Error();
+      let visitItem, diaryItem;
+      if (editor) {
+        const comp = needsFormula ? visitFormulaComponent(ch,editor) : null;
+        const visitRoot = typeof document !== 'undefined' && document.querySelector?.('[ng-controller="VisitFormController"]');
+        const dirtyEditor = visitRoot && (visitRoot.matches?.('.ng-dirty') ||
+          visitRoot.querySelector?.('form.ng-dirty, [ng-form].ng-dirty'));
+        if (!clinicalDraft(editor,comp) && !dirtyEditor) {
+          if (services) visitItem = visitSnapshot(c,{...editor,id});
+          if (journals) {
+            let diaries = journalItemsOf(c,editor) || journalItemsOf(c,ch.selectedVisit);
+            if (!diaries) {
+              const loaded = editorJournals(c,editor);
+              if (loaded?.length && loaded.every(j=>j.id)) diaries = loaded;
+            }
+            diaryItem = journalSnapshot(c,visit,diaries);
+          }
+        }
+        if (needsFormula) {
+          let toggle;
+          try {
+            for (let i=0; i<20 && cardStillOpen(c) && selectedClinicalVisit(c,id) === editor; i++) {
+              const current = visitFormulaComponent(ch,editor);
+              if (clinicalDraft(editor,current)) break;
+              snapshot = storedFormula(editor) || liveFormulaSnapshot(current);
+              if (snapshot) break;
+              if (i===0) toggle = expandClinicalFormula();
+              await sleep(150);
+            }
+          } finally {
+            if (toggle?.isConnected && cardStillOpen(c) && selectedClinicalVisit(c,id) === editor &&
+                (toggle.getAttribute('aria-expanded') === 'true' || toggle.parentElement?.open)) toggle.click();
+          }
+          if (snapshot) {
+            conflicts += await submitClinical(c,[formulaItem(c,snapshot)]);
+            formula = true;
+          }
+        }
+      }
+      if ((!services || visitItem) && (!journals || diaryItem)) unresolved.delete(id);
+      conflicts += await submitClinical(c,[visitItem,diaryItem].filter(Boolean));
+      if (!editor) { complete = false; break; }
+    }
+    return {conflicts,skipped:unresolved.size,complete,formula};
+  }
   async function collectClinical(c,manual) {
-    if (clinicalBusy || !cardStillOpen(c,true)) return;
+    if (clinicalBusy || !(manual ? sameClinicalPatient(c) : cardStillOpen(c,true))) return;
     clinicalBusy=true;
-    const ch=cardStillOpen(c) ? c.ch : null;
-    let conflicts=0, skipped=0;
+    const historyLink = manual && typeof document !== 'undefined' && document.querySelector?.('a[href="#caseHistory"]');
+    const planLink = manual && typeof document !== 'undefined' && document.querySelector?.('a[href="#treatmentPlan"]');
+    const nav = (historyLink || planLink || null)?.closest('.ui-tabs');
+    const originalTab = nav?.querySelector('.ui-tabs-nav > .ui-state-active > a');
+    const originalSelection = chScope()?.selectedVisit;
+    const originalId = visitIdentity(originalSelection);
+    const cancel = event => { if (event.isTrusted && c.manual) c.manual.cancelled = true; };
     try {
       refreshClinicalButtons();
-      const initial=pageKey();
-      let formula = manual && c.formula ? false : null;
-      if (manual && c.formula && ch) {
-        const latest = latestFormulaVisit(c);
-        // The history list supplies the saved copy, even while a visit editor is open.
-        // The current editor is a fallback only for the newest visit and while its formula is clean.
-        const editor = initial.vis === visitIdentity(latest) && initial.clV === c.patient ? initial.form : null;
-        const fx = editor && SVCV()?.fx, comp = fx && fx.fComp?.();
-        const snapshot = latest && (latest !== initial.form && formulaSnapshot(latest.dentalFormula) ||
-          editor && !editor.needToSaveDentalFormula && !comp?.needToSaveDentalFormula &&
-          (formulaSnapshot(editor.dentalFormula) || comp?.form === editor && formulaSnapshot(fx.fJson(comp))));
-        if (snapshot) {
-          conflicts += await submitClinical(c,[formulaItem(c,snapshot)]);
-          formula = true;
+      if (manual) {
+        c.manual = {cancelled:false};
+        if (typeof document !== 'undefined') {
+          document.addEventListener?.('pointerdown',cancel,true);
+          document.addEventListener?.('keydown',cancel,true);
+        }
+        if (historyLink && originalTab !== historyLink && !clinicalDraft(pageKey().form)) historyLink.click();
+        if (historyLink) {
+          for (let i=0; i<40 && cardStillOpen(c,true); i++) {
+            const ch = chScope();
+            if (Array.isArray(ch?.caseHistory?.visits)) {
+              c.ch=ch;
+              c.history=ch.caseHistory;
+              observeSave(ch);
+              if (ch.caseHistory.visits.length || ch.pageEnd === true || i>=10) break;
+            }
+            await sleep(150);
+          }
         }
       }
-      while (ch) {
-        if (!cardStillOpen(c)) throw Error();
-        const page=historyItems(c);
-        skipped=page.skipped;
-        conflicts+=await submitClinical(c,page.items);
-        if (!manual || ch.pageEnd!==false) break;
-        if (!cardStillOpen(c) || typeof ch.clickLoadMore!=='function') throw Error();
-        const count=c.history.visits.length;
-        apply(ch,()=>ch.clickLoadMore());
-        for (let n=0;n<100;n++) {
-          await sleep(150);
-          if (!cardStillOpen(c) || pageKey().form!==initial.form || pageKey().vis!==initial.vis) throw Error();
-          if (c.history.visits.length>count || ch.pageEnd===true) break;
-          if (n===99) throw Error();
-        }
+      const result = await collectClinicalHistory(c,manual);
+      if (manual && originalId && cardStillOpen(c) && visitIdentity(c.ch?.selectedVisit) !== originalId &&
+          !clinicalDraft(pageKey().form)) {
+        const original = visitsAll(c.ch).find(visit=>visitIdentity(visit) === originalId);
+        if (original) await openClinicalVisit(c,original);
       }
-      const plans = manual && c.plans ? await collectPlans(c) : null;
-      return {conflicts:conflicts+(plans?.conflicts || 0),skipped,plans,formula,complete:!ch || ch.pageEnd===true,
+      const plans = manual && (c.plans || c.prep) && cardStillOpen(c,true) ? await collectPlans(c) : null;
+      return {...result,conflicts:result.conflicts+(plans?.conflicts || 0),plans,
         count:new Set([...c.sent].filter(key=>key.startsWith('visit:') || key.startsWith('journal:')).map(key=>key.split(':')[1])).size};
-    } finally { clinicalBusy=false; refreshClinicalButtons(); }
+    } finally {
+      if (manual) {
+        if (originalTab?.isConnected && cardStillOpen(c,true) && !originalTab.parentElement?.classList.contains('ui-state-active'))
+          originalTab.click();
+        if (typeof document !== 'undefined') {
+          document.removeEventListener?.('pointerdown',cancel,true);
+          document.removeEventListener?.('keydown',cancel,true);
+        }
+        delete c.manual;
+      }
+      clinicalBusy=false;
+      refreshClinicalButtons();
+    }
   }
   let clinicalChecking=false;
   async function clinicalTick() {
-    if (clinicalChecking) return;
+    if (clinicalChecking || clinicalBusy) return;
     clinicalChecking=true;
     try {
       const ch=chScope();
       if (!ch && !PATV()?.current()?.id) { clinicalCard=null; clinicalInstance=null; return; }
       if (ch && !clinicalOpened.has(ch.caseHistory)) clinicalOpened.set(ch.caseHistory,Date.now());
       const status=await clinicalMessage('clinicalStatus');
+      if (clinicalBusy) return;
       clinicalInstance=status.ok?status.instance:null;
       if (!clinicalInstance || ch!==chScope() || !meEid() || !localStorage.getItem("currentUserId")) { clinicalCard=null; return; }
-      if (clinicalBusy) return;
       if (!cardStillOpen(clinicalCard,true)) {
         const patient=clinicalId(PATV()?.current()?.id);
         const sq = status.plans ? planTools() : null, tab = sq?.tabScope();
-        if (!patient || (ch ? !Array.isArray(ch.caseHistory?.visits) : clinicalId(sq?.clientOf(tab)) !== patient)) return;
+        if (!patient || (ch && !Array.isArray(ch.caseHistory?.visits))) return;
+        if (!ch && PATV()?.current()?.src !== 'card' && clinicalId(sq?.clientOf(tab)) !== patient) return;
+        if (!ch && clinicalCard?.patient === patient && clinicalCard.instance === clinicalInstance &&
+            clinicalCard.user === localStorage.getItem('currentUserId') && clinicalCard.doctor === meEid()) return;
         const anchor = ch?.caseHistory || tab;
-        if (!clinicalOpened.has(anchor)) clinicalOpened.set(anchor, Date.now());
+        if (anchor && !clinicalOpened.has(anchor)) clinicalOpened.set(anchor, Date.now());
         clinicalCard={ch,patient,history:ch?.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
-          instance:clinicalInstance,session:crypto.randomUUID(),opened:clinicalOpened.get(anchor), plans:status.plans===true,
+          instance:clinicalInstance,session:crypto.randomUUID(),opened:anchor ? clinicalOpened.get(anchor) : Date.now(), plans:status.plans===true,
           journals:status.journals===true,sent:new Set(),confirmed:new Set(),planReads:new Map(),prepReads:new Map(),prepSaves:new Map(),visitPlans:new Map(),journalSaves:new Map()};
         if (ch) observeSave(ch);
       }
@@ -2104,25 +2281,26 @@
     button.onclick=async()=>{
       if (clinicalBusy || patient!==clinicalId(PATV()?.current()?.id)) return;
       const c=clinicalCard;
-      if (!cardStillOpen(c,true) || c.patient!==patient)
-        return toast('Откройте «Историю болезни» пациента в SQNS и повторите загрузку.','bad');
+      if (!sameClinicalPatient(c) || c.patient!==patient)
+        return toast('Карточка пациента ещё загружается.','bad');
       if (c.conflict) return toast('Данные изменились. Откройте карточку заново.','bad');
       try {
         const result=await collectClinical(c,true);
-        if (!result || !cardStillOpen(c,true)) return;
+        if (!result || !sameClinicalPatient(c)) return;
         if (isOpen && VIEW==='svc' && VLIST) render();
         if (result.conflicts || c.conflict) return toast('Данные изменились. Откройте карточку заново.','bad');
         const plans=result.plans;
         const partial=result.skipped || !result.complete || (plans && plans.skipped!==0) || result.formula===false;
-        const planSummary=!plans?'':plans.skipped===null?' · откройте «Планы лечения» в SQNS и повторите ↻':
-          ' · планов: '+plans.count+(plans.skipped?' · пропущено планов: '+plans.skipped:'');
+        const planSummary=!plans?'':plans.skipped===null?' · список планов SQNS не загрузился':
+          ' · планов: '+plans.count+(c.prep?' · подготовок: '+plans.carriers:'')+
+          (plans.skipped?' · пропущено планов: '+plans.skipped:'');
         toast((partial?'История прочитана частично. ':'')+'Обработано визитов: '+result.count+
           (result.skipped?' · пропущено: '+result.skipped:'')+planSummary+
           (result.formula===null?'':result.formula?' · зубная формула прочитана':
-            ' · откройте последний сохранённый визит и повторите ↻ для зубной формулы')+
+            ' · SQNS не отдала сохранённую зубную формулу')+
           '. Отправка в фоне.',partial?'bad':'ok');
       } catch {
-        if (cardStillOpen(c,true)) toast('Дозагрузка прервана. Собранные данные сохранены в очереди.','bad');
+        if (sameClinicalPatient(c)) toast('Дозагрузка прервана. Собранные данные сохранены в очереди.','bad');
       }
     };
     anchor.before(button);
@@ -2643,7 +2821,7 @@
       const vEl = document.querySelector('[ng-controller="VisitFormController"]');
       for (let sc = vEl && scopeOf(vEl); sc; sc = sc.$parent) {
         if (ownK(sc, 'form') && sc.form && Array.isArray(sc.form.visitItems)) {
-          form = sc.form; vis = form.id != null && form.id !== '' ? String(form.id) : 'new';
+          form = sc.form; vis = visitIdentity(form) || 'new';
           const c = form.clientInfo; const id = (c && c.id != null ? c.id : null) ?? form.clientInfoID ?? form.clientID ?? null;
           if (id != null && id !== '') clV = String(id);
           break;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.6.12
+// @version      1.6.13
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,9 +18,9 @@
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
 // @connect      *
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/002481546b22b3ad83729372460271d970fe85a9/gcal-server.js?v=1.6.12
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/17b42c6c20a7fb92922b660941b40c8d3950b955/gcal-server.js?v=1.6.13
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.12
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.13
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js

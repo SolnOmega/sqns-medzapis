@@ -782,6 +782,36 @@
     P.memSet(ops, true).then((r) => { if (r.ok) { if (okMsg) API.toast(okMsg, 'ok'); } else API.toast('Служебный план: ' + (r.error || 'не записано') + ' — скрипт повторит сам', 'warn'); API.rerender(); });
   }
 
+  // После добавления показываем сам визит, а не заново построенную корзину сценария.
+  // Все денежные итоги — из формы SQNS; при недоступности модели не подставляем цены прайса.
+  function visitCartH(API) {
+    const vf = visitForm();
+    let form = null; try { form = vf && (vf.getForm ? vf.getForm() : vf.form); } catch (e) { /* недоступная форма */ }
+    const money = (v) => v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
+    const read = (key) => { try { return money(form[key]()); } catch (e) { return null; } };
+    const show = (v) => v == null ? '—' : rub(v);
+    const items = Array.isArray(form?.visitItems) ? form.visitItems.filter(it => it && (it.name || it.service || it.commodity)) : null;
+    const cost = read('costTotal'), paid = read('paidTotal'), due = read('dueTotal');
+    let h = '<div class="sec"><h2>Услуги в визите SQNS</h2><div class="card cart">';
+    if (!items) return h + '<div class="hint">Визит недоступен. Проверьте сумму в SQNS перед оплатой.</div></div></div>';
+    h += items.map(it => {
+      const name = String(it.name || it.service?.name || it.commodity?.name || '');
+      const code = normCode(name), hasCode = /^[A-Z]\d{2}(?:\.\d+)+$/.test(code);
+      const qty = money(it.qty), price = money(it.sellPrice);
+      const sum = money(it.paySum) ?? (qty != null && price != null ? qty * price : null);
+      return '<div class="cl"><div>' + (hasCode ? '<div class="cd">' + esc(code) + '</div>' : '') + esc(hasCode ? name.trim().replace(/^\S+\s*/, '') : name) +
+        (it.teeth || []).map(String).sort().map(t => ' <span class="tchip">' + API.fmtTooth(t) + '</span>').join('') +
+        '</div><div class="q">× ' + (qty ?? '—') + '</div><div class="pr">' + show(sum) + '</div></div>';
+    }).join('');
+    if (!items.length) h += '<div class="hint">В визите нет услуг</div>';
+    h += '<div class="tot"><span>Сумма визита в SQNS</span><span>' + show(cost) + '</span></div>';
+    if (paid != null && paid > 0) h += '<div class="tot"><span>Оплачено</span><span>' + show(paid) + '</span></div>';
+    if (due != null) h += '<div class="tot"><span>К оплате</span><span>' + show(due) + '</span></div>';
+    if (cost == null || due == null) h += '<div class="hint">Итог или остаток не удалось прочитать. Проверьте сумму в SQNS перед оплатой.</div>';
+    if (SS.saving || SS.error) h += '<div class="hint">Сохранение не подтверждено. Перед оплатой проверьте итог в SQNS.</div>';
+    return h + '</div></div>';
+  }
+
   // разделы, разрешённые текущему врачу (настройки врача в doctors.js)
   const catOk = (id) => { const D2 = globalThis.SQNSMZ_DOCTORS; return !D2 || D2.allowed(id); };
   function render(API) {
@@ -833,21 +863,25 @@
     }
     if (sc) {
       h += '<div class="sec"><h2>' + esc(sc.icon + ' ' + sc.title) + '</h2><div class="card">' + (sc.needTeeth && !sc.params.some((x) => x.type === 'teethPick') ? renderTeeth(API, sc.teethTitle) : '') + renderList(sc.params, API) + '</div></div>';
-      const L = lines(); let total = 0, missingPrice = false;
-      let LS = null; if (LK && !SS.done) { try { LS = PX().preview(LK, L.filter((l) => !l.skip)); } catch (e) { LS = null; } }
-      h += '<div class="sec"><h2>' + (PL ? 'В этап' : 'Будет добавлено') + '</h2><div class="card cart">' + (L.length ? L.map((l) => {
-        const c = CARD[l.id]; if (!c) whenCard(l.id, API.rerender);
-        const price = c ? parseFloat(c.price) || 0 : null; if (!l.skip) { if (price == null) missingPrice = true; else total += price * l.qty; }
-        return '<div class="cl' + (l.skip ? ' skip' : '') + '"><div><div class="cd">' + esc(l.code) + '</div>' + esc(l.name) +
-          ((l.teeth || []).length ? ' ' + l.teeth.slice().sort().map((t) => '<span class="tchip">' + API.fmtTooth(t) + '</span>').join(' ') : '') +
-          (l.skip ? ' ' + badge('ok', l.skip) : l.dup ? ' ' + badge('warn', 'такая строка уже есть') : '') +
-          (LS && LS.get(l) ? ' ' + (LS.get(l) === 'plan' ? badge('ok', 'из плана') : LS.get(l) === 'repl' ? '<span class="px-chg">' + esc((LS.info && LS.info.get(l)) || 'изменит строку плана') + '</span>'
-            : LK.prep ? '<span class="pp-out">' + (LS.get(l) === 'part' ? 'частично вне плана лечения' : 'вне плана лечения') + '</span>'
-            : LS.get(l) === 'part' ? badge('warn', 'частично сверх плана') : badge('warn', 'сверх плана')) : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
-      }).join('') + '<div class="tot"><span>' + (PL ? 'Итого' : 'По прайсу') + '</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') +
-        (LS && Array.from(LS.values()).includes('repl') ? '<div class="hint" style="margin:6px 0 0">Жёлтое — сделано не так, как в плане: строка плана заменится на сделанную услугу, этап закроется; в плане она будет отмечена «изменено при выполнении».</div>' : '') +
-        (LS && LS.rest && LS.rest.length ? '<div class="px-rest">В плане по этим зубам остаётся невыполненным: ' + esc(LS.rest.map((it) => it.name + (it.teeth.length ? ' ' + it.teeth.map(API.fmtTooth).join(', ') : '')).join('; ')) +
-          '<div class="px-fx"><button class="tg ' + (LK.dropRest ? 'on' : '') + '" data-pxlk="drop" id="pxdrop"></button><label for="pxdrop">Убрать из плана — делать не будем</label></div></div>' : '') + '</div></div>';
+      const completed = !PL && !!SS.done;
+      const L = completed ? [] : lines(); let total = 0, missingPrice = false;
+      if (completed) h += visitCartH(API);
+      else {
+        let LS = null; if (LK && !SS.done) { try { LS = PX().preview(LK, L.filter((l) => !l.skip)); } catch (e) { LS = null; } }
+        h += '<div class="sec"><h2>' + (PL ? 'В этап' : 'Будет добавлено') + '</h2><div class="card cart">' + (L.length ? L.map((l) => {
+          const c = CARD[l.id]; if (!c) whenCard(l.id, API.rerender);
+          const price = c ? parseFloat(c.price) || 0 : null; if (!l.skip) { if (price == null) missingPrice = true; else total += price * l.qty; }
+          return '<div class="cl' + (l.skip ? ' skip' : '') + '"><div><div class="cd">' + esc(l.code) + '</div>' + esc(l.name) +
+            ((l.teeth || []).length ? ' ' + l.teeth.slice().sort().map((t) => '<span class="tchip">' + API.fmtTooth(t) + '</span>').join(' ') : '') +
+            (l.skip ? ' ' + badge('ok', l.skip) : l.dup ? ' ' + badge('warn', 'такая строка уже есть') : '') +
+            (LS && LS.get(l) ? ' ' + (LS.get(l) === 'plan' ? badge('ok', 'из плана') : LS.get(l) === 'repl' ? '<span class="px-chg">' + esc((LS.info && LS.info.get(l)) || 'изменит строку плана') + '</span>'
+              : LK.prep ? '<span class="pp-out">' + (LS.get(l) === 'part' ? 'частично вне плана лечения' : 'вне плана лечения') + '</span>'
+              : LS.get(l) === 'part' ? badge('warn', 'частично сверх плана') : badge('warn', 'сверх плана')) : '') + '</div><div class="q">× ' + l.qty + '</div><div class="pr">' + (l.skip ? '—' : price == null ? '…' : rub(price * l.qty)) + '</div></div>';
+        }).join('') + '<div class="tot"><span>' + (PL ? 'Итого' : 'Новые услуги по прайсу') + '</span><span>' + (missingPrice ? '…' : rub(total)) + '</span></div>' : '<div class="hint">Пока нечего добавлять</div>') +
+          (LS && Array.from(LS.values()).includes('repl') ? '<div class="hint" style="margin:6px 0 0">Жёлтое — сделано не так, как в плане: строка плана заменится на сделанную услугу, этап закроется; в плане она будет отмечена «изменено при выполнении».</div>' : '') +
+          (LS && LS.rest && LS.rest.length ? '<div class="px-rest">В плане по этим зубам остаётся невыполненным: ' + esc(LS.rest.map((it) => it.name + (it.teeth.length ? ' ' + it.teeth.map(API.fmtTooth).join(', ') : '')).join('; ')) +
+            '<div class="px-fx"><button class="tg ' + (LK.dropRest ? 'on' : '') + '" data-pxlk="drop" id="pxdrop"></button><label for="pxdrop">Убрать из плана — делать не будем</label></div></div>' : '') + '</div></div>';
+      }
       // план подготовки: какие позиции отметятся выполненными (по услугам и зубам)
       if (!SS.done && !PL) {
         const PM = prepMatches();
@@ -862,11 +896,11 @@
             : T.length ? '<div class="fdiff">' + fDiffH(T) + '</div>' : '<div class="hint" style="margin:6px 0 0">' + (SS.teeth.length || !sc.needTeeth ? 'Всё уже отмечено — менять нечего' : 'Отметьте зубы') + '</div>') +
           '</div></div>';
       }
-      const iss = (sc.check ? sc.check(effParams(), SS.teeth, { touched: SS.touched }) : []);
+      const iss = (!completed && sc.check ? sc.check(effParams(), SS.teeth, { touched: SS.touched }) : []);
       if (!PL && !visitForm()) iss.unshift({ lvl: 'bad', text: 'Визит не открыт: откройте визит пациента на вкладке «История болезни»' });
       if (SS.error) iss.unshift({ lvl: 'bad', text: SS.error });
       if (iss.length) h += '<div class="sec"><h2>Проверка</h2><div class="iss">' + iss.map((i) => '<div class="' + i.lvl + '">' + (i.lvl === 'bad' ? '⛔' : '⚠️') + ' ' + esc(i.text) + '</div>').join('') + '</div></div>';
-      SS._bad = iss.some((i) => i.lvl === 'bad' && i.text !== SS.error) || !L.some((l) => !l.skip);
+      SS._bad = iss.some((i) => i.lvl === 'bad' && i.text !== SS.error) || (!completed && !L.some((l) => !l.skip));
     }
     if (!PL && !SS.busy) h += discCard();
     if (PL) return { body: h, foot: '', bad: !sc || !!SS._bad };
@@ -889,7 +923,7 @@
     on('[data-pxlk]', 'click', (e) => { const a = e.currentTarget.dataset.pxlk, LK = linked(); if (!LK) return;
       if (a === 'off') LINK = null; else if (a === 'fixed') LK.fixed = !LK.fixed; else if (a === 'drop') LK.dropRest = !LK.dropRest; else if (a === 'back') { LINK = null; if (PX()) { PX().open(API); return; } }
       API.rerender(); });
-    const re = () => { autoParams(SS); API.rerender(); };
+    const re = () => { if (!CTX.plan && SS.done && !SS.error) SS.done = null; autoParams(SS); API.rerender(); };
     // зубы поменялись — анестезия снова считается по зубам (ручная правка карпул действует до следующей смены зубов)
     const teethMoved = () => { ANEST_KEYS.forEach((k) => { delete SS.touched[k]; }); };
     const prOf = (k) => scnById(SS.scn).params.find((x) => x.key === k);
@@ -1042,6 +1076,8 @@
     : '<div style="margin:6px 0 0">' + badge('warn', 'Материал коронок ещё не в «Анамнезе»: карточка не открыта. Запишется кнопкой «Записать» во вкладке «Зубная формула» или при следующем добавлении услуг') + '</div>');
   async function doAdd(API) {
     if (SS.busy) return;
+    // «Ещё» открывает новый расчёт, а не повторно добавляет предыдущий набор без предпросмотра.
+    if (SS.done) { if (!SS.error) { SS = fresh(SS.scn); LINK = null; API.rerender(); } return; }
     SS.busy = true; SS.error = ''; SS.saveAttempted = false; SS.fch = null; SS.fText = null; SS.pmark = null; SS.np = null; API.rerender();
     const created = [];
     let vf = visitForm();

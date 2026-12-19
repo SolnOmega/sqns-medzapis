@@ -142,10 +142,50 @@
     } else { lsS(K.active, null); ST.mode = 'unknown'; }
     try { lsS(K.last, location.pathname + location.search + location.hash); } catch (e) { /* */ }
     TAB_DOC = doc ? doc.id : null; TAB_UID = cur.uid;
+    syncDoctorPrefs();
     return true;
+  }
+  function syncDoctorPrefs() {
+    const prefs = globalThis.SQNSMZ_PREFS;
+    if (!prefs?.setDoctor) return;
+    if (ST.mode === 'doc') {
+      const d = byId(activeId());
+      prefs.setDoctor(d && d.eid != null && d.eid !== '' ? String(d.eid) : null);
+    } else prefs.setDoctor(null);
+  }
+  function applyServerProfile(evt) {
+    if (!evt?.scriptProfile || !(evt.scriptProfileRev > 0) || ST.mode !== 'doc') return;
+    const l = all(), d = byId(activeId(), l);
+    if (!d || String(d.eid) !== String(evt.eid)) return;
+    const sp = evt.scriptProfile;
+    const nextColor = typeof sp.color === 'string' && sp.color ? sp.color : d.color;
+    const nextFeats = sp.features && typeof sp.features === 'object' && Object.keys(sp.features).length ? { ...sp.features } : null;
+    const patch = {
+      label: typeof sp.label === 'string' ? sp.label : '',
+      pos: typeof sp.pos === 'string' ? sp.pos : '',
+      color: nextColor,
+      dockLayout: dockLayout(sp.dockLayout),
+      receptionAuto: !!sp.receptionAuto,
+      features: nextFeats,
+    };
+    const changed = d.label !== patch.label || d.pos !== patch.pos || d.color !== patch.color ||
+      dockLayout(d.dockLayout) !== patch.dockLayout || !!d.receptionAuto !== patch.receptionAuto ||
+      JSON.stringify(d.features || null) !== JSON.stringify(patch.features);
+    if (changed) {
+      Object.assign(d, patch);
+      saveAll(l);
+      API?.refresh?.();
+    }
   }
   function boot(api) {
     API = api;
+    globalThis.SQNSMZ_PREFS?.onChange?.((evt) => {
+      applyServerProfile(evt);
+      const aid = activeId();
+      if (aid && POP.edit === aid && ST.mode === 'doc' && (!POP.section || (POP.section === 'calendar' && evt?.calendarsLoaded))) {
+        API?.refresh?.();
+      }
+    });
     const t0 = Date.now();
     (async function loop() {
       let ok = false;
@@ -205,6 +245,7 @@
     if (ST.mode === 'unknown' && ST.me) {   // текущий вход ещё не в списке — сохраняем его без выхода
       const l = all(), d = Object.assign({ id: 'd' + Date.now(), color, features: null, fio: ST.me.fio, short: ST.me.short }, capture(), { dead: false });
       l.push(d); saveAll(l); lsS(K.active, d.id); TAB_DOC = d.id; TAB_UID = d.uid; ST.mode = 'doc';
+      syncDoctorPrefs();
       API.toast('Врач добавлен: ' + d.short, 'ok'); API.refresh(); return;
     }
     if (!confirmDirty('Открыть вход для нового врача?')) return;
@@ -218,7 +259,7 @@
   function editDoctor(id, patch) { const l = all(), d = byId(id, l); if (!d) return; Object.assign(d, patch); saveAll(l); API.refresh(); }
   function removeDoctor(id) {
     const l = all().filter((d) => d.id !== id); saveAll(l);
-    if (activeId() === id) { lsS(K.active, null); if (ST.mode === 'doc') ST.mode = 'unknown'; }
+    if (activeId() === id) { lsS(K.active, null); if (ST.mode === 'doc') ST.mode = 'unknown'; syncDoctorPrefs(); }
     API.refresh();
   }
   function cancelPending() { lsS(K.pending, null); API.refresh(); }
@@ -245,7 +286,7 @@
   /* ---------------- всплывающее окно ---------------- */
   const DOCK_LAYOUTS = [['side', 'Боковые кнопки'], ['header', 'Панель в шапке'], ['launcher', 'Кнопка «Помощник»']];
   const dockLayout = (v) => DOCK_LAYOUTS.some(([id]) => id === v) ? v : 'side';
-  const POP = { edit: null, general: '' };   // edit: null | 'new' | 'unknown' | 'general' | id
+  const POP = { edit: null, general: '', section: '' };   // edit: null | 'new' | 'unknown' | 'general' | id
   const CSS = `
   .dpop{position:fixed;right:200px;top:calc(34% - 6px);transition:right .15s;z-index:2147483001;width:340px;max-height:calc(66vh - 16px);overflow:auto;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:16px;
     box-shadow:0 18px 48px rgba(15,23,42,.25);padding:10px;display:none}
@@ -297,7 +338,10 @@
       '<div class="dp-l">Цвет</div>' + colorsH(nextColor) + '<div class="dp-b"><span class="sp"></span><button class="dp-ok" data-dsave>Добавить в список</button></div></div>';
     if (!d) return '';
     const F = d.features || {};
+    const inactiveNote = !(d.id === activeId() && ST.mode === 'doc')
+      ? '<div class="dp-note">Локальные настройки неактивного врача. Личные настройки сервера доступны для активного врача.</div>' : '';
     return '<div class="dp-f" data-form="' + esc(id) + '"><div class="dp-fio">' + esc(d.fio || label(d)) + '</div><div class="dp-sub">' + (d.dead ? 'вход закончился' : d.id === activeId() && ST.mode === 'doc' ? 'сейчас работает' : 'вход сохранён') + '</div>' +
+      inactiveNote +
       '<div class="dp-l">Подпись на кнопке</div><input type="text" maxlength="30" value="' + esc(d.label || '') + '" placeholder="' + esc(d.short || '') + '" data-dname>' +
       '<div class="dp-l">Должность для подписи</div><input type="text" maxlength="60" value="' + esc(d.pos || '') + '" placeholder="Врач-стоматолог" data-dpos>' +
       '<div class="dp-l">Цвет</div>' + colorsH(d.color) +
@@ -312,6 +356,10 @@
     const general = globalThis.SQNSMZ_GENERAL;
     if (POP.edit === 'general' && general) return general.render(POP.general);
     const l = all(), c = current(), aid = activeId(), pend = lsJ(K.pending, null);
+    const prefs = globalThis.SQNSMZ_PREFS;
+    if (POP.edit && POP.edit === aid && c.mode === 'doc' && prefs) {
+      return prefs.render(byId(aid, l), POP.section, { DOCK_LAYOUTS, FEATURES, COLORS, dockLayout, label, esc });
+    }
     const sid = cookies().PHPSESSID;
     let h = '<div class="dp-h">Врачи' + (general?.statusHtml || '') + '</div>';
     if (ST.err) h += '<div class="dp-note bad">' + esc(ST.err) + ' <button class="dp-x" data-derr>Понятно</button></div>';
@@ -328,14 +376,49 @@
         '<button class="dp-ed" data-dedit="' + esc(d.id) + '" title="Настройки врача">⚙</button></div>';
     }).join('');
     if (c.mode !== 'unknown') h += POP.edit === 'new' ? formH('new') : '<button class="dp-add" data-dnew>＋ Добавить врача</button>';
+    if (c.mode === 'doc' && prefs) h += '<button type="button" class="dp-add dp-general" data-dprefs>⚙ Личные настройки</button>';
     if (general) h += '<button type="button" class="dp-add dp-general" data-dgeneral>Общие настройки</button>';
     h += '<div class="dp-hint">Переключение перезагружает страницу. Alt+D — это окно.</div>';
     return h;
   }
   function bindPop(P) {
     const on = (sel, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); fn(e.currentTarget, e); }));
+    const aid = activeId(), prefs = globalThis.SQNSMZ_PREFS;
+    if (POP.edit && POP.edit === aid && ST.mode === 'doc' && prefs) {
+      prefs.bind(P, byId(aid), POP.section, {
+        DOCK_LAYOUTS, FEATURES, COLORS, dockLayout,
+        navigate(sec) { POP.section = sec || ''; API.refresh(); },
+        close() { POP.edit = null; POP.section = ''; API.refresh(); },
+        saveProfile(id, patch) { editDoctor(id, patch); },
+        resetProfile(id) { editDoctor(id, { label: '', pos: '', dockLayout: 'side', receptionAuto: false, features: null }); },
+        relogin(id) { POP.edit = null; POP.section = ''; relogin(id); },
+        remove(id) {
+          const d = byId(id);
+          if (d && window.confirm('Убрать «' + label(d) + '» из списка? Из SQNS он не выйдет.')) {
+            POP.edit = null; POP.section = ''; removeDoctor(d.id);
+          }
+        },
+        toast: (m, lv) => API.toast(m, lv),
+        refresh: () => API.refresh(),
+      });
+      P.onclick = (e) => e.stopPropagation();
+      return;
+    }
+    const openActivePrefs = () => {
+      const id = activeId();
+      if (!id || ST.mode !== 'doc' || !prefs) return false;
+      POP.edit = id; POP.section = '';
+      prefs.clearDraft?.();
+      void prefs.refresh?.(false);
+      API.refresh();
+      return true;
+    };
     on('[data-dsw]', (el, e) => { if (!e.target.closest('[data-dedit]')) switchTo(el.dataset.dsw); });
-    on('[data-dedit]', (el) => { POP.edit = el.dataset.dedit; API.refresh(); });
+    on('[data-dprefs]', () => { openActivePrefs(); });
+    on('[data-dedit]', (el) => {
+      if (el.dataset.dedit === activeId() && openActivePrefs()) return;
+      POP.edit = el.dataset.dedit; POP.section = ''; API.refresh();
+    });
     on('[data-dnew]', () => { POP.edit = 'new'; API.refresh(); });
     on('[data-dgeneral]', () => {
       POP.edit = 'general';

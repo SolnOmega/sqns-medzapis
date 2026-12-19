@@ -795,7 +795,7 @@
     document.body.appendChild(host);
     root = host.attachShadow({ mode: 'open' });
     globalThis.SQNSMZ_GENERAL?.track(root);
-    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + (globalThis.SQNSMZ_GENERAL?.css || '') + '</style>' +
+    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + (globalThis.SQNSMZ_GENERAL?.css || '') + (globalThis.SQNSMZ_PREFS?.css || '') + '</style>' +
       '<div class="strip" id="strip"></div><div class="alrpin" id="alrpin"></div><div class="dock" id="dock" data-layout="side"><button class="di dock-launch" type="button" aria-expanded="false" aria-controls="dock-items"><span class="ic" aria-hidden="true">☰</span><span>Помощник</span></button><div class="dock-items" id="dock-items"></div></div><div class="dpop" id="dpop"></div>' +
       '<div class="wrap" id="wrap"><div class="shade" id="shade"></div><div class="panel" id="panel"></div></div>' +
       '<div class="toast" id="toast"></div><div class="lock" id="lock"></div>';
@@ -929,7 +929,7 @@
     Object.assign(p.style, { top: top + 'px', left: left + 'px', right: 'auto', width: width + 'px', maxHeight: Math.max(80, innerHeight - top - 8) + 'px', transition: 'none' });
     if (mode === 'launcher') expandDock(false);
   }
-  function togglePop(v) { popOpen = v == null ? !popOpen : v; if (!popOpen && DOCS()) DOCS().POP.edit = null; renderPopIfOpen(); renderDock(); }
+  function togglePop(v) { popOpen = v == null ? !popOpen : v; if (!popOpen && DOCS()) { DOCS().POP.edit = null; DOCS().POP.section = ''; globalThis.SQNSMZ_PREFS?.clearDraft?.(); } renderPopIfOpen(); renderDock(); }
   function dockAction(k) {
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);

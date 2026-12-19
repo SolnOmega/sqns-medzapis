@@ -35,6 +35,9 @@ const SQNS_GCAL_SERVER = (() => {
     first_boot:'Сначала откройте запись на первом одобренном ПК.',
     unsupported:'Перенос доступен для одиночных записей без участников.',
     scope:'Обновите разрешение Google на сервере для изменения событий.',
+    unlinked:'Этот профиль врача не привязан к аккаунту ОМЕГИ.',
+    operation_conflict:'Повтор конфликтующей операции настроек.',
+    invalid:'Проверьте значения настроек.',
     uncertain:uncertain().error,
   };
   // Choose transport only on a public probe. Never retry a credential or mutation.
@@ -72,7 +75,8 @@ const SQNS_GCAL_SERVER = (() => {
       });
     });
   }
-  async function route(link, printing = false, externalOnly = false, clinicalBlock = null) {
+  async function route(link, target = 'calendar', externalOnly = false, clinicalBlock = null) {
+    const mode = target === true ? 'print' : target || 'calendar';
     for (const url of new Set([externalOnly ? null : link.local,link.external])) {
       if (!url) continue;
       // The extension Origin is not a SQNS page Origin. Probe without credentials.
@@ -89,12 +93,19 @@ const SQNS_GCAL_SERVER = (() => {
       if ((clinicalBlock && !r.clinicalVisits) || (clinicalBlock === 'journal' && !r.clinicalJournals) ||
           (clinicalBlock === 'plan' && !r.clinicalPlans) || (clinicalBlock === 'prep' && !r.clinicalPrep) ||
           (clinicalBlock === 'formula' && !r.clinicalFormula)) return error('upgrade','Обновите сервер.');
-      if (!printing) return endpoint;
-      if (!r.printSettings) return error('upgrade','Обновите сервер для обмена настройками печати.');
-      const print = url+'/api/server/v1/print';
-      if (browserRoutes.has(endpoint)) browserRoutes.add(print);
-      else browserRoutes.delete(print);
-      return print;
+      if (mode === 'calendar') return endpoint;
+      if (mode === 'print') {
+        if (!r.printSettings) return error('upgrade','Обновите сервер для обмена настройками печати.');
+        const print = url+'/api/server/v1/print';
+        if (browserRoutes.has(endpoint)) browserRoutes.add(print);
+        else browserRoutes.delete(print);
+        return print;
+      }
+      if (!r.userPreferences) return error('upgrade','Обновите сервер для личных настроек.');
+      const prefs = url+'/api/server/v1/preferences';
+      if (browserRoutes.has(endpoint)) browserRoutes.add(prefs);
+      else browserRoutes.delete(prefs);
+      return prefs;
     }
     return offline();
   }
@@ -135,22 +146,25 @@ const SQNS_GCAL_SERVER = (() => {
       void handle({op:'config'},SQNS_GCAL_DIRECT).catch(()=>{});
     return r;
   }
-  async function send(link, payload, printing = false, externalOnly = false) {
-    const url=await route(link,printing,externalOnly,payload.op==='clinical' ? payload.block : null);
+  async function send(link, payload, target = 'calendar', externalOnly = false) {
+    const mode = target === true ? 'print' : target || 'calendar';
+    const url=await route(link,mode,externalOnly,payload.op==='clinical' ? payload.block : null);
     if (typeof url!=='string') {
-      if (!printing && url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
+      if (mode==='calendar' && url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
       return url;
     }
     if (!bearer || bearerSecret!==link.secret || Date.now()>until) {
-      const auth=await handshake(link,printing ? url.replace(/print$/,'calendar') : url,false);
+      const authUrl = mode==='calendar' ? url : url.replace(/\/(print|preferences)$/,'/calendar');
+      const auth=await handshake(link,authUrl,false);
       if (!auth.ok || auth.state!=='approved') return auth.code==='offline'?offline():denied();
     }
     if (current()?.secret!==link.secret) return denied();
-    const res=await request(url,{...payload,origin:location.origin,instance:link.instance,credential:bearer},printing?6000:44000);
+    const timeout = mode==='print' ? 6000 : mode==='preferences' ? 8000 : 44000;
+    const res=await request(url,{...payload,origin:location.origin,instance:link.instance,credential:bearer},timeout);
     if (['create','update','remove','move'].includes(payload.op) && ['offline','response','server','unavailable'].includes(res.code))
       return uncertain();
-    if (!printing && (res.code==='no_access' || res.code==='server_source')) GM_setValue(cacheKey(link)+'.denied',true);
-    if (res.ok && payload.op==='boot') GM_deleteValue(cacheKey(link)+'.denied');
+    if (mode==='calendar' && (res.code==='no_access' || res.code==='server_source')) GM_setValue(cacheKey(link)+'.denied',true);
+    if (mode==='calendar' && res.ok && payload.op==='boot') GM_deleteValue(cacheKey(link)+'.denied');
     return res;
   }
   const cacheKey = link => ns+':settings:'+link.instance+':'+link.secret.slice(0,16);
@@ -500,5 +514,308 @@ const SQNS_GCAL_SERVER = (() => {
     resumeClinical();
     return result;
   }
-  return {clinical,resumeClinical,active,connect,handle,manual,blocked,uncertain,current,printSettings};
+  const EMP_RE = /^[0-9]{1,14}$/;
+  const PREF_SECTIONS = ['script_profile', 'calendar', 'assistant'];
+  const SCRIPT_FEATURES = ['prim', 'ther', 'surg', 'ortho', 'plan', 'print', 'prep'];
+  const PREF_CONFLICT_MSG = 'Настройки раздела изменились на другом устройстве. Применена версия сервера, ваша локальная правка сохранена отдельно.';
+  const PREF_NO_ACCESS_MSG = 'Нет доступа к этому разделу настроек. Локальная правка не отправлена.';
+  const clonePref = value => value == null ? value : JSON.parse(JSON.stringify(value));
+  const prefsKey = (link, eid) => cacheKey(link) + ':prefs:' + eid;
+  let lastPrefsEid = '';
+  let resumingPrefs = false;
+  function cleanPrefValues(section, raw) {
+    if (!PREF_SECTIONS.includes(section) || !raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out = {};
+    const takeStr = key => { if (raw[key] === null || typeof raw[key] === 'string') out[key] = raw[key]; };
+    const takeBool = key => { if (raw[key] === null || typeof raw[key] === 'boolean') out[key] = raw[key]; };
+    const takeIds = key => {
+      if (raw[key] === null) { out[key] = null; return; }
+      if (Array.isArray(raw[key]) && raw[key].length <= 64 && raw[key].every(x => typeof x === 'string' && x.length >= 1 && x.length <= 256)) {
+        out[key] = [...new Set(raw[key])];
+      }
+    };
+    if (section === 'script_profile') {
+      takeStr('label'); takeStr('pos'); takeStr('color'); takeStr('dockLayout'); takeBool('receptionAuto');
+      if (raw.features === null) out.features = null;
+      else if (raw.features && typeof raw.features === 'object' && !Array.isArray(raw.features)) {
+        const feats = {};
+        for (const k of SCRIPT_FEATURES) if (typeof raw.features[k] === 'boolean') feats[k] = raw.features[k];
+        if (Object.keys(feats).length) out.features = feats;
+      }
+    } else if (section === 'calendar') {
+      takeStr('skin'); takeStr('nonWorkingOverlay'); takeStr('startupMode');
+      takeIds('startupCalendarIds'); takeIds('lastCalendarIds');
+    } else if (section === 'assistant') {
+      takeStr('voiceEngine'); takeStr('style');
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  function normalizePrefState(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      linked: !!raw.linked,
+      syncedAt: typeof raw.syncedAt === 'number' ? raw.syncedAt : 0,
+      sections: raw.sections && typeof raw.sections === 'object' ? clonePref(raw.sections) : {},
+      pending: raw.pending && typeof raw.pending === 'object' ? clonePref(raw.pending) : {},
+      conflicts: raw.conflicts && typeof raw.conflicts === 'object' ? clonePref(raw.conflicts) : {},
+    };
+  }
+  function sectionPayload(res) {
+    return {
+      rev: res.rev,
+      updatedAt: res.updatedAt ?? 0,
+      updatedBy: res.updatedBy ?? 'script',
+      values: clonePref(res.values || {}),
+      defaults: clonePref(res.defaults || {}),
+      effective: clonePref(res.effective || {}),
+      meta: clonePref(res.meta || {}),
+    };
+  }
+  function pendingList(state) {
+    return Object.keys(state?.pending || {}).filter(sec => Array.isArray(state.pending[sec]) && state.pending[sec].length > 0);
+  }
+  function applyPendingToSection(base, queue) {
+    const copy = clonePref(base);
+    copy.values = copy.values && typeof copy.values === 'object' ? copy.values : {};
+    copy.defaults = copy.defaults && typeof copy.defaults === 'object' ? copy.defaults : {};
+    copy.effective = { ...copy.defaults, ...copy.values };
+    for (const op of queue) {
+      if (op.op === 'reset') {
+        copy.values = {};
+        copy.effective = clonePref(copy.defaults);
+      } else if (op.op === 'set' && op.values && typeof op.values === 'object') {
+        for (const [k, v] of Object.entries(op.values)) {
+          if (v === null) {
+            delete copy.values[k];
+            copy.effective[k] = clonePref(copy.defaults[k]);
+          } else {
+            copy.values[k] = clonePref(v);
+            copy.effective[k] = clonePref(v);
+          }
+        }
+      }
+    }
+    copy.pending = true;
+    return copy;
+  }
+  function effectiveSnapshot(state) {
+    const out = {};
+    for (const [sec, data] of Object.entries(state?.sections || {})) {
+      const q = state.pending?.[sec];
+      out[sec] = Array.isArray(q) && q.length ? applyPendingToSection(data, q) : clonePref(data);
+    }
+    return out;
+  }
+  function enqueuePref(state, sec, op, values, serverRev) {
+    state.pending ||= {};
+    const q = state.pending[sec] ||= [];
+    if (op === 'reset') {
+      state.pending[sec] = [{ op: 'reset', section: sec, expectedRev: serverRev, operationId: crypto.randomUUID() }];
+      return;
+    }
+    const last = q.at(-1);
+    if (last && last.op === 'set') {
+      const merged = { ...last.values, ...values };
+      if (last.values?.features && values.features && typeof last.values.features === 'object' && typeof values.features === 'object') {
+        merged.features = { ...last.values.features, ...values.features };
+      }
+      last.values = merged;
+      last.operationId = crypto.randomUUID();
+      return;
+    }
+    q.push({ op: 'set', section: sec, expectedRev: serverRev, operationId: crypto.randomUUID(), values: clonePref(values) });
+  }
+  function recordConflict(state, sec, op, message, serverRev) {
+    state.conflicts ||= {};
+    state.conflicts[sec] = {
+      at: Date.now(),
+      op: op.op,
+      expectedRev: op.expectedRev,
+      ...(op.op === 'set' ? { values: clonePref(op.values) } : {}),
+      serverRev: serverRev ?? state.sections?.[sec]?.rev ?? 0,
+      message,
+    };
+  }
+  async function drainPrefSection(link, eid, state, sec, key) {
+    let lastOk = null;
+    while (Array.isArray(state.pending?.[sec]) && state.pending[sec].length > 0) {
+      if (active()?.secret !== link.secret) return { stop: true, result: error('local', 'Подключение изменилось.') };
+      const op = state.pending[sec][0];
+      const payload = {
+        op: op.op,
+        employeeId: eid,
+        section: sec,
+        expectedRev: op.expectedRev,
+        operationId: op.operationId,
+        ...(op.op === 'set' ? { values: op.values } : {}),
+      };
+      const res = await send(link, payload, 'preferences');
+      if (active()?.secret !== link.secret) return { stop: true, result: error('local', 'Подключение изменилось.') };
+      if (res.ok && res.linked) {
+        state.sections[sec] = sectionPayload(res);
+        state.pending[sec].shift();
+        if (state.pending[sec].length) state.pending[sec][0].expectedRev = res.rev;
+        else delete state.pending[sec];
+        GM_setValue(key, state);
+        lastOk = res;
+        continue;
+      }
+      if (res.code === 'conflict') {
+        const srvRev = res.current?.rev ?? state.sections?.[sec]?.rev ?? 0;
+        recordConflict(state, sec, op, PREF_CONFLICT_MSG, srvRev);
+        if (res.current && typeof res.current === 'object') state.sections[sec] = clonePref(res.current);
+        delete state.pending[sec];
+        GM_setValue(key, state);
+        return { conflict: true, result: res };
+      }
+      if (res.code === 'unlinked') {
+        for (const pSec of Object.keys(state.pending || {})) {
+          const pOp = state.pending[pSec]?.at(-1);
+          if (pOp) recordConflict(state, pSec, pOp, messages.unlinked, 0);
+        }
+        state.pending = {};
+        state.linked = false;
+        state.sections = {};
+        GM_setValue(key, state);
+        return { unlinked: true, stop: true, result: res };
+      }
+      if (res.code === 'no_access') {
+        recordConflict(state, sec, op, PREF_NO_ACCESS_MSG, 0);
+        delete state.pending[sec];
+        delete state.sections[sec];
+        GM_setValue(key, state);
+        return { noAccess: true, result: res };
+      }
+      if (res.code === 'operation_conflict' || res.code === 'invalid') {
+        recordConflict(state, sec, op, messages[res.code] || 'Сервер отклонил изменение настроек.', state.sections?.[sec]?.rev ?? 0);
+        state.pending[sec].shift();
+        if (!state.pending[sec].length) delete state.pending[sec];
+        GM_setValue(key, state);
+        return { rejected: true, result: res };
+      }
+      if (res.code === 'upgrade') return { stop: true, upgrade: true, result: res };
+      if (['offline', 'unavailable', 'response', 'server'].includes(res.code)) return { offline: true, stop: true, result: res };
+      return { stop: true, result: res };
+    }
+    return { ok: true, lastOk };
+  }
+  async function userPreferences(m) {
+    const link = active();
+    if (!link || link.state !== 'approved') return error('local', 'Личные настройки хранятся на этом ПК.');
+    const eid = typeof m?.employeeId === 'string' ? m.employeeId : '';
+    if (!EMP_RE.test(eid)) return error('invalid', 'Не указан сотрудник SQNS.');
+    if (m.op !== 'prefsPeek') lastPrefsEid = eid;
+    const key = prefsKey(link, eid);
+    if (m.op === 'prefsPeek') {
+      const cached = normalizePrefState(GM_getValue(key, null));
+      if (!cached) return error('empty', '');
+      return {
+        ok: true, cached: true, linked: cached.linked, syncedAt: cached.syncedAt,
+        sections: effectiveSnapshot(cached), pendingSections: pendingList(cached), conflicts: clonePref(cached.conflicts),
+      };
+    }
+    const run = async () => {
+      if (active()?.secret !== link.secret) return error('local', 'Подключение изменилось.');
+      let state = normalizePrefState(GM_getValue(key, null)) || { linked: false, syncedAt: 0, sections: {}, pending: {}, conflicts: {} };
+      const cachedResponse = () => ({
+        ok: true, linked: state.linked, source: 'cache', offline: true, syncedAt: state.syncedAt,
+        sections: effectiveSnapshot(state), pendingSections: pendingList(state), conflicts: clonePref(state.conflicts),
+      });
+      if (m.op === 'prefsDismissConflict') {
+        if (m.section && PREF_SECTIONS.includes(m.section)) delete state.conflicts[m.section];
+        else state.conflicts = {};
+        GM_setValue(key, state);
+        return { ok: true, conflicts: clonePref(state.conflicts) };
+      }
+      if (m.op === 'prefsGet') {
+        let hadConflict = false, stopped = null;
+        for (const sec of pendingList(state)) {
+          const out = await drainPrefSection(link, eid, state, sec, key);
+          if (out.conflict) hadConflict = true;
+          if (out.unlinked) return { ok: true, linked: false, source: 'server', sections: {}, pendingSections: [], conflicts: clonePref(state.conflicts) };
+          if (out.stop) { stopped = out; break; }
+        }
+        if (stopped?.upgrade) return stopped.result;
+        if (stopped?.offline) return cachedResponse();
+        if (stopped) return stopped.result;
+        const res = await send(link, { op: 'get', employeeId: eid }, 'preferences');
+        if (active()?.secret !== link.secret) return error('local', 'Подключение изменилось.');
+        if (res.ok) {
+          state.linked = !!res.linked;
+          state.sections = res.linked ? clonePref(res.sections || {}) : {};
+          state.syncedAt = Date.now();
+          GM_setValue(key, state);
+          return {
+            ok: true, linked: state.linked, source: 'server', syncedAt: state.syncedAt,
+            sections: effectiveSnapshot(state), pendingSections: pendingList(state), conflicts: clonePref(state.conflicts),
+            ...(hadConflict ? { conflictNotice: true } : {}),
+          };
+        }
+        if (['offline', 'unavailable', 'response', 'server'].includes(res.code) && state.syncedAt > 0) return cachedResponse();
+        return res;
+      }
+      if (m.op === 'prefsSet' || m.op === 'prefsReset') {
+        const sec = m.section;
+        if (!PREF_SECTIONS.includes(sec)) return error('invalid', messages.invalid);
+        const values = m.op === 'prefsSet' ? cleanPrefValues(sec, m.values) : null;
+        if (m.op === 'prefsSet' && !values) return error('invalid', messages.invalid);
+        if (!state.sections?.[sec]) {
+          const init = await send(link, { op: 'get', employeeId: eid }, 'preferences');
+          if (active()?.secret !== link.secret) return error('local', 'Подключение изменилось.');
+          if (!init.ok) return init;
+          state.linked = !!init.linked;
+          state.sections = init.linked ? clonePref(init.sections || {}) : {};
+          state.syncedAt = Date.now();
+          GM_setValue(key, state);
+          if (!state.linked) return error('unlinked', messages.unlinked);
+          if (!state.sections?.[sec]) return error('no_access', PREF_NO_ACCESS_MSG);
+        }
+        enqueuePref(state, sec, m.op === 'prefsReset' ? 'reset' : 'set', values, state.sections[sec].rev);
+        GM_setValue(key, state);
+        const out = await drainPrefSection(link, eid, state, sec, key);
+        if (out.ok) {
+          delete state.conflicts[sec];
+          GM_setValue(key, state);
+          return {
+            ok: true, linked: true, source: 'server', section: sec, replayed: !!out.lastOk?.replayed,
+            data: clonePref(state.sections[sec]), sections: effectiveSnapshot(state),
+            pendingSections: pendingList(state), conflicts: clonePref(state.conflicts),
+          };
+        }
+        if (out.offline) {
+          return {
+            ok: true, linked: true, pending: true, source: 'cache', offline: true, section: sec,
+            sections: effectiveSnapshot(state), pendingSections: pendingList(state), conflicts: clonePref(state.conflicts),
+          };
+        }
+        if (out.conflict) {
+          return {
+            ok: false, code: 'conflict', error: PREF_CONFLICT_MSG, section: sec,
+            current: clonePref(out.result.current), sections: effectiveSnapshot(state),
+            pendingSections: pendingList(state), conflicts: clonePref(state.conflicts),
+          };
+        }
+        if (out.unlinked) return error('unlinked', messages.unlinked);
+        if (out.noAccess) return error('no_access', PREF_NO_ACCESS_MSG);
+        return out.result;
+      }
+      return error('bad_op', 'Неизвестная операция настроек.');
+    };
+    return globalThis.navigator?.locks ? navigator.locks.request(ns + ':prefs:' + link.instance + ':' + eid, run) : run();
+  }
+  async function resumePreferences() {
+    const link = active();
+    if (!link || link.state !== 'approved' || !EMP_RE.test(lastPrefsEid) || resumingPrefs) return;
+    const cached = normalizePrefState(GM_getValue(prefsKey(link, lastPrefsEid), null));
+    if (!pendingList(cached).length) return;
+    resumingPrefs = true;
+    const eid = lastPrefsEid;
+    try {
+      await userPreferences({ op: 'prefsGet', employeeId: eid });
+      if (typeof window !== 'undefined' && typeof window.postMessage === 'function') {
+        window.postMessage({ sqnsgc: 'prefsUpdated', employeeId: eid }, location.origin);
+      }
+    } catch {} finally { resumingPrefs = false; }
+  }
+  return {clinical,resumeClinical,active,connect,handle,manual,blocked,uncertain,current,printSettings,userPreferences,resumePreferences};
 })();

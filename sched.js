@@ -276,12 +276,38 @@
   const curPat = () => (UI.pat !== undefined ? UI.pat : (UI.ctx && UI.ctx.patient) || null);
   const ctxPat = () => UI.pat === undefined || (UI.pat && UI.ctx && UI.ctx.patient && String(UI.pat.id) === String(UI.ctx.patient.id));
 
+  const currentEid = () => (UI.ctx?.doctor?.eid != null && UI.ctx.doctor.eid !== '' ? String(UI.ctx.doctor.eid) : '');
+  const readCalPrefs = () => globalThis.SQNSMZ_PREFS?.calendarPrefs?.(currentEid()) || {
+    skin: 'google', nonWorkingOverlay: 'bright', startupMode: 'last', startupCalendarIds: [], lastCalendarIds: [],
+  };
+  const persistChecked = () => {
+    const list = [...UI.checked];
+    ls.set('checked', list);
+    globalThis.SQNSMZ_PREFS?.rememberLastCalendars?.(list, currentEid());
+  };
+  let prefsBound = false;
+  function ensurePrefsWatch() {
+    if (prefsBound || !globalThis.SQNSMZ_PREFS?.onChange) return;
+    prefsBound = true;
+    globalThis.SQNSMZ_PREFS.onChange(() => { if (UI.open) paint(); });
+  }
+  ensurePrefsWatch();
+
   function defaultChecked(ctx) {
-    const R0 = resources(), emp = ctx && ctx.doctor && ctx.doctor.eid;
+    const R0 = resources(), allowed = new Set(R0.map((r) => r.id)), prefs = readCalPrefs();
+    if (prefs.startupMode === 'all') return R0.map((r) => r.id);
+    if (prefs.startupMode === 'custom') {
+      const picked = (prefs.startupCalendarIds || []).filter((id) => allowed.has(id));
+      if (picked.length) return picked;
+    } else {
+      const saved = (prefs.lastCalendarIds || []).filter((id) => allowed.has(id));
+      if (saved.length) return saved;
+    }
+    const emp = ctx && ctx.doctor && ctx.doctor.eid;
     const mine = emp ? R0.find((r) => String(r.emp) === String(emp)) : null;
     if (mine) return [mine.id];
     const last = ls.get('checked', null);
-    if (Array.isArray(last)) { const L = last.filter((id) => R0.some((r) => r.id === id)); if (L.length) return L; }
+    if (Array.isArray(last)) { const L = last.filter((id) => allowed.has(id)); if (L.length) return L; }
     const mapped = R0.filter((r) => r.emp);
     return (mapped.length ? mapped : R0).map((r) => r.id);
   }
@@ -303,7 +329,7 @@
         const source = b.cfg.ok ? b.cfg.data : ls.get('cfg', null);
         const ready = source && Array.isArray(source.shifts) && source.shifts.length === 2 && source.dur != null;
         Object.assign(UI.cfg, legacyDefaults(ready ? {...source, sun:UI.cfg.sun, dur:+source.dur} : null));
-        if (!UI.checked.size) defaultChecked(UI.ctx).forEach((id) => UI.checked.add(id));
+        if (UI.applyStartup || !UI.checked.size) { UI.checked = new Set(defaultChecked(UI.ctx)); UI.applyStartup = false; }
       }
       await loadWeek(true);
     } catch (e) {
@@ -454,6 +480,8 @@
   .hl{position:absolute;left:0;right:0;border-top:1px solid var(--ln);pointer-events:none} .hl.h{border-top:1px dashed var(--ln2)}
   .dc{flex:1;min-width:0;position:relative;border-left:1px solid var(--ln);cursor:cell}
   .off{position:absolute;left:2px;right:2px;border-radius:4px;background:repeating-linear-gradient(135deg,var(--off1) 0 5px,transparent 5px 10px),var(--off2);pointer-events:none}
+  .sh[data-nonworking="pale"] .off{opacity:.4}
+  .sh[data-nonworking="off"] .off{display:none}
   .ev{position:absolute;border-radius:6px;padding:2px 5px;font-size:11.5px;line-height:1.25;color:#fff;overflow:hidden;cursor:pointer;border:1px solid var(--evb);box-sizing:border-box;user-select:none}
   .ev b{font-weight:600} .ev .t{opacity:.9;font-size:10.5px}
   .ev.dim{opacity:.38} .ev.ours{box-shadow:inset 3px 0 0 rgba(255,255,255,.75);cursor:grab}
@@ -539,13 +567,14 @@
   }
   function open(opts) {
     mount(); if (!bound) { bound = true; bindRoot(); }
+    ensurePrefsWatch();
     UI.open = true; UI.view = 'week'; UI.sel = null; UI.card = null; UI.info = null; UI.scrolled = false; UI.pat = undefined; UI.ps = { q: '', list: null, busy: false, err: '' };
+    UI.applyStartup = true;
     try { UI.ctx = API.ctx() || null; } catch (e) { UI.ctx = null; }
     if (opts && opts.patient) setPat(opts.patient);
     UI.draft = opts && opts.what ? { what: opts.what } : null;
-    if (UI.ctx && UI.ctx.doctor && UI.cals.length) {   // открыли от другого врача — показать его календарь
-      const r = resources().find((x) => String(x.emp) === String(UI.ctx.doctor.eid)); if (r && !UI.checked.has(r.id)) { UI.checked.clear(); UI.checked.add(r.id); }
-    }
+    if (UI.cals.length) { UI.checked = new Set(defaultChecked(UI.ctx)); UI.applyStartup = false; }
+    void globalThis.SQNSMZ_PREFS?.refresh?.(false);
     R.getElementById('root').style.display = '';
     applyDefaults(); paint(); reload(true);
     clearInterval(timer); timer = setInterval(() => { if (UI.open && !UI.sel && !DRAG && UI.view === 'week') {
@@ -1038,7 +1067,8 @@
     if (UI.view === 'settings') body = settingsView();
     else if (!UI.stat || !UI.stat.bridge || !UI.stat.configured) body = '<div class="mn">' + noBridge() + '</div>';
     else body = side() + '<div class="mn" id="mn">' + grid() + (UI.card && UI.sel ? '<div class="cd" id="cd">' + card() + '</div>' : '') + (UI.info ? '<div class="ifo' + (UI.info.edit ? ' ed' : '') + '" id="ifo">' + infoBox() + '</div>' : '') + '</div>';
-    root.innerHTML = '<div class="ov" id="ov"><div class="sh' + (UI.dark ? ' dk' : '') + '">' + head() + '<div class="bd">' + body + '</div></div></div>';
+    const calPrefs = readCalPrefs();
+    root.innerHTML = '<div class="ov" id="ov"><div class="sh' + (UI.dark ? ' dk' : '') + '" data-calendar-skin="' + esc(calPrefs.skin) + '" data-nonworking="' + esc(calPrefs.nonWorkingOverlay) + '">' + head() + '<div class="bd">' + body + '</div></div></div>';
     const gb = R.querySelector('.gb');
     if (gb) {
       if (sc != null) gb.scrollTop = sc;
@@ -1198,7 +1228,7 @@
       UI.last = { id: res.event.id, cal: s.cal, calName: r.name, s: res.event.s, e: res.event.e, title, patient: c.name.trim(), tel: telDigits(c.tel), what: whatText(c).trim(), patientId: pid, spec: c.spec || '' };
       UI.flash = res.event.id; UI.sel = null; UI.card = null;
       UI.info = { key: s.cal + '|' + res.event.id, ev: res.event, created: true, msg: st.warn ? ['warn', st.scan.length ? 'Сканер в это время занят у другого врача' : st.cl.length ? 'Запись накладывается на другую' : 'Запись вне смены врача'] : null };
-      ls.set('checked', [...UI.checked]);
+      persistChecked();
       say('Записано: ' + r.name + ', ' + dateLine(s.day, s.s, s.e), 'ok');
     } catch (e) { c.busy = false; c.err = String((e && e.message) || e); }
     paint();
@@ -1236,7 +1266,7 @@
     if (k === 'ph0') { R.querySelectorAll('textarea[data-ph]').forEach((t) => { t.value = (PHRASES0[t.dataset.ph] || []).join('\n'); }); return; }
     if (k === 'bridge') { PRV().settings(); return; }
     if (k === 'reconnect') { reconnect(); return; }
-    if (k === 'all') { resources().forEach((r) => UI.checked.add(r.id)); ls.set('checked', [...UI.checked]); loadWeek(false).then(paint); paint(); return; }
+    if (k === 'all') { resources().forEach((r) => UI.checked.add(r.id)); persistChecked(); loadWeek(false).then(paint); paint(); return; }
     if (k === 'cclose') { UI.card = null; UI.sel = null; paint(); return; }
     if (k === 'iclose') { UI.info = null; paint(); return; }
     if (k === 'save') { save(); return; }
@@ -1290,10 +1320,10 @@
     const spb = e.target.closest('[data-sp]');
     if (spb && UI.view === 'settings') { spb.classList.toggle('on'); readSettings(); paint(); return; }
     const only = e.target.closest('[data-only]');
-    if (only) { e.stopPropagation(); UI.checked = new Set([only.dataset.only]); ls.set('checked', [...UI.checked]); if (UI.sel) UI.sel.cal = defaultCal(); loadWeek(false).then(paint); paint(); return; }
+    if (only) { e.stopPropagation(); UI.checked = new Set([only.dataset.only]); persistChecked(); if (UI.sel) UI.sel.cal = defaultCal(); loadWeek(false).then(paint); paint(); return; }
     // галочка — показать / скрыть календарь
     const vis = e.target.closest('[data-vis]');
-    if (vis) { const id = vis.dataset.vis; if (UI.checked.has(id)) UI.checked.delete(id); else UI.checked.add(id); ls.set('checked', [...UI.checked]);
+    if (vis) { const id = vis.dataset.vis; if (UI.checked.has(id)) UI.checked.delete(id); else UI.checked.add(id); persistChecked();
       if (UI.sel && !UI.checked.has(UI.sel.cal)) setSelCal(defaultCal()); loadWeek(false).then(paint); paint(); return; }
     // имя врача — записывать к нему (скрытого — заодно показать); календарь только для просмотра — просто показать / скрыть
     const cr = e.target.closest('[data-cal]');
@@ -1302,7 +1332,7 @@
       else { const prev = defaultCal();   // был виден только выбранный врач — смотрим только нового (остальных включают галочками)
         if (prev && prev !== id && UI.checked.size === 1 && UI.checked.has(prev)) UI.checked.delete(prev);
         UI.target = id; UI.checked.add(id); if (UI.sel) setSelCal(id); }
-      ls.set('checked', [...UI.checked]); loadWeek(false).then(paint); paint(); return; }
+      persistChecked(); loadWeek(false).then(paint); paint(); return; }
     const du = e.target.closest('[data-dur]');
     if (du && UI.sel) { UI.sel.e = Math.min(1440, UI.sel.s + +du.dataset.dur); paint(); return; }
     const spc = e.target.closest('[data-spec]');
@@ -1381,7 +1411,7 @@
       const tg = defaultCal(), L = resources().filter((r) => r.id !== tg);
       if (e.target.checked) L.forEach((r) => UI.checked.add(r.id)); else L.forEach((r) => UI.checked.delete(r.id));
       if (tg) UI.checked.add(tg);
-      ls.set('checked', [...UI.checked]); if (UI.sel && !UI.checked.has(UI.sel.cal)) setSelCal(defaultCal()); loadWeek(false).then(paint); paint(); return;
+      persistChecked(); if (UI.sel && !UI.checked.has(UI.sel.cal)) setSelCal(defaultCal()); loadWeek(false).then(paint); paint(); return;
     }
     if (e.target.dataset.dark) { UI.dark = e.target.checked; ls.set('dark', UI.dark); paint(); return; }
     if (UI.view === 'settings' && e.target.dataset.s === 'show') { readSettings(); paint(); return; }
@@ -1468,6 +1498,6 @@
     },
     lastAppointment: () => UI.last || null,
     PROVIDERS,
-    _test: { UI, CACHE, geo: () => G, layout, shiftsOf, inShift, partsText, parsePhrase, telDigits, normCfg, suggestEmp, isoLocal, monday, titleOf, addPart, specsOf },
+    _test: { UI, CACHE, geo: () => G, layout, shiftsOf, inShift, partsText, parsePhrase, telDigits, normCfg, suggestEmp, isoLocal, monday, titleOf, addPart, specsOf, defaultChecked, readCalPrefs, persistChecked },
   };
 })();

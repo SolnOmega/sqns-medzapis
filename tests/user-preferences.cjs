@@ -26,6 +26,7 @@ function makeBridgeFixture(opts = {}) {
       script_profile: { rev: 1, updatedAt: 100, updatedBy: 'script', values: { label: 'Док 10' }, defaults: { label: '', pos: '', color: '', dockLayout: 'side', receptionAuto: false, features: {} }, effective: { label: 'Док 10', pos: '', color: '', dockLayout: 'side', receptionAuto: false, features: {} }, meta: {} },
       calendar: { rev: 2, updatedAt: 100, updatedBy: 'script', values: { nonWorkingOverlay: 'pale' }, defaults: { skin: 'google', nonWorkingOverlay: 'bright', startupMode: 'last', startupCalendarIds: [], lastCalendarIds: [] }, effective: { skin: 'google', nonWorkingOverlay: 'pale', startupMode: 'last', startupCalendarIds: [], lastCalendarIds: [] }, meta: { skins: [{ id: 'google', label: 'Google-календарь' }] } },
       assistant: { rev: 1, updatedAt: 100, updatedBy: 'script', values: {}, defaults: { voiceEngine: 'none', style: null }, effective: { voiceEngine: 'none', style: null }, meta: { voiceEngines: [{ id: 'none', label: 'Не подключён' }], clinicStyle: 'neutral', styles: ['business', 'neutral', 'friendly', 'ironic'] } },
+      visit_templates: { rev: 0, updatedAt: 0, updatedBy: 'script', values: {}, defaults: { defaults: {} }, effective: { defaults: {} }, meta: {} },
     },
     '20': {
       script_profile: { rev: 0, updatedAt: 0, updatedBy: 'script', values: {}, defaults: { label: '', pos: '', color: '', dockLayout: 'side', receptionAuto: false, features: {} }, effective: { label: '', pos: '', color: '', dockLayout: 'side', receptionAuto: false, features: {} }, meta: {} },
@@ -316,6 +317,8 @@ test('user-preferences.js: permission filtering, stale doctor switch protection,
   const doc = { id: 'd2', eid: '2', fio: 'Иванов И. И.', short: 'Иванов', label: 'Локальная подпись', color: '#2563eb', dockLayout: 'side', features: null };
   const hub = f.prefs.render(doc, '', helpers);
   assert.ok(hub.includes('Профиль и панель'));
+  assert.ok(hub.includes('data-pref-sec="templates"'));
+  assert.ok(hub.includes('Шаблоны'));
   assert.ok(!hub.includes('data-pref-sec="calendar"'));
   assert.ok(hub.includes('data-pref-sec="assistant"'));
   assert.ok(hub.includes('Вход в SQNS'));
@@ -339,7 +342,7 @@ test('user-preferences.js: permission filtering, stale doctor switch protection,
   f.prefs.setDoctor('3');
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(f.prefs._test.state.mode, 'bridge_upgrade');
-  assert.ok(f.prefs.render(doc, '', helpers).includes('Обновите мост Google до 1.6.14'));
+  assert.ok(f.prefs.render(doc, '', helpers).includes('Обновите мост Google до 1.6.15'));
 });
 
 test('doctors.js ignores rev=0 script_profile and applies rev>0 updates', async () => {
@@ -428,3 +431,116 @@ test('sched.js: startupMode, nonWorkingOverlay CSS & attributes, rememberLastCal
   eqJson(remembered, { ids: ['c1', 'c3'], eid: '10' });
   eqJson(JSON.parse(lsMap.get('sqnsmz.sched.checked')), ['c1', 'c3']);
 });
+
+test('gcal-server & user-preferences.js: visit_templates roundtrip, reset, and profile/templates feature split preservation', async () => {
+  const f = makeBridgeFixture();
+  await f.approve();
+  await f.server.userPreferences({ op: 'prefsGet', employeeId: '10' });
+
+  const set = await f.server.userPreferences({
+    op: 'prefsSet',
+    employeeId: '10',
+    section: 'visit_templates',
+    values: { defaults: { caries: { iso: 'optra', tooth: { liner: 'gic' } } } },
+  });
+  assert.equal(set.ok, true);
+  assert.equal(set.sections.visit_templates.rev, 1);
+  eqJson(set.sections.visit_templates.effective.defaults, { caries: { iso: 'optra', tooth: { liner: 'gic' } } });
+
+  const oversized = { caries: { iso: 'x'.repeat(17000) } };
+  const bad = await f.server.userPreferences({
+    op: 'prefsSet',
+    employeeId: '10',
+    section: 'visit_templates',
+    values: { defaults: oversized },
+  });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, 'invalid');
+
+  const rst = await f.server.userPreferences({ op: 'prefsReset', employeeId: '10', section: 'visit_templates' });
+  assert.equal(rst.ok, true);
+  eqJson(rst.sections.visit_templates.effective.defaults, {});
+
+  // UI feature split preservation
+  const ui = makePrefsUiFixture((msg) => {
+    if (msg.op === 'prefsPeek') return { ok: false, code: 'empty' };
+    if (msg.op === 'prefsGet') {
+      return {
+        ok: true, linked: true, source: 'server',
+        sections: {
+          script_profile: { rev: 1, values: {}, defaults: {}, effective: { label: 'Док', pos: '', color: '#2563eb', dockLayout: 'side', receptionAuto: false, features: { prim: true, ther: true, surg: false, ortho: true, plan: true, print: false, prep: true } } },
+          visit_templates: { rev: 1, values: { defaults: { caries: { iso: 'optra' }, sinus: { pinsN: 4 } } }, defaults: { defaults: {} }, effective: { defaults: { caries: { iso: 'optra' }, sinus: { pinsN: 4 } } } },
+        },
+      };
+    }
+    if (msg.op === 'prefsSet' || msg.op === 'prefsReset') {
+      return { ok: true, linked: true, source: 'server', sections: ui.prefs._test.state.sections };
+    }
+    return { ok: true };
+  });
+  ui.prefs.setDoctor('10');
+  await new Promise((r) => setTimeout(r, 20));
+
+  const helpers = {
+    DOCK_LAYOUTS: [['side', 'Боковые кнопки']],
+    FEATURES: [['prim', 'Первичный приём'], ['ther', 'Терапия'], ['surg', 'Хирургия'], ['ortho', 'Ортопедия'], ['plan', 'План лечения'], ['print', 'Печать'], ['prep', 'План подготовки']],
+    COLORS: ['#2563eb'],
+    dockLayout: (v) => v || 'side',
+    label: (d) => d.label || d.short,
+    esc: (s) => String(s),
+    saveProfile() {},
+    resetProfile() {},
+    toast() {},
+    navigate() {},
+    refresh() {},
+  };
+  const doc = { id: 'd10', eid: '10', fio: 'Иванов', short: 'Иванов', label: 'Док', color: '#2563eb', dockLayout: 'side', features: { prim: true, ther: true, surg: false, ortho: true, plan: true, print: false, prep: true } };
+
+  const profHtml = ui.prefs.render(doc, 'profile', helpers);
+  assert.ok(profHtml.includes('data-dfeat="prim"'));
+  assert.ok(profHtml.includes('data-dfeat="print"'));
+  assert.ok(!profHtml.includes('data-dfeat="ther"'));
+  assert.ok(!profHtml.includes('data-dfeat="surg"'));
+  assert.ok(!profHtml.includes('data-dfeat="ortho"'));
+
+  // Saving profile preserves template category flags (surg=false)
+  let savedProfPatch = null;
+  const fakeBtn = { disabled: false };
+  const makeFakePanel = (selectors) => ({
+    querySelectorAll: (sel) => selectors[sel] || [],
+    querySelector: (sel) => (selectors[sel] || [])[0] || null,
+  });
+  const profSaveHandlers = [];
+  const profSaveBtn = { disabled: false, addEventListener(ev, fn) { if (ev === 'click') profSaveHandlers.push(fn); } };
+  ui.prefs.bind(makeFakePanel({ '[data-pref-save="script_profile"]': [profSaveBtn] }), doc, 'profile', {
+    ...helpers,
+    saveProfile(_id, patch) { savedProfPatch = patch; },
+  });
+  await profSaveHandlers[0]({ stopPropagation() {}, currentTarget: fakeBtn });
+  assert.equal(savedProfPatch.features.surg, false);
+  assert.equal(savedProfPatch.features.ther, true);
+  assert.equal(savedProfPatch.features.print, false);
+
+  ui.prefs.clearDraft();
+  const tplHtml = ui.prefs.render(doc, 'templates', helpers);
+  assert.ok(tplHtml.includes('data-tfeat="ther"'));
+  assert.ok(tplHtml.includes('data-tfeat="surg"'));
+  assert.ok(tplHtml.includes('data-tfeat="ortho"'));
+  assert.ok(!tplHtml.includes('data-tfeat="prim"'));
+  assert.ok(tplHtml.includes('Настроено шаблонов: 2'));
+  assert.ok(tplHtml.includes('Сбросить все умолчания'));
+  assert.ok(!tplHtml.includes('Удаление зуба'), 'templates settings must not list all 12 templates');
+
+  let savedTplPatch = null;
+  const tplSaveHandlers = [];
+  const tplSaveBtn = { disabled: false, addEventListener(ev, fn) { if (ev === 'click') tplSaveHandlers.push(fn); } };
+  ui.prefs.bind(makeFakePanel({ '[data-pref-save="templates"]': [tplSaveBtn] }), doc, 'templates', {
+    ...helpers,
+    saveProfile(_id, patch) { savedTplPatch = patch; },
+  });
+  await tplSaveHandlers[0]({ stopPropagation() {}, currentTarget: fakeBtn });
+  assert.equal(savedTplPatch.features.print, false);
+  assert.equal(savedTplPatch.features.prim, true);
+  assert.equal(savedTplPatch.features.surg, false);
+});
+

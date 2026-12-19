@@ -515,8 +515,9 @@ const SQNS_GCAL_SERVER = (() => {
     return result;
   }
   const EMP_RE = /^[0-9]{1,14}$/;
-  const PREF_SECTIONS = ['script_profile', 'calendar', 'assistant'];
+  const PREF_SECTIONS = ['script_profile', 'calendar', 'assistant', 'visit_templates'];
   const SCRIPT_FEATURES = ['prim', 'ther', 'surg', 'ortho', 'plan', 'print', 'prep'];
+  const MAX_VISIT_TEMPLATES_BYTES = 16384;
   const PREF_CONFLICT_MSG = 'Настройки раздела изменились на другом устройстве. Применена версия сервера, ваша локальная правка сохранена отдельно.';
   const PREF_NO_ACCESS_MSG = 'Нет доступа к этому разделу настроек. Локальная правка не отправлена.';
   const clonePref = value => value == null ? value : JSON.parse(JSON.stringify(value));
@@ -547,6 +548,14 @@ const SQNS_GCAL_SERVER = (() => {
       takeIds('startupCalendarIds'); takeIds('lastCalendarIds');
     } else if (section === 'assistant') {
       takeStr('voiceEngine'); takeStr('style');
+    } else if (section === 'visit_templates') {
+      if (raw.defaults === null) out.defaults = null;
+      else if (raw.defaults && typeof raw.defaults === 'object' && !Array.isArray(raw.defaults)) {
+        try {
+          const encoded = JSON.stringify(raw.defaults);
+          if (encoded && encoded.length <= MAX_VISIT_TEMPLATES_BYTES) out.defaults = JSON.parse(encoded);
+        } catch {}
+      }
     }
     return Object.keys(out).length ? out : null;
   }

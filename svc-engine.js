@@ -350,8 +350,307 @@
   // Режим плана лечения (plan.js): формула — виртуальная (пациент + предыдущие этапы), «уже есть» — по строкам этапа, а не визита
   let CTX = { plan: false, formula: null, stageItems: [] };
   let OPEN_CAT;                  // открытый раздел (Терапия / Хирургия / Ортопедия)
+  /* ---------------- личные умолчания шаблонов (поверх базовых) ---------------- */
+  const BONE_STOCK_IDS = ['226', '227', '228', '229'];
+  const MEMB_STOCK_IDS = ['230', '231', '232', '233', '234'];
+  const ISO_STOCK_IDS = ['9', '10'];
+  const ovEnum = (allowed, allowNull = false) => ({ kind: 'enum', allowed, allowNull });
+  const ovBool = { kind: 'bool' };
+  const ovInt = (min, max, allowNull = false) => ({ kind: 'int', min, max, allowNull });
+  const ovStock = (ids) => ({ kind: 'stock', ids });
+  const OV_VISIT = ovEnum(['first', 'repeat']);
+  const OV_ISO_THER = ovEnum(['dam', 'optra'], true);
+  const OV_ISO_OPTRA = ovEnum(['optra'], true);
+  const OV_LINER = ovEnum(['gic', 'cal', 'both'], true);
+  const OV_POST = ovEnum(['fiber', 'metal'], true);
+  const OV_FILL_MAT = ovEnum(['photo', 'cem', 'aesth', 'veneer']);
+  const OV_PASS = ovEnum(['bad', 'good']);
+  const OV_NEXT = ovEnum(['ca', 'obt']);
+  const OV_RESTO = ovEnum(['perm', 'temp']);
+  const OV_TMAT = ovEnum(['22', '23', '24']);
+  const OV_SYS = ovEnum(['osstem', 'dentium']);
+  const OV_SUT_TYPE = ovEnum(['184', '185']);
+  const OV_ABUT = ovEnum(['temp', 'std', 'mu'], true);
+  const OV_SINUS_COMMON = {
+    visit: OV_VISIT, iso: OV_ISO_OPTRA, anest: ovBool, appl: ovBool,
+    sut: ovBool, sutN: ovInt(1, 20),
+    autoBone: ovBool, bone: ovBool, boneStock: ovStock(BONE_STOCK_IDS),
+    memb: ovBool, membStock: ovStock(MEMB_STOCK_IDS),
+    prf: ovBool, tubes: ovInt(1, 8),
+    pins: ovBool, pinsN: ovInt(1, 20, true),
+    screws: ovBool, screwsN: ovInt(1, 20, true),
+    gingivo: ovBool, sys: OV_SYS, fdm: ovBool, abut: OV_ABUT,
+  };
+  const OV_ORTHO_JAW = {};
+  ['U', 'L'].forEach((j) => {
+    OV_ORTHO_JAW['pk' + j] = ovEnum(['plast', 'bug', 'imm', 'nylon', 'thermo']);
+    OV_ORTHO_JAW['pb' + j] = ovEnum(['161', '162', '163', '164', '165', '166', '167', '168']);
+    OV_ORTHO_JAW['parm' + j] = ovBool;
+    OV_ORTHO_JAW['pbase' + j] = ovBool;
+    OV_ORTHO_JAW['lk' + j] = ovEnum(['full', 'rem', 'fix'], true);
+    OV_ORTHO_JAW['lf' + j] = ovEnum(['157', '158', '156']);
+    OV_ORTHO_JAW['larm' + j] = ovBool;
+    OV_ORTHO_JAW['lbase' + j] = ovBool;
+    OV_ORTHO_JAW['lspoon' + j] = ovBool;
+    OV_ORTHO_JAW['lspoonR' + j] = ovBool;
+    OV_ORTHO_JAW['lr' + j] = ovEnum(['bar', 'ball'], true);
+    OV_ORTHO_JAW['lm' + j] = ovEnum(['zr', 'ac', 'a4']);
+    OV_ORTHO_JAW['lc' + j] = ovEnum(['1', '2']);
+    OV_ORTHO_JAW['ls' + j] = ovEnum(['127', '128']);
+    OV_ORTHO_JAW['lsup' + j] = ovEnum(['tb', 'mu', 'mix', 'bar']);
+  });
+  const TPL_OV_SPECS = {
+    caries: {
+      visit: OV_VISIT, iso: OV_ISO_THER, anest: ovBool, appl: ovBool,
+      tooth: { grind: ovBool, oldFill: ovBool, liner: OV_LINER, post: OV_POST, fillMat: OV_FILL_MAT, polish: ovBool },
+    },
+    hygiene: {
+      visit: OV_VISIT, iso: OV_ISO_OPTRA, anest: ovBool, appl: ovBool,
+      scope: ovEnum(['full', 'partial', 'teeth']), polish: ovBool,
+    },
+    pulpitis: {
+      visit: OV_VISIT, iso: OV_ISO_THER, anest: ovBool, appl: ovBool,
+      tooth: { grind: ovBool, oldFill: ovBool, amput: ovBool, extirp: ovBool, pass: OV_PASS, next: OV_NEXT, tempFill: ovBool, obtur: ovBool, resto: OV_RESTO, tmat: OV_TMAT, noperm: ovBool, liner: OV_LINER, post: OV_POST, fillMat: OV_FILL_MAT, polish: ovBool },
+    },
+    periodontitis: {
+      visit: OV_VISIT, iso: OV_ISO_THER, anest: ovBool, appl: ovBool,
+      tooth: { grind: ovBool, oldFill: ovBool, retreat: ovBool, pass: OV_PASS, next: OV_NEXT, tempFill: ovBool, obtur: ovBool, resto: OV_RESTO, tmat: OV_TMAT, noperm: ovBool, liner: OV_LINER, post: OV_POST, fillMat: OV_FILL_MAT, polish: ovBool },
+    },
+    recalc: {
+      visit: OV_VISIT, iso: OV_ISO_THER, anest: ovBool, appl: ovBool,
+      tooth: { tempOff: ovBool, proc: ovBool, pass: OV_PASS, tempFill: ovBool, tmat: OV_TMAT },
+    },
+    obturation: {
+      visit: OV_VISIT, iso: OV_ISO_THER, anest: ovBool, appl: ovBool,
+      tooth: { tempOff: ovBool, proc: ovBool, pass: OV_PASS, obtur: ovBool, resto: OV_RESTO, tmat: OV_TMAT, noperm: ovBool, liner: OV_LINER, post: OV_POST, fillMat: OV_FILL_MAT, polish: ovBool },
+    },
+    extraction: {
+      visit: OV_VISIT, anest: ovBool, appl: ovBool,
+      method: ovEnum(['simple', 'complex', 'impacted']), sutures: ovBool, prf: ovBool, tubes: ovInt(1, 8),
+    },
+    implant: {
+      visit: OV_VISIT, iso: OV_ISO_OPTRA, anest: ovBool, appl: ovBool,
+      guide: ovEnum(['pilot', 'full'], true), sys: OV_SYS, sut: ovBool, sutN: ovInt(1, 20), sutType: OV_SUT_TYPE,
+      fdm: ovBool, abut: OV_ABUT, autoBone: ovBool, bone: ovBool, boneStock: ovStock(BONE_STOCK_IDS),
+      memb: ovBool, membStock: ovStock(MEMB_STOCK_IDS), prf: ovBool, tubes: ovInt(1, 8),
+      pins: ovBool, pinsN: ovInt(1, 20, true), screws: ovBool, screwsN: ovInt(1, 20, true), gingivo: ovBool,
+    },
+    fdm: {
+      visit: OV_VISIT, iso: OV_ISO_OPTRA, anest: ovBool, appl: ovBool,
+      put: ovEnum(['fdm', 'temp', 'std', 'mu']), sut: ovBool, sutN: ovInt(1, 20), gingivo: ovBool,
+    },
+    sinus: Object.assign({}, OV_SINUS_COMMON),
+    nkr: Object.assign({}, OV_SINUS_COMMON, { sutType: OV_SUT_TYPE }),
+    ortho: Object.assign({
+      v1p: ovInt(0, 5), v1pp: ovInt(0, 5), v2: ovInt(0, 20), isoS: ovStock(ISO_STOCK_IDS),
+      anest: ovBool, appl: ovBool, imp: ovBool, vwax: ovBool, vmock: ovBool,
+    }, OV_ORTHO_JAW),
+  };
+  function cleanOvVal(spec, val) {
+    if (!spec) return { ok: false };
+    if (spec.kind === 'bool') return typeof val === 'boolean' ? { ok: true, v: val } : { ok: false };
+    if (spec.kind === 'enum') {
+      if (val === null && spec.allowNull) return { ok: true, v: null };
+      return typeof val === 'string' && spec.allowed.includes(val) ? { ok: true, v: val } : { ok: false };
+    }
+    if (spec.kind === 'int') {
+      if (val === null && spec.allowNull) return { ok: true, v: null };
+      return typeof val === 'number' && Number.isInteger(val) && val >= spec.min && val <= spec.max ? { ok: true, v: val } : { ok: false };
+    }
+    if (spec.kind === 'stock') {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) return { ok: false };
+      const out = {};
+      for (const [k, q] of Object.entries(val)) {
+        const sk = String(k);
+        if (!spec.ids.includes(sk)) continue;
+        const n = Number(q);
+        if (Number.isInteger(n) && n > 0 && n <= 20) out[sk] = n;
+      }
+      return { ok: true, v: out };
+    }
+    return { ok: false };
+  }
+  function getTplOverrides(scnId) {
+    if (!scnId || !TPL_OV_SPECS[scnId]) return null;
+    const raw = globalThis.SQNSMZ_PREFS?.templateDefaultsFor?.(scnId);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    return raw;
+  }
+  let TPL_UI = { scn: null, mode: '' };
+  function clearTplUi() { TPL_UI = { scn: null, mode: '' }; }
+  function baseParamsFor(sc) {
+    const p = {};
+    (sc ? sc.params : []).forEach((pr) => {
+      if (pr.type === 'perTooth' || pr.type === 'teethCards' || pr.type === 'canals' || pr.type === 'stock') p[pr.key] = {};
+      else if (pr.default !== undefined) p[pr.key] = clone(pr.default);
+      else if (pr.type === 'counter') p[pr.key] = pr.min || 0;
+      else if (pr.type === 'toggle') p[pr.key] = false;
+      else if (pr.type === 'opt') p[pr.key] = null;
+      else if (pr.type === 'toothSet') p[pr.key] = [];
+      else if (pr.options) p[pr.key] = pr.options[0].v;
+    });
+    return p;
+  }
+  function normStockObj(obj, allowedIds) {
+    const out = {};
+    if (!obj || typeof obj !== 'object') return out;
+    Object.keys(obj).sort().forEach((k) => {
+      if (!allowedIds.includes(k)) return;
+      const n = Number(obj[k]);
+      if (Number.isInteger(n) && n > 0 && n <= 20) out[k] = n;
+    });
+    return out;
+  }
+  function ovEqual(a, b) {
+    if (a === b) return true;
+    if (a && b && typeof a === 'object' && typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b);
+    return false;
+  }
+  function applyOverridesToFresh(st, sc) {
+    const spec = sc && TPL_OV_SPECS[sc.id];
+    const ov = sc && getTplOverrides(sc.id);
+    if (!spec || !ov) return;
+    Object.keys(spec).forEach((k) => {
+      if (k === 'tooth' || !(k in ov)) return;
+      const pr = sc.params.find((x) => x.key === k);
+      if (!pr || pr.type === 'perTooth') return;
+      const chk = cleanOvVal(spec[k], ov[k]);
+      if (!chk.ok) return;
+      st.params[k] = chk.v && typeof chk.v === 'object' ? clone(chk.v) : chk.v;
+      if (sc.id === 'extraction' && k === 'sutures') st.touched.sutures = 1;
+    });
+  }
+  function canSaveDefaults(sc, st) {
+    if (!sc || !TPL_OV_SPECS[sc.id]) return { ok: false, reason: 'Для этого шаблона настройка умолчаний недоступна' };
+    const hasPerTooth = sc.params.some((x) => x.type === 'teethCards' || (x.type === 'perTooth' && !x.teethFrom));
+    if (hasPerTooth && st && (st.teeth || []).length > 1) {
+      return { ok: false, reason: 'Для сохранения умолчаний оставьте не больше одного зуба' };
+    }
+    return { ok: true, reason: '' };
+  }
+  function extractOverrides(sc, st) {
+    const spec = sc && TPL_OV_SPECS[sc.id];
+    if (!spec || !st) return {};
+    const base = baseParamsFor(sc);
+    const prev = getTplOverrides(sc.id) || {};
+    const out = {};
+    const teeth = Array.isArray(st.teeth) ? st.teeth : [];
+    Object.keys(spec).forEach((k) => {
+      if (k === 'tooth') {
+        const pr = sc.params.find((x) => x.type === 'teethCards');
+        if (!pr) return;
+        if (teeth.length === 0) {
+          if (prev.tooth && typeof prev.tooth === 'object' && Object.keys(prev.tooth).length) {
+            const kept = {};
+            Object.keys(spec.tooth).forEach((fk) => {
+              if (fk in prev.tooth) {
+                const chk = cleanOvVal(spec.tooth[fk], prev.tooth[fk]);
+                if (chk.ok) kept[fk] = chk.v;
+              }
+            });
+            if (Object.keys(kept).length) out.tooth = kept;
+          }
+          return;
+        }
+        if (teeth.length !== 1) return;
+        const card = (st.params[pr.key] || {})[teeth[0]];
+        if (!card) return;
+        const baseCard = cardDefaults(pr, null, true);
+        const tOut = {};
+        Object.keys(spec.tooth).forEach((fk) => {
+          let rawVal;
+          let baseVal;
+          if (fk === 'fillMat') {
+            rawVal = (card.fills && card.fills[0] && card.fills[0].mat) || null;
+            baseVal = (baseCard.fills && baseCard.fills[0] && baseCard.fills[0].mat) || null;
+          } else if (fk === 'pass') {
+            const mode = card.pass && card.pass.mode;
+            if (mode !== 'bad' && mode !== 'good') return;
+            rawVal = mode;
+            baseVal = baseCard.pass && baseCard.pass.mode;
+          } else {
+            rawVal = card[fk];
+            baseVal = baseCard[fk];
+          }
+          const chk = cleanOvVal(spec.tooth[fk], rawVal);
+          if (!chk.ok) return;
+          if (!ovEqual(chk.v, baseVal)) tOut[fk] = chk.v;
+        });
+        if (Object.keys(tOut).length) out.tooth = tOut;
+        return;
+      }
+      const pr = sc.params.find((x) => x.key === k);
+      if (!pr) return;
+      if (pr.type === 'perTooth') {
+        if (teeth.length === 0) {
+          if (k in prev) {
+            const chk = cleanOvVal(spec[k], prev[k]);
+            if (chk.ok && !ovEqual(chk.v, pr.default)) out[k] = chk.v;
+          }
+          return;
+        }
+        if (teeth.length !== 1) return;
+        const val = (st.params[k] || {})[teeth[0]];
+        const chk = cleanOvVal(spec[k], val);
+        if (chk.ok && !ovEqual(chk.v, pr.default)) out[k] = chk.v;
+        return;
+      }
+      if (spec[k].kind === 'stock') {
+        const val = normStockObj(st.params[k], spec[k].ids);
+        if (Object.keys(val).length) out[k] = val;
+        return;
+      }
+      const chk = cleanOvVal(spec[k], st.params[k]);
+      if (!chk.ok) return;
+      if (!ovEqual(chk.v, base[k])) out[k] = chk.v;
+    });
+    return out;
+  }
+  function fmtStock(pr, obj) {
+    const labels = {};
+    ((pr && pr.rows) || []).forEach((r) => (r.items || []).forEach((it) => { labels[String(it.id)] = (r.l ? r.l + ' ' : '') + it.l; }));
+    const parts = Object.keys(obj || {}).sort().map((id) => (labels[id] || ('ID ' + id)) + (obj[id] > 1 ? ' × ' + obj[id] : ''));
+    return parts.length ? parts.join(', ') : 'не выбрано';
+  }
+  function fmtOvValue(fieldDef, val, key) {
+    if (key === 'fillMat') {
+      const f = (fieldDef && fieldDef.materials) || [];
+      const found = f.find((x) => x.v === val);
+      return found ? found.l : String(val);
+    }
+    if (fieldDef && fieldDef.type === 'stock') return fmtStock(fieldDef, val);
+    if (val === true) return 'вкл.';
+    if (val === false || val === null) return 'выкл.';
+    if (fieldDef && Array.isArray(fieldDef.options)) {
+      const found = fieldDef.options.find((o) => o.v === val);
+      if (found) return found.l;
+    }
+    return String(val);
+  }
+  function describeOverrides(sc, diff) {
+    if (!sc || !diff) return [];
+    const out = [];
+    Object.keys(diff).forEach((k) => {
+      if (k === 'tooth') {
+        const pr = sc.params.find((x) => x.type === 'teethCards');
+        if (!pr) return;
+        Object.keys(diff.tooth).forEach((fk) => {
+          const fKey = fk === 'fillMat' ? 'fills' : fk;
+          const fd = pr.fields.find((x) => x.key === fKey);
+          const lbl = fk === 'fillMat' ? 'Материал пломбы' : ((fd && fd.label) || fk);
+          out.push(lbl + ': ' + fmtOvValue(fd, diff.tooth[fk], fk));
+        });
+        return;
+      }
+      const pr = sc.params.find((x) => x.key === k);
+      const lbl = (pr && pr.label) || (k === 'jaw' ? 'Челюсть' : k);
+      out.push(lbl + ': ' + fmtOvValue(pr, diff[k], k));
+    });
+    return out;
+  }
+
   // значения полей карточки зуба по умолчанию
-  function cardDefaults(pr) {
+  function cardDefaults(pr, scnId, noOverrides) {
     const c = {};
     pr.fields.forEach((f) => {
       if (f.type === 'heading') return;
@@ -361,6 +660,25 @@
       else c[f.key] = f.default !== undefined ? clone(f.default) : f.type === 'toggle' ? false : null;
     });
     c._t = {};                     // поля, которые врач правил вручную (count не пересчитывается)
+    if (!noOverrides && scnId && TPL_OV_SPECS[scnId] && TPL_OV_SPECS[scnId].tooth) {
+      const ov = getTplOverrides(scnId);
+      const tOv = ov && ov.tooth;
+      const tSpec = TPL_OV_SPECS[scnId].tooth;
+      if (tOv && typeof tOv === 'object') {
+        Object.keys(tSpec).forEach((fk) => {
+          if (!(fk in tOv)) return;
+          const chk = cleanOvVal(tSpec[fk], tOv[fk]);
+          if (!chk.ok) return;
+          if (fk === 'fillMat') {
+            if (Array.isArray(c.fills) && c.fills[0]) c.fills[0].mat = chk.v;
+          } else if (fk === 'pass') {
+            c.pass = { mode: chk.v, n: {} };
+          } else {
+            c[fk] = chk.v;
+          }
+        });
+      }
+    }
     return c;
   }
   const canalsKey = (sc) => { const pr = (sc ? sc.params : []).find((x) => x.type === 'canals'); return pr ? pr.key : null; };
@@ -393,23 +711,19 @@
       }
     });
   }
-  function fresh(id) {
+  function fresh(id, opts) {
     const sc = scnById(id);
-    const st = { scn: id, teeth: [], params: {}, touched: {}, ctouched: {}, more: {}, tsOpen: {}, busy: false, done: null, error: '', fon: true, fch: null, fText: null, pon: true, pmark: null };
-    (sc ? sc.params : []).forEach((pr) => {
-      if (pr.type === 'perTooth' || pr.type === 'teethCards' || pr.type === 'canals' || pr.type === 'stock') st.params[pr.key] = {};
-      else if (pr.default !== undefined) st.params[pr.key] = clone(pr.default);
-      else if (pr.type === 'counter') st.params[pr.key] = pr.min || 0;
-      else if (pr.type === 'toggle') st.params[pr.key] = false;
-      else if (pr.type === 'opt') st.params[pr.key] = null;
-      else if (pr.type === 'toothSet') st.params[pr.key] = [];
-      else if (pr.options) st.params[pr.key] = pr.options[0].v;
-    });
+    const noOv = !!(opts && opts.noOverrides);
+    const st = { scn: id, teeth: [], params: baseParamsFor(sc), touched: {}, ctouched: {}, more: {}, tsOpen: {}, busy: false, done: null, error: '', fon: true, fch: null, fText: null, pon: true, pmark: null };
+    if (noOv) st._noTplOv = true;
+    else applyOverridesToFresh(st, sc);
     autoParams(st);
     return st;
   }
   function autoParams(st) {
     const sc = scnById(st.scn); if (!sc) return;
+    const ov = !st._noTplOv ? getTplOverrides(st.scn) : null;
+    const spec = TPL_OV_SPECS[st.scn];
     sc.params.forEach((pr) => {
       if (pr.type === 'perTooth' || pr.type === 'teethCards' || pr.type === 'canals') {
         const m = st.params[pr.key] = st.params[pr.key] || {};
@@ -417,7 +731,18 @@
         Object.keys(m).forEach((t) => { if (!src.includes(t)) delete m[t]; });
         src.forEach((t) => {
           if (pr.type === 'canals') { if (!m[t] || !st.ctouched[t]) m[t] = pr.auto(t); return; }
-          if (!m[t]) m[t] = pr.type === 'perTooth' ? (pr.default || pr.options[0].v) : cardDefaults(pr);
+          if (!m[t]) {
+            if (pr.type === 'perTooth') {
+              let defVal = pr.default || pr.options[0].v;
+              if (!pr.teethFrom && ov && spec && spec[pr.key] && (pr.key in ov)) {
+                const chk = cleanOvVal(spec[pr.key], ov[pr.key]);
+                if (chk.ok) defVal = chk.v;
+              }
+              m[t] = defVal;
+            } else {
+              m[t] = cardDefaults(pr, st.scn, !!st._noTplOv);
+            }
+          }
           if (pr.type === 'teethCards') normCard(pr, m[t], canalsOf(st, t));
         });
         return;
@@ -557,6 +882,32 @@
   .vd-r{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px} .vd-r input{width:76px;padding:6px 8px} .vd-r input[data-vds]{width:120px}
   .vd-r span{font-size:12.5px;color:#475569} .vd-r .vd-or{margin:0 4px;color:#94a3b8} .vd-sp{flex:1}
   .vd-b{border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:9px;padding:6px 11px;font-size:12.5px;font-weight:700;cursor:pointer} .vd-b:disabled{opacity:.45;cursor:default}
+  .tpldef-wrap{margin-top:10px;padding-top:9px;border-top:1px dashed #e2e8f0}
+  .tpldef-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .tpldef-grp{display:inline-flex;align-items:stretch;border-radius:9px;border:1px solid #cbd5e1;background:#fff;overflow:hidden}
+  .tpldef-grp.on{border-color:#6366f1;background:#eef2ff}
+  .tpldef-btn{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:#334155;padding:5px 10px;font-size:11.5px;font-weight:700;cursor:pointer}
+  .tpldef-btn:hover:not(:disabled){background:#f1f5f9;color:#0f172a}
+  .tpldef-grp.on .tpldef-btn{color:#3730a3}
+  .tpldef-grp.on .tpldef-btn:hover:not(:disabled){background:#e0e7ff}
+  .tpldef-btn:disabled{opacity:.5;cursor:default}
+  .tpldef-dot{width:7px;height:7px;border-radius:50%;background:#10b981;box-shadow:0 0 0 2px rgba(16,185,129,.25);flex:none}
+  .tpldef-arr{border:0;border-left:1px solid #c7d2fe;background:transparent;color:#3730a3;padding:5px 8px;font-size:11px;font-weight:800;cursor:pointer}
+  .tpldef-arr:hover{background:#e0e7ff}
+  .tpldef-tag{font-size:11px;color:#047857;font-weight:600}
+  .tpldef-menu{margin-top:6px;display:inline-flex;flex-direction:column;border:1px solid #e2e8f0;border-radius:9px;background:#fff;box-shadow:0 4px 12px rgba(15,23,42,.08);overflow:hidden}
+  .tpldef-menu button{border:0;background:#fff;color:#b91c1c;padding:7px 12px;font-size:12px;font-weight:700;text-align:left;cursor:pointer}
+  .tpldef-menu button:hover{background:#fef2f2}
+  .tpldef-pop{margin-top:7px;padding:9px 10px;border:1px solid #c7d2fe;border-radius:10px;background:#f8fafc;font-size:12px;color:#334155}
+  .tpldef-pop.warn{border-color:#fecaca;background:#fef2f2;color:#7f1d1d}
+  .tpldef-pop ul{margin:5px 0 8px 16px;padding:0}
+  .tpldef-pop li{margin:2px 0}
+  .tpldef-acts{display:flex;align-items:center;gap:6px;justify-content:flex-end;margin-top:6px}
+  .tpldef-acts button{border-radius:8px;padding:5px 10px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#334155}
+  .tpldef-acts .ok{border-color:#4f46e5;background:#4f46e5;color:#fff}
+  .tpldef-acts .ok:hover{background:#4338ca}
+  .tpldef-acts .danger{border-color:#dc2626;background:#dc2626;color:#fff}
+  .tpldef-acts .danger:hover{background:#b91c1c}
   ` + Object.values(D.TYPES || {}).map((t) => t.css || '').join('');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const badge = (lvl, t) => '<span class="badge ' + lvl + '"><span class="dot"></span>' + esc(t) + '</span>';
@@ -862,7 +1213,40 @@
         '</div></div>';
     }
     if (sc) {
-      h += '<div class="sec"><h2>' + esc(sc.icon + ' ' + sc.title) + '</h2><div class="card">' + (sc.needTeeth && !sc.params.some((x) => x.type === 'teethPick') ? renderTeeth(API, sc.teethTitle) : '') + renderList(sc.params, API) + '</div></div>';
+      let tplDefH = '';
+      if (!PL && !SS.done && TPL_OV_SPECS[sc.id]) {
+        const hasDef = !!getTplOverrides(sc.id);
+        const canSave = canSaveDefaults(sc, SS);
+        const uiMode = TPL_UI.scn === sc.id ? TPL_UI.mode : '';
+        const btnTitle = !canSave.ok ? canSave.reason : (hasDef ? 'Действуют ваши личные умолчания. Нажмите, чтобы обновить их по текущим настройкам.' : 'Сохранить текущие настройки как ваши личные умолчания для этого шаблона.');
+        tplDefH = '<div class="tpldef-wrap"><div class="tpldef-bar">' +
+          '<div class="tpldef-grp' + (hasDef ? ' on' : '') + '">' +
+          '<button type="button" class="tpldef-btn" data-tpldef="save" title="' + esc(btnTitle) + '"' + (canSave.ok ? '' : ' disabled') + '>' +
+          (hasDef ? '<span class="tpldef-dot" aria-hidden="true"></span>' : '') + 'Сохранить в умолчания</button>' +
+          (hasDef ? '<button type="button" class="tpldef-arr" data-tpldef="menu" title="Сбросить личные умолчания">▾</button>' : '') +
+          '</div>' +
+          (hasDef ? '<span class="tpldef-tag">Ваши умолчания</span>' : '') +
+          '</div>';
+        if (!canSave.ok) tplDefH += '<div class="hint" style="margin:5px 0 0">' + esc(canSave.reason) + '</div>';
+        if (uiMode === 'menu' && hasDef) {
+          tplDefH += '<div class="tpldef-menu"><button type="button" data-tpldef="ask-reset">Сбросить умолчания</button></div>';
+        } else if (uiMode === 'confirmSave' && canSave.ok) {
+          const diff = extractOverrides(sc, SS);
+          const items = describeOverrides(sc, diff);
+          const needsToothHint = sc.params.some((x) => x.type === 'teethCards') && (SS.teeth || []).length === 0;
+          tplDefH += '<div class="tpldef-pop">' +
+            (items.length
+              ? '<b>Сохранить для «' + esc(sc.title) + '»:</b><ul>' + items.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ul>'
+              : '<b>Совпадает со стандартными умолчаниями</b> — личные настройки для «' + esc(sc.title) + '» будут очищены.') +
+            (needsToothHint ? '<div class="hint" style="margin:2px 0 4px">Чтобы изменить умолчания внутри зуба, выберите 1 зуб.</div>' : '') +
+            '<div class="tpldef-acts"><button type="button" data-tpldef="cancel">Отмена</button><button type="button" class="ok" data-tpldef="confirm-save">Сохранить</button></div></div>';
+        } else if (uiMode === 'confirmReset' && hasDef) {
+          tplDefH += '<div class="tpldef-pop warn"><b>Точно сбросить сохранённые умолчания для «' + esc(sc.title) + '» к стандартным?</b>' +
+            '<div class="tpldef-acts"><button type="button" data-tpldef="cancel">Отмена</button><button type="button" class="danger" data-tpldef="confirm-reset">Сбросить</button></div></div>';
+        }
+        tplDefH += '</div>';
+      }
+      h += '<div class="sec"><h2>' + esc(sc.icon + ' ' + sc.title) + '</h2><div class="card">' + (sc.needTeeth && !sc.params.some((x) => x.type === 'teethPick') ? renderTeeth(API, sc.teethTitle) : '') + renderList(sc.params, API) + tplDefH + '</div></div>';
       const completed = !PL && !!SS.done;
       const L = completed ? [] : lines(); let total = 0, missingPrice = false;
       if (completed) h += visitCartH(API);
@@ -930,6 +1314,7 @@
     // карточка зуба: "ключ|зуб|поле" → { c (значения зуба), f (описание поля) }
     const cell = (s) => { const [k, t, fk] = s.split('|'); const pr = prOf(k); const c = SS.params[k][t]; return { c, f: pr.fields.find((x) => x.key === fk), t, fk }; };
     const pickScn = (id) => {   // зубы и вручную заданные каналы переходят в новый шаблон
+      clearTplUi();
       const keep = SS.teeth.slice(), ck = canalsKey(scnById(SS.scn)), canals = ck ? Object.assign({}, SS.params[ck]) : null, ct = Object.assign({}, SS.ctouched);
       SS = fresh(id); SS.teeth = keep; const nk = canalsKey(scnById(SS.scn));
       if (nk && canals) { SS.params[nk] = canals; SS.ctouched = ct; }
@@ -1056,6 +1441,79 @@
     on('[data-vdp]', 'input', vdIn('pct', '[data-vds]'));
     on('[data-vds]', 'input', vdIn('sum', '[data-vdp]'));
     on('[data-vdp],[data-vds]', 'keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') applyVisitDisc(API); });
+    on('[data-tpldef]', 'click', async (e) => {
+      const actName = e.currentTarget.dataset.tpldef;
+      const sc = SS && scnById(SS.scn);
+      if (!sc) return;
+      if (actName === 'save') {
+        if (!canSaveDefaults(sc, SS).ok) return;
+        TPL_UI = { scn: sc.id, mode: TPL_UI.scn === sc.id && TPL_UI.mode === 'confirmSave' ? '' : 'confirmSave' };
+        API.rerender();
+        return;
+      }
+      if (actName === 'menu') {
+        if (!getTplOverrides(sc.id)) return;
+        TPL_UI = { scn: sc.id, mode: TPL_UI.scn === sc.id && TPL_UI.mode === 'menu' ? '' : 'menu' };
+        API.rerender();
+        return;
+      }
+      if (actName === 'ask-reset') {
+        TPL_UI = { scn: sc.id, mode: 'confirmReset' };
+        API.rerender();
+        return;
+      }
+      if (actName === 'cancel') {
+        clearTplUi();
+        API.rerender();
+        return;
+      }
+      const prefs = globalThis.SQNSMZ_PREFS;
+      if (actName === 'confirm-save') {
+        if (!canSaveDefaults(sc, SS).ok) { clearTplUi(); API.rerender(); return; }
+        const diff = extractOverrides(sc, SS);
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const r = prefs && typeof prefs.saveTemplateDefaults === 'function'
+          ? await prefs.saveTemplateDefaults(sc.id, diff)
+          : { ok: false, error: 'Модуль личных настроек не загружен' };
+        clearTplUi();
+        if (r && r.ok) {
+          const msg = !Object.keys(diff).length
+            ? 'Умолчания сброшены к стандартным'
+            : r.pending ? 'Сохранено локально — отправится при связи'
+              : r.localOnly ? 'Умолчания сохранены на этом ПК'
+                : 'Умолчания сохранены';
+          API.toast(msg, 'ok');
+        } else {
+          API.toast((r && r.error) || 'Не удалось сохранить умолчания', 'bad');
+        }
+        API.rerender();
+        return;
+      }
+      if (actName === 'confirm-reset') {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const keepTeeth = SS.teeth.slice();
+        const ck = canalsKey(sc);
+        const keepCanals = ck ? Object.assign({}, SS.params[ck]) : null;
+        const keepCt = Object.assign({}, SS.ctouched);
+        const r = prefs && typeof prefs.resetTemplateDefaults === 'function'
+          ? await prefs.resetTemplateDefaults(sc.id)
+          : { ok: false, error: 'Модуль личных настроек не загружен' };
+        clearTplUi();
+        if (r && r.ok) {
+          SS = fresh(sc.id, { noOverrides: true });
+          delete SS._noTplOv;
+          SS.teeth = keepTeeth;
+          if (ck && keepCanals) { SS.params[ck] = keepCanals; SS.ctouched = keepCt; }
+          autoParams(SS);
+          API.toast(r.pending ? 'Сброс поставлен в очередь' : r.localOnly ? 'Умолчания сброшены на этом ПК' : 'Умолчания шаблона сброшены', 'ok');
+        } else {
+          API.toast((r && r.error) || 'Не удалось сбросить умолчания', 'bad');
+        }
+        API.rerender();
+      }
+    });
     const add = P.querySelector('#svcadd'); if (add) add.onclick = () => doAdd(API);
     const undo = P.querySelector('#svcundo'); if (undo) undo.onclick = () => doUndo(API);
     const act = P.querySelector('#svcact'); if (act) act.onclick = async () => { act.disabled = true; try { await globalThis.SQNSMZ_PRINT.printAct(API); } finally { act.disabled = false; } };
@@ -1164,7 +1622,7 @@
   const KEEP = ['scn', 'teeth', 'params', 'touched', 'ctouched', 'more', 'tsOpen', 'fon'];
   function stateJSON(st) { const o = {}; KEEP.forEach((k) => { if (st[k] !== undefined) o[k] = clone(st[k]); }); return o; }
   function stateFrom(o) {
-    const st = fresh(o && o.scn && scnById(o.scn) ? o.scn : null);
+    const st = fresh(o && o.scn && scnById(o.scn) ? o.scn : null, { noOverrides: true });
     if (o) KEEP.slice(1).forEach((k) => { if (o[k] !== undefined) st[k] = clone(o[k]); });
     autoParams(st); return st;
   }
@@ -1206,8 +1664,9 @@
   // смена визита / пациента (engine.js): всё, что относилось к прошлому визиту, — с нуля; выбранный шаблон остаётся
   function reset() {
     LINK = null;
+    clearTplUi();
     if (CTX.plan) { if (VISIT && VISIT.SS && !VISIT.SS.busy) VISIT.SS = fresh(VISIT.SS.scn); return; }   // открыт «План»: сбросить отложенное состояние «Услуг»
     if (SS && !SS.busy) SS = fresh(SS.scn);
   }
-  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, reset, plan: PLAN, fx: FX, visit: VISIT_API, tabs: TABS, scnOf, tableSync, _test: { lines: () => lines(), state: () => SS, reset: () => { SS = null; }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API) } };
+  globalThis.SQNSMZ_SVCVIEW = { css: CSS, render, bind, reset, plan: PLAN, fx: FX, visit: VISIT_API, tabs: TABS, scnOf, tableSync, _test: { lines: () => lines(), state: () => SS, setState: (st) => { SS = st; }, reset: () => { SS = null; clearTplUi(); }, CARD, formulaChanges, formulaPlan, changesText, hintTeeth: (API) => hintTeeth(API), fresh, stateFrom, blockState, canSaveDefaults, extractOverrides, describeOverrides, autoParams, clearTplUi, scnById } };
 })();

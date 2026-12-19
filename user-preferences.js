@@ -10,6 +10,8 @@
   const LAST_CAL_DEBOUNCE = 1200;
   const SERVER_KEY = 'sqnsmz.serverAddresses';
   const LOCAL_PREFIX = 'sqnsmz.userPrefs.local.v1.';
+  const LOCAL_TPL_PREFIX = 'sqnsmz.userPrefs.tpl.v1.';
+  const TEMPLATE_FEATURE_KEYS = ['ther', 'surg', 'ortho'];
   const EMP_RE = /^[0-9]{1,14}$/;
   const INSTANCE_RE = /^[a-f0-9]{32}$/;
 
@@ -34,12 +36,23 @@
   };
   const SECTION_LABELS = {
     script_profile: 'Профиль и панель',
+    visit_templates: 'Шаблоны',
     calendar: 'Календарь',
     assistant: 'Ассистент',
   };
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
+  const normalizeTplMap = (raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) {
+        out[k] = clone(v);
+      }
+    }
+    return out;
+  };
   const cleanIds = (arr) => {
     if (!Array.isArray(arr)) return [];
     const seen = new Set(), out = [];
@@ -79,6 +92,21 @@
     const base = replace ? clone(DEFAULT_CAL) : readLocalCal(eid);
     const next = normalizeCal({ ...base, ...(patch && typeof patch === 'object' ? patch : {}) });
     try { localStorage.setItem(localCalKey(eid), JSON.stringify(next)); } catch {}
+    return next;
+  }
+  function localTplKey(eid) { return LOCAL_TPL_PREFIX + eid; }
+  function readLocalTpl(eid) {
+    if (!eid) return {};
+    try { return normalizeTplMap(JSON.parse(localStorage.getItem(localTplKey(eid)) || 'null')); }
+    catch { return {}; }
+  }
+  function writeLocalTpl(eid, map) {
+    if (!eid) return {};
+    const next = normalizeTplMap(map);
+    try {
+      if (Object.keys(next).length) localStorage.setItem(localTplKey(eid), JSON.stringify(next));
+      else localStorage.removeItem(localTplKey(eid));
+    } catch {}
     return next;
   }
 
@@ -184,6 +212,7 @@
       state.conflicts = res.conflicts && typeof res.conflicts === 'object' ? clone(res.conflicts) : {};
       state.error = '';
       if (state.sections.calendar?.effective) writeLocalCal(eid, state.sections.calendar.effective, true);
+      if (state.sections.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
       return;
     }
     if (res.ok && !res.linked) {
@@ -242,7 +271,7 @@
   }
 
   function sectionVisible(sec) {
-    if (sec === 'profile' || sec === 'script_profile' || sec === 'session') return true;
+    if (sec === 'profile' || sec === 'script_profile' || sec === 'templates' || sec === 'visit_templates' || sec === 'session') return true;
     if (sec === 'calendar') return state.linked ? !!state.sections?.calendar : true;
     if (sec === 'assistant') return !!(state.linked && state.sections?.assistant);
     return false;
@@ -254,6 +283,51 @@
       return normalizeCal(state.sections.calendar.effective);
     }
     return readLocalCal(id);
+  }
+
+  function templateDefaults(eid = activeEid) {
+    const id = eid != null && EMP_RE.test(String(eid)) ? String(eid) : activeEid;
+    if (id && id === activeEid && state.linked && state.sections?.visit_templates?.effective) {
+      return normalizeTplMap(state.sections.visit_templates.effective.defaults);
+    }
+    return readLocalTpl(id);
+  }
+
+  function templateDefaultsFor(scnId, eid = activeEid) {
+    if (!scnId || typeof scnId !== 'string') return null;
+    const all = templateDefaults(eid);
+    return all[scnId] ? clone(all[scnId]) : null;
+  }
+
+  async function saveTemplateDefaults(scnId, overrideObj) {
+    if (!scnId || typeof scnId !== 'string') return { ok: false, code: 'invalid', error: 'Не указан шаблон.' };
+    const next = templateDefaults(activeEid);
+    if (overrideObj && typeof overrideObj === 'object' && !Array.isArray(overrideObj) && Object.keys(overrideObj).length) {
+      next[scnId] = clone(overrideObj);
+    } else {
+      delete next[scnId];
+    }
+    if (activeEid) writeLocalTpl(activeEid, next);
+    if (!Object.keys(next).length) {
+      return resetSection('visit_templates');
+    }
+    return saveSection('visit_templates', { defaults: next });
+  }
+
+  async function resetTemplateDefaults(scnId) {
+    if (!scnId || typeof scnId !== 'string') return { ok: false, code: 'invalid', error: 'Не указан шаблон.' };
+    const next = templateDefaults(activeEid);
+    delete next[scnId];
+    if (activeEid) writeLocalTpl(activeEid, next);
+    if (!Object.keys(next).length) {
+      return resetSection('visit_templates');
+    }
+    return saveSection('visit_templates', { defaults: next });
+  }
+
+  async function resetAllTemplateDefaults() {
+    if (activeEid) writeLocalTpl(activeEid, {});
+    return resetSection('visit_templates');
   }
 
   function rememberLastCalendars(ids, eid = activeEid) {
@@ -278,8 +352,11 @@
   async function saveSection(section, values, opts = {}) {
     const eid = activeEid, seq = syncSeq;
     if (section === 'calendar' && eid) writeLocalCal(eid, values);
+    if (section === 'visit_templates' && eid && values && 'defaults' in values) {
+      writeLocalTpl(eid, values.defaults || {});
+    }
     if (!state.linked || !state.sections?.[section]) {
-      if (section === 'calendar' || section === 'script_profile') {
+      if (section === 'calendar' || section === 'script_profile' || section === 'visit_templates') {
         if (!opts.quiet) notify();
         return { ok: true, localOnly: true };
       }
@@ -294,6 +371,7 @@
       state.conflicts = res.conflicts && typeof res.conflicts === 'object' ? clone(res.conflicts) : {};
       state.error = '';
       if (section === 'calendar' && state.sections?.calendar?.effective) writeLocalCal(eid, state.sections.calendar.effective, true);
+      if (section === 'visit_templates' && state.sections?.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
       if (!opts.quiet) notify({ source: state.mode });
       return res;
     }
@@ -302,6 +380,7 @@
       state.pendingSections = Array.isArray(res.pendingSections) ? [...res.pendingSections] : [];
       state.conflicts = res.conflicts && typeof res.conflicts === 'object' ? clone(res.conflicts) : {};
       if (section === 'calendar' && state.sections?.calendar?.effective) writeLocalCal(eid, state.sections.calendar.effective, true);
+      if (section === 'visit_templates' && state.sections?.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
       clearDraft();
       notify({ source: 'conflict' });
       return res;
@@ -327,8 +406,9 @@
   async function resetSection(section) {
     const eid = activeEid, seq = syncSeq;
     if (section === 'calendar' && eid) writeLocalCal(eid, DEFAULT_CAL, true);
+    if (section === 'visit_templates' && eid) writeLocalTpl(eid, {});
     if (!state.linked || !state.sections?.[section]) {
-      if (section === 'calendar' || section === 'script_profile') {
+      if (section === 'calendar' || section === 'script_profile' || section === 'visit_templates') {
         notify();
         return { ok: true, localOnly: true };
       }
@@ -342,6 +422,7 @@
       state.pendingSections = Array.isArray(res.pendingSections) ? [...res.pendingSections] : [];
       state.conflicts = res.conflicts && typeof res.conflicts === 'object' ? clone(res.conflicts) : {};
       if (section === 'calendar' && state.sections?.calendar?.effective) writeLocalCal(eid, state.sections.calendar.effective, true);
+      if (section === 'visit_templates' && state.sections?.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
       notify({ source: state.mode });
       return res;
     }
@@ -349,6 +430,7 @@
       if (res.sections && typeof res.sections === 'object') state.sections = clone(res.sections);
       state.pendingSections = Array.isArray(res.pendingSections) ? [...res.pendingSections] : [];
       state.conflicts = res.conflicts && typeof res.conflicts === 'object' ? clone(res.conflicts) : {};
+      if (section === 'visit_templates' && state.sections?.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
       clearDraft();
       notify({ source: 'conflict' });
     }
@@ -410,6 +492,11 @@
         receptionAuto: !!doc?.receptionAuto,
         features,
       };
+    } else if (section === 'templates') {
+      const F = doc?.features || {};
+      const features = {};
+      for (const [k] of (helpers.FEATURES || [])) features[k] = F[k] !== false;
+      values = { features };
     } else if (section === 'calendar') {
       values = clone(calendarPrefs(activeEid));
     } else if (section === 'assistant') {
@@ -455,6 +542,11 @@
   .dp-cal-list{display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:150px;overflow:auto;padding:6px;border:1px solid #e2e8f0;border-radius:9px;background:#fff}
   .dp-cal-list label{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:#334155;cursor:pointer}
   .dp-cal-list input{width:15px;height:15px;accent-color:#4f46e5;flex:none}
+  .dp-tpl-box{margin-top:10px;padding:9px 10px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc}
+  .dp-tpl-box .dp-hint{margin:4px 0 8px}
+  .dp-tpl-rst{width:100%;border:1px solid #fecaca;background:#fff;color:#b91c1c;border-radius:9px;padding:7px 10px;font-size:12px;font-weight:700;cursor:pointer}
+  .dp-tpl-rst:hover:not(:disabled){background:#fef2f2}
+  .dp-tpl-rst:disabled{opacity:.45;cursor:default;border-color:#cbd5e1;color:#64748b}
   .dp-reset{background:transparent;color:#64748b;padding:7px 4px!important}
   .dp-reset:hover{color:#b91c1c}
   `;
@@ -463,6 +555,13 @@
     const layout = helpers.dockLayout ? helpers.dockLayout(doc?.dockLayout) : (doc?.dockLayout || 'side');
     const found = (helpers.DOCK_LAYOUTS || []).find(([k]) => k === layout);
     return (doc?.label || doc?.short || 'Без подписи') + (found ? ' · ' + found[1] : '');
+  }
+  function summaryTemplates(doc, helpers) {
+    const F = doc?.features || {};
+    const names = (helpers.FEATURES || []).filter(([k]) => TEMPLATE_FEATURE_KEYS.includes(k) && F[k] !== false).map(([, t]) => t);
+    const count = Object.keys(templateDefaults(activeEid)).length;
+    const base = names.length ? names.join(', ') : 'Все разделы скрыты';
+    return count ? base + ' · настроено: ' + count : base;
   }
   function summaryCalendar() {
     const cal = calendarPrefs(activeEid);
@@ -487,7 +586,7 @@
 
   function modeNoteHtml() {
     if (state.mode === 'unlinked') return '<div class="dp-note">Профиль не привязан к аккаунту ОМЕГИ — настройки хранятся на этом ПК.</div>';
-    if (state.mode === 'bridge_upgrade') return '<div class="dp-note warn">Обновите мост Google до 1.6.14 для синхронизации личных настроек с сервером.</div>';
+    if (state.mode === 'bridge_upgrade') return '<div class="dp-note warn">Обновите мост Google до 1.6.15 для синхронизации личных настроек с сервером.</div>';
     if (state.mode === 'upgrade') return '<div class="dp-note warn">Обновите сервер для синхронизации личных настроек.</div>';
     if (state.mode === 'cache' && state.pendingSections?.length) return '<div class="dp-note warn">Нет связи с сервером. Изменения сохранены локально и отправятся автоматически.</div>';
     return '';
@@ -503,6 +602,7 @@
         '<div class="dp-sub" style="margin:0 4px 6px">' + esc(docTitle) + '</div>' +
         modeNoteHtml() + conflictHtml() +
         '<button type="button" class="dp-pref-card" data-pref-sec="profile"><span class="dp-pref-meta"><b>Профиль и панель</b><span>' + esc(summaryProfile(doc, helpers)) + '</span></span><span class="dp-pref-arr">›</span></button>' +
+        '<button type="button" class="dp-pref-card" data-pref-sec="templates"><span class="dp-pref-meta"><b>Шаблоны</b><span>' + esc(summaryTemplates(doc, helpers)) + '</span></span><span class="dp-pref-arr">›</span></button>' +
         (sectionVisible('calendar') ? '<button type="button" class="dp-pref-card" data-pref-sec="calendar"><span class="dp-pref-meta"><b>Календарь</b><span>' + esc(summaryCalendar()) + '</span></span><span class="dp-pref-arr">›</span></button>' : '') +
         (sectionVisible('assistant') ? '<button type="button" class="dp-pref-card" data-pref-sec="assistant"><span class="dp-pref-meta"><b>Ассистент</b><span>' + esc(summaryAssistant()) + '</span></span><span class="dp-pref-arr">›</span></button>' : '') +
         '<button type="button" class="dp-pref-card" data-pref-sec="session"><span class="dp-pref-meta"><b>Вход в SQNS</b><span>Только этот браузер</span></span><span class="dp-pref-arr">›</span></button>' +
@@ -514,6 +614,7 @@
       const v = ensureDraft('profile', doc, helpers);
       const colors = (helpers.COLORS || []).concat(v.color && !(helpers.COLORS || []).includes(v.color) ? [v.color] : []);
       const colorsH = '<div class="dp-cl">' + colors.map((c) => '<button type="button" class="dp-c' + (c === v.color ? ' on' : '') + '" style="background:' + esc(c) + '" data-dcol="' + esc(c) + '" title="Цвет"></button>').join('') + '</div>';
+      const panelFeatures = (helpers.FEATURES || []).filter(([k]) => !TEMPLATE_FEATURE_KEYS.includes(k));
       return '<div class="dp-h">Профиль и панель' + badge + '</div>' + conflictHtml() +
         '<div class="dp-f" data-pref-form="profile">' +
         '<div class="dp-l" style="margin-top:0">Подпись на кнопке</div><input type="text" maxlength="30" value="' + esc(v.label) + '" placeholder="' + esc(doc?.short || '') + '" data-dname>' +
@@ -522,8 +623,26 @@
         '<label class="dp-l" for="sqnsmz-dlayout" style="display:block">Расположение панели</label><select id="sqnsmz-dlayout" data-dlayout>' +
         (helpers.DOCK_LAYOUTS || []).map(([key, title]) => '<option value="' + esc(key) + '"' + (v.dockLayout === key ? ' selected' : '') + '>' + esc(title) + '</option>').join('') + '</select>' +
         '<div class="dp-l">Приём</div><label class="dp-auto"><input type="checkbox" data-dauto' + (v.receptionAuto ? ' checked' : '') + '>Открывать при входе в SQNS</label>' +
-        '<div class="dp-l">Что показывать</div><div class="dp-fe">' + (helpers.FEATURES || []).map(([k, t]) => '<label><input type="checkbox" data-dfeat="' + esc(k) + '"' + (v.features[k] === false ? '' : ' checked') + '>' + esc(t) + '</label>').join('') + '</div>' +
+        '<div class="dp-l">Что показывать</div><div class="dp-fe">' + panelFeatures.map(([k, t]) => '<label><input type="checkbox" data-dfeat="' + esc(k) + '"' + (v.features[k] === false ? '' : ' checked') + '>' + esc(t) + '</label>').join('') + '</div>' +
         '<div class="dp-b" style="margin-top:10px;padding-top:8px;border-top:1px solid #e2e8f0"><button type="button" class="dp-reset" data-pref-reset="script_profile">Сбросить</button><span class="sp"></span><button type="button" class="dp-no" data-pref-back>Назад</button><button type="button" class="dp-ok" data-pref-save="script_profile">Сохранить</button></div></div>';
+    }
+
+    if (section === 'templates') {
+      const v = ensureDraft('templates', doc, helpers);
+      const tplFeatures = (helpers.FEATURES || []).filter(([k]) => TEMPLATE_FEATURE_KEYS.includes(k));
+      const count = Object.keys(templateDefaults(activeEid)).length;
+      const statusText = count ? 'Настроено шаблонов: ' + count : 'Используются стандартные умолчания';
+      return '<div class="dp-h">Шаблоны' + badge + '</div>' + conflictHtml() +
+        '<div class="dp-f" data-pref-form="templates">' +
+        '<div class="dp-l" style="margin-top:0">Разделы шаблонов</div>' +
+        '<div class="dp-fe">' + tplFeatures.map(([k, t]) => '<label><input type="checkbox" data-tfeat="' + esc(k) + '"' + (v.features[k] === false ? '' : ' checked') + '>' + esc(t) + '</label>').join('') + '</div>' +
+        '<div class="dp-b" style="margin-top:8px"><span class="sp"></span><button type="button" class="dp-ok" data-pref-save="templates">Сохранить</button></div>' +
+        '<div class="dp-tpl-box">' +
+        '<div class="dp-l" style="margin-top:0">Личные умолчания</div>' +
+        '<div class="dp-hint">' + esc(statusText) + '</div>' +
+        '<button type="button" class="dp-tpl-rst" data-pref-reset-all-tpl' + (count ? '' : ' disabled') + '>Сбросить все умолчания</button>' +
+        '</div>' +
+        '<div class="dp-b" style="margin-top:10px;padding-top:8px;border-top:1px solid #e2e8f0"><button type="button" class="dp-no" data-pref-back>Назад</button></div></div>';
     }
 
     if (section === 'calendar') {
@@ -655,6 +774,46 @@
       });
     }
 
+    if (section === 'templates') {
+      const v = ensureDraft('templates', doc, helpers);
+      P.querySelectorAll('[data-tfeat]').forEach((cb) => cb.addEventListener('change', () => { v.features[cb.dataset.tfeat] = cb.checked; }));
+      on('[data-pref-save="templates"]', async (btn) => {
+        const patch = {
+          label: String(doc?.label || '').trim(),
+          pos: String(doc?.pos || '').trim(),
+          color: String(doc?.color || helpers.COLORS?.[0] || '#2563eb'),
+          dockLayout: helpers.dockLayout ? helpers.dockLayout(doc?.dockLayout) : (doc?.dockLayout || 'side'),
+          receptionAuto: !!doc?.receptionAuto,
+          features: { ...v.features },
+        };
+        btn.disabled = true;
+        helpers.saveProfile(doc.id, patch);
+        const r = await saveSection('script_profile', patch);
+        btn.disabled = false;
+        if (r?.ok) {
+          clearDraft();
+          helpers.toast(r.pending ? 'Сохранено локально — отправится при связи' : r.localOnly ? 'Сохранено на этом ПК' : 'Разделы шаблонов сохранены', 'ok');
+          helpers.navigate('');
+        } else {
+          helpers.toast(r?.error || 'Не удалось сохранить разделы шаблонов', 'bad');
+          if (r?.code === 'conflict') helpers.refresh();
+        }
+      });
+      on('[data-pref-reset-all-tpl]', async (btn) => {
+        if (typeof window.confirm === 'function' && !window.confirm('Сбросить все сохранённые умолчания шаблонов к стандартным?')) return;
+        btn.disabled = true;
+        const r = await resetAllTemplateDefaults();
+        btn.disabled = false;
+        if (r?.ok) {
+          helpers.toast(r.pending ? 'Сброс поставлен в очередь' : r.localOnly ? 'Умолчания сброшены на этом ПК' : 'Все умолчания шаблонов сброшены', 'ok');
+          helpers.refresh();
+        } else {
+          helpers.toast(r?.error || 'Не удалось сбросить умолчания', 'bad');
+          if (r?.code === 'conflict') helpers.refresh();
+        }
+      });
+    }
+
     if (section === 'calendar' && sectionVisible('calendar')) {
       const v = ensureDraft('calendar', doc, helpers);
       P.querySelector('[data-pref-skin]')?.addEventListener('change', (e) => { v.skin = e.target.value; });
@@ -765,6 +924,11 @@
     onChange,
     sectionVisible,
     calendarPrefs,
+    templateDefaults,
+    templateDefaultsFor,
+    saveTemplateDefaults,
+    resetTemplateDefaults,
+    resetAllTemplateDefaults,
     rememberLastCalendars,
     saveSection,
     resetSection,
@@ -777,6 +941,11 @@
       set state(v) { state = v; },
       get activeEid() { return activeEid; },
       calendarPrefs,
+      templateDefaults,
+      templateDefaultsFor,
+      saveTemplateDefaults,
+      resetTemplateDefaults,
+      resetAllTemplateDefaults,
       sectionVisible,
       setDoctor,
       refresh,
@@ -787,6 +956,7 @@
       bind,
       clearDraft,
       localCalKey,
+      localTplKey,
     },
   };
 })();

@@ -467,6 +467,7 @@
   .gh{flex:none;display:flex;border-bottom:1px solid var(--bd)}
   .gut{width:56px;flex:none}
   .dh{flex:1;min-width:0;text-align:center;padding:6px 2px 4px;border-left:1px solid var(--ln2)}
+  .dh-top{display:flex;flex-direction:column;align-items:center}
   .dh .w{font-size:11px;font-weight:700;color:var(--tx3);text-transform:uppercase} .dh .n{font-size:22px;font-weight:500;color:var(--tx);line-height:1.2}
   .dh.today .w{color:var(--acc)} .dh.today .n{display:inline-block;background:var(--acc);color:#fff;border-radius:50%;width:38px;height:38px;line-height:38px}
   .dh .sx{font-size:10.5px;color:var(--tx4);margin-top:1px;min-height:13px}
@@ -476,14 +477,25 @@
   .gt{position:relative;display:flex}
   .tl{width:56px;flex:none;position:relative}
   .tl span{position:absolute;right:8px;transform:translateY(-50%);font-size:11px;color:var(--tx3)}
+  .tl .now-tl{display:none}
   .cols{flex:1;display:flex;position:relative}
-  .hl{position:absolute;left:0;right:0;border-top:1px solid var(--ln);pointer-events:none} .hl.h{border-top:1px dashed var(--ln2)}
-  .dc{flex:1;min-width:0;position:relative;border-left:1px solid var(--ln);cursor:cell}
-  .off{position:absolute;left:2px;right:2px;border-radius:4px;background:repeating-linear-gradient(135deg,var(--off1) 0 5px,transparent 5px 10px),var(--off2);pointer-events:none}
+  .hz{position:absolute;left:0;right:0;pointer-events:none;z-index:0}
+  .hl{position:absolute;left:0;right:0;border-top:1px solid var(--ln);pointer-events:none;z-index:1} .hl.h{border-top:1px dashed var(--ln2)}
+  .dc{flex:1;min-width:0;position:relative;border-left:1px solid var(--ln);cursor:cell;z-index:2}
+  .off{position:absolute;left:2px;right:2px;border-radius:4px;background:repeating-linear-gradient(135deg,var(--off1) 0 5px,transparent 5px 10px),var(--off2);pointer-events:none;z-index:1}
   .sh[data-nonworking="pale"] .off{opacity:.4}
   .sh[data-nonworking="off"] .off{display:none}
-  .ev{position:absolute;border-radius:6px;padding:2px 5px;font-size:11.5px;line-height:1.25;color:#fff;overflow:hidden;cursor:pointer;border:1px solid var(--evb);box-sizing:border-box;user-select:none}
+  .ev{position:absolute;border-radius:6px;padding:2px 5px;font-size:11.5px;line-height:1.25;color:#fff;background:var(--event-color,var(--acc));overflow:hidden;cursor:pointer;border:1px solid var(--evb);box-sizing:border-box;user-select:none;z-index:3}
   .ev b{font-weight:600} .ev .t{opacity:.9;font-size:10.5px}
+  .ev-in{display:flex;flex-direction:column;gap:1px;height:100%;min-width:0}
+  .ev-top{display:flex;align-items:center;gap:3px;min-width:0;white-space:nowrap;overflow:hidden}
+  .ev-dot,.ev-dot-c,.ev-sq{display:none;flex:none}
+  .ev-cap{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ev-meta{margin-left:auto;flex:none;white-space:nowrap}
+  .ev-name-row{display:flex;align-items:center;gap:4px;min-width:0}
+  .ev-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;line-height:1.15}
+  .ev-proc{display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
+  .ev-proc-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ev.dim{opacity:.38} .ev.ours{box-shadow:inset 3px 0 0 rgba(255,255,255,.75);cursor:grab}
   .ev.ours::after{content:"";position:absolute;left:0;right:0;bottom:0;height:6px;cursor:ns-resize}
   .ev:hover{z-index:5;box-shadow:0 4px 12px rgba(15,23,42,.35)} .ev.flash{outline:3px solid var(--tx);z-index:6} .ev.drag{z-index:9;opacity:.9;box-shadow:0 8px 22px rgba(15,23,42,.45);cursor:grabbing}
@@ -553,6 +565,164 @@
   .cpm button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;color:var(--tx);padding:5px 7px;border-radius:6px;font-size:12.5px;cursor:pointer;text-align:left} .cpm button:hover,.cpm button.on{background:var(--hov)}
   .tst{position:fixed;left:50%;bottom:34px;transform:translateX(-50%) translateY(16px);opacity:0;z-index:2147483006;padding:10px 16px;border-radius:12px;font-size:13.5px;font-weight:600;box-shadow:0 10px 30px rgba(15,23,42,.3);transition:all .2s;pointer-events:none;background:#dcfce7;color:#166534}
   .tst.show{opacity:1;transform:translateX(-50%)} .tst.warn{background:#fef3c7;color:#92400e} .tst.bad{background:#fee2e2;color:#991b1b}
+
+  /* ===== СКИН 2: МЕДКАРТА (МИС) — мягкая полупрозрачная заливка + круглая дата как в Google ===== */
+  .sh[data-calendar-skin="medcard"]{
+    --bg:#fcfdfe;--bg2:#f4f7fb;--bg3:#e8eef6;--ln:#e4ebf3;--ln2:#eff3f8;--bd:#d5deea;
+    --acc:#0f766e;--accbg:#e6f6f4;--acctx:#115e59;--wknd:#f7f4ee;--now:#e11d48;
+    --off1:rgba(100,116,139,.24);--off2:#f1f5f9;--card-sh:0 1px 2px rgba(15,23,42,.06);
+  }
+  .sh.dk[data-calendar-skin="medcard"]{
+    --bg:#151b23;--bg2:#1b232e;--bg3:#232d3b;--ln:#263040;--ln2:#1f2835;--bd:#2e3a4c;
+    --tx:#eef2f7;--tx2:#c6d0de;--tx3:#96a3b5;--tx4:#6f7e93;
+    --acc:#2dd4bf;--accbg:#133836;--acctx:#99f6e4;--wknd:#201e24;--now:#fb7185;
+    --off1:rgba(148,163,184,.16);--off2:#10151c;--card-sh:0 2px 6px rgba(0,0,0,.28);
+  }
+  .sh[data-calendar-skin="medcard"] .sb{background:var(--bg2)}
+  .sh[data-calendar-skin="medcard"] .gh{background:var(--bg);border-bottom:1px solid var(--bd)}
+  .sh[data-calendar-skin="medcard"] .dh{align-items:center;text-align:center;border-left:1px solid var(--ln);padding:7px 4px 6px}
+  .sh[data-calendar-skin="medcard"] .dh-top{flex-direction:column;align-items:center;gap:1px}
+  .sh[data-calendar-skin="medcard"] .dh .n{font-size:20px;font-weight:600;color:var(--tx);line-height:1.15}
+  .sh[data-calendar-skin="medcard"] .dh.today .w{color:var(--acc)}
+  .sh[data-calendar-skin="medcard"] .dh.today .n{display:inline-flex;align-items:center;justify-content:center;background:var(--acc);color:#fff;border-radius:50%;width:34px;height:34px;line-height:34px;box-shadow:0 2px 10px color-mix(in srgb,var(--acc) 35%,transparent)}
+  .sh.dk[data-calendar-skin="medcard"] .dh.today .n{color:#0b1c1a}
+  .sh[data-calendar-skin="medcard"] .dh .sx{display:inline-block;font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:var(--bg3);color:var(--tx2);min-height:0;margin-top:2px}
+  .sh[data-calendar-skin="medcard"] .dh .sx:empty{display:none}
+  .sh[data-calendar-skin="medcard"] .dh.wknd{background:var(--wknd)}
+  .sh[data-calendar-skin="medcard"] .dh.wknd .w{color:#b45309}
+  .sh.dk[data-calendar-skin="medcard"] .dh.wknd .w{color:#fbbf24}
+  .sh[data-calendar-skin="medcard"] .dh.wknd .sx{background:rgba(217,119,6,.14);color:#92400e}
+  .sh.dk[data-calendar-skin="medcard"] .dh.wknd .sx{background:rgba(245,158,11,.18);color:#fcd34d}
+  .sh[data-calendar-skin="medcard"] .dc.wknd{background:color-mix(in srgb,var(--wknd) 55%,var(--bg))}
+  .sh[data-calendar-skin="medcard"] .hz.odd{background:color-mix(in srgb,var(--bg2) 65%,transparent)}
+  .sh[data-calendar-skin="medcard"] .hl{border-top-color:var(--ln)}
+  .sh[data-calendar-skin="medcard"] .hl.h{border-top:1px dotted var(--ln)}
+  .sh[data-calendar-skin="medcard"] .tl{background:var(--bg)}
+  .sh[data-calendar-skin="medcard"] .tl span{background:var(--bg);padding:0 3px;border-radius:4px;font-weight:600;color:var(--tx3)}
+  .sh[data-calendar-skin="medcard"] .off{left:0;right:0;border-radius:0;background-color:var(--off2);background-image:radial-gradient(var(--off1) 1.15px,transparent 1.15px);background-size:8px 8px}
+  .sh[data-calendar-skin="medcard"] .ev{background:color-mix(in srgb,var(--event-color,var(--acc)) 11%,var(--bg));color:var(--tx);border:1px solid color-mix(in srgb,var(--event-color,var(--acc)) 28%,var(--bd));border-left:4px solid var(--event-color,var(--acc));border-radius:7px;padding:3px 5px 3px 6px;box-shadow:var(--card-sh)}
+  .sh.dk[data-calendar-skin="medcard"] .ev{background:color-mix(in srgb,var(--event-color,var(--acc)) 18%,var(--bg2));border-color:color-mix(in srgb,var(--event-color,var(--acc)) 38%,var(--bd));border-left:4px solid var(--event-color,var(--acc));color:#f1f5f9}
+  .sh[data-calendar-skin="medcard"] .ev.ours{box-shadow:var(--card-sh)}
+  .sh[data-calendar-skin="medcard"] .ev.ours:hover::after{background:color-mix(in srgb,var(--event-color,var(--acc)) 45%,transparent)}
+  .sh[data-calendar-skin="medcard"] .ev .t{opacity:1}
+  .sh[data-calendar-skin="medcard"] .ev-top{font-size:9.5px;font-weight:700;color:color-mix(in srgb,var(--event-color,var(--acc)) 82%,var(--tx));font-variant-numeric:tabular-nums}
+  .sh.dk[data-calendar-skin="medcard"] .ev-top{color:color-mix(in srgb,var(--event-color,var(--acc)) 65%,#fff)}
+  .sh[data-calendar-skin="medcard"] .ev-meta{font-size:9.5px;opacity:.85}
+  .sh[data-calendar-skin="medcard"] .ev-name{font-size:11.5px;color:var(--tx)}
+  .sh[data-calendar-skin="medcard"] .ev-proc{display:inline-flex;align-self:flex-start;font-size:9.5px;font-weight:600;padding:1px 5px;border-radius:5px;background:color-mix(in srgb,var(--event-color,var(--acc)) 16%,transparent);color:color-mix(in srgb,var(--event-color,var(--acc)) 85%,var(--tx));margin-top:1px}
+  .sh.dk[data-calendar-skin="medcard"] .ev-proc{background:color-mix(in srgb,var(--event-color,var(--acc)) 26%,transparent);color:#f8fafc}
+  .sh[data-calendar-skin="medcard"] .ev.compact .ev-top{display:none}
+  .sh[data-calendar-skin="medcard"] .now{border-top:2px solid var(--now)}
+  .sh[data-calendar-skin="medcard"] .now::before{display:none}
+  .sh[data-calendar-skin="medcard"] .tl .now-tl{display:block;right:3px;z-index:8;background:var(--now);color:#fff;font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:999px;font-variant-numeric:tabular-nums;line-height:1.35;box-shadow:0 2px 6px rgba(225,29,72,.35)}
+
+  /* ===== СКИН 3: ЖУРНАЛ ПРИЁМА (БЛАНК) — тёплая бумага + «талоны» с полосой сверху ===== */
+  .sh[data-calendar-skin="journal"]{
+    --bg:#faf8f4;--bg2:#f3efe7;--bg3:#e8e1d5;--ln:#ddd5c7;--ln2:#e9e2d5;--bd:#cfc5b4;
+    --tx:#23201b;--tx2:#4b453c;--tx3:#756c5e;--tx4:#9a9080;--in:#fffdf9;--inb:#cfc5b4;
+    --acc:#9f1239;--accbg:#f9eaee;--acctx:#881337;--wknd:#f0e8da;--now:#b91c1c;
+    --off1:rgba(117,108,94,.16);--off2:#efeae0;--paper:#fffdf9;
+  }
+  .sh.dk[data-calendar-skin="journal"]{
+    --bg:#181a1d;--bg2:#202226;--bg3:#2a2c31;--ln:#35373d;--ln2:#282a30;--bd:#3e4047;
+    --tx:#f1ede4;--tx2:#cbc4b6;--tx3:#9b9384;--tx4:#777063;--in:#23252a;--inb:#45474e;
+    --acc:#fb7185;--accbg:#3a1f27;--acctx:#fecdd3;--wknd:#25221d;--now:#f87171;
+    --off1:rgba(203,196,182,.11);--off2:#141619;--paper:#24262b;
+  }
+  .sh[data-calendar-skin="journal"] .hd{background:var(--bg2);border-bottom:2px solid var(--bd)}
+  .sh[data-calendar-skin="journal"] .sb{background:var(--bg2);border-right:1px solid var(--bd)}
+  .sh[data-calendar-skin="journal"] .pt{border-radius:3px;background:var(--paper);border-color:var(--bd)}
+  .sh[data-calendar-skin="journal"] .gh{background:var(--bg2);border-bottom:2px solid var(--bd)}
+  .sh[data-calendar-skin="journal"] .dh{padding:6px;border-left:1px solid var(--bd);text-align:left}
+  .sh[data-calendar-skin="journal"] .dh-top{flex-direction:row;align-items:center;justify-content:flex-start;gap:6px}
+  .sh[data-calendar-skin="journal"] .dh .n{order:1;font-size:22px;font-weight:800;color:var(--tx);line-height:1}
+  .sh[data-calendar-skin="journal"] .dh .w{order:2;font-size:10.5px;font-weight:800;color:var(--tx2);letter-spacing:.06em}
+  .sh[data-calendar-skin="journal"] .dh.today{background:color-mix(in srgb,var(--acc) 7%,var(--paper));box-shadow:inset 0 -3px 0 var(--acc)}
+  .sh[data-calendar-skin="journal"] .dh.today .n{display:inline;background:transparent;color:var(--acc);width:auto;height:auto;line-height:1;border-radius:0;box-shadow:none}
+  .sh[data-calendar-skin="journal"] .dh.today .w{color:var(--acc)}
+  .sh[data-calendar-skin="journal"] .dh.wknd{background:var(--wknd)}
+  .sh[data-calendar-skin="journal"] .dh.wknd .n,.sh[data-calendar-skin="journal"] .dh.wknd .w{color:#9a3412}
+  .sh.dk[data-calendar-skin="journal"] .dh.wknd .n,.sh.dk[data-calendar-skin="journal"] .dh.wknd .w{color:#fdba74}
+  .sh[data-calendar-skin="journal"] .dh .sx{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;color:var(--tx3)}
+  .sh[data-calendar-skin="journal"] .dc{border-left:1px solid var(--bd)}
+  .sh[data-calendar-skin="journal"] .dc.wknd{background:color-mix(in srgb,var(--wknd) 60%,var(--bg))}
+  .sh[data-calendar-skin="journal"] .tl{background:var(--bg)}
+  .sh[data-calendar-skin="journal"] .tl span{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;font-weight:600;color:var(--tx3)}
+  .sh[data-calendar-skin="journal"] .hl{border-top:1px solid var(--ln)}
+  .sh[data-calendar-skin="journal"] .hl.h{border-top:1px dashed var(--ln2)}
+  .sh[data-calendar-skin="journal"] .off{left:0;right:0;border-radius:0;background:repeating-linear-gradient(-45deg,var(--off1) 0 1px,transparent 1px 7px),var(--off2)}
+  .sh[data-calendar-skin="journal"] .ev{background:var(--paper);color:var(--tx);border:1px solid var(--bd);border-top:3px solid var(--event-color,var(--acc));border-radius:3px;padding:3px 5px;box-shadow:0 1px 2px rgba(35,32,27,.08)}
+  .sh[data-calendar-skin="journal"] .ev.ours{box-shadow:0 1px 2px rgba(35,32,27,.1)}
+  .sh[data-calendar-skin="journal"] .ev.ours:hover::after{background:color-mix(in srgb,var(--event-color,var(--acc)) 35%,transparent)}
+  .sh[data-calendar-skin="journal"] .ev .t{opacity:1}
+  .sh[data-calendar-skin="journal"] .ev-top{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;font-weight:700;color:var(--tx3);line-height:1.2}
+  .sh[data-calendar-skin="journal"] .ev-dot{display:inline-block;width:6px;height:6px;border-radius:1px;background:var(--event-color,var(--acc))}
+  .sh[data-calendar-skin="journal"] .ev-meta{display:none}
+  .sh[data-calendar-skin="journal"] .ev-name{font-size:11.5px;color:var(--tx)}
+  .sh[data-calendar-skin="journal"] .ev-proc{margin-top:2px;padding-top:2px;border-top:1px dotted var(--bd);font-size:10px;color:var(--tx2)}
+  .sh[data-calendar-skin="journal"] .ev.compact .ev-top{display:none}
+  .sh[data-calendar-skin="journal"] .now{border-top:2px dashed var(--now)}
+  .sh[data-calendar-skin="journal"] .now::before{border-radius:2px;width:7px;height:7px;top:-4px;left:-3px;background:var(--now)}
+
+  /* ===== СКИН 4: КОНТУР (МОНИТОР) — ноль заливки, цветной контур + приборная шкала ===== */
+  .sh[data-calendar-skin="contour"]{
+    --bg:#ffffff;--bg2:#f8fafc;--bg3:#f1f5f9;--ln:#e2e8f0;--ln2:#e2e8f0;--bd:#cbd5e1;
+    --tx:#090d16;--tx2:#1e293b;--tx3:#475569;--tx4:#94a3b8;--in:#ffffff;--inb:#cbd5e1;
+    --acc:#0f172a;--accbg:#f1f5f9;--acctx:#0f172a;--wknd:#f1f5f9;--now:#e11d48;
+    --off1:rgba(71,85,105,.14);--off2:#f8fafc;--card-bg:#ffffff;
+  }
+  .sh.dk[data-calendar-skin="contour"]{
+    --bg:#090d14;--bg2:#111827;--bg3:#1e293b;--ln:#1f2937;--ln2:#1e293b;--bd:#334155;
+    --tx:#e2e8f0;--tx2:#cbd5e1;--tx3:#94a3b8;--tx4:#64748b;--in:#0d121c;--inb:#334155;
+    --acc:#22d3ee;--accbg:#0c2c38;--acctx:#67e8f9;--wknd:#0f1623;--now:#22d3ee;
+    --off1:rgba(148,163,184,.12);--off2:#06090e;--card-bg:#0d121c;
+  }
+  .sh[data-calendar-skin="contour"] .hd{background:var(--bg2);border-bottom:1px solid var(--bd)}
+  .sh[data-calendar-skin="contour"] .sb{background:var(--bg2);border-right:1px solid var(--bd)}
+  .sh[data-calendar-skin="contour"] .pt{background:var(--card-bg);border:1.5px solid var(--bd);border-radius:9px}
+  .sh[data-calendar-skin="contour"] .gh{background:var(--bg2);border-bottom:1px solid var(--bd)}
+  .sh[data-calendar-skin="contour"] .gut{border-right:1px solid var(--bd)}
+  .sh[data-calendar-skin="contour"] .dh{padding:6px 4px;border-left:1px solid var(--ln);text-align:center}
+  .sh[data-calendar-skin="contour"] .dh-top{display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:5px;padding:3px 9px;border-radius:999px;border:1.5px solid var(--bd);background:var(--card-bg)}
+  .sh[data-calendar-skin="contour"] .dh .w{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;font-weight:700;color:var(--tx3)}
+  .sh[data-calendar-skin="contour"] .dh .n{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;font-weight:800;color:var(--tx);line-height:1.1;width:auto;height:auto;background:transparent;border-radius:0;box-shadow:none;display:inline}
+  .sh[data-calendar-skin="contour"] .dh.today .dh-top{background:var(--acc);border-color:var(--acc)}
+  .sh[data-calendar-skin="contour"] .dh.today .w,.sh[data-calendar-skin="contour"] .dh.today .n{color:#fff}
+  .sh.dk[data-calendar-skin="contour"] .dh.today .w,.sh.dk[data-calendar-skin="contour"] .dh.today .n{color:#090d14}
+  .sh[data-calendar-skin="contour"] .dh.wknd{background:var(--wknd)}
+  .sh[data-calendar-skin="contour"] .dh.wknd .dh-top{border-style:dashed;border-color:#d97706;background:transparent}
+  .sh.dk[data-calendar-skin="contour"] .dh.wknd .dh-top{border-color:#f59e0b}
+  .sh[data-calendar-skin="contour"] .dh.wknd .w,.sh[data-calendar-skin="contour"] .dh.wknd .n{color:#b45309}
+  .sh.dk[data-calendar-skin="contour"] .dh.wknd .w,.sh.dk[data-calendar-skin="contour"] .dh.wknd .n{color:#fbbf24}
+  .sh[data-calendar-skin="contour"] .dh .sx{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;color:var(--tx3)}
+  .sh[data-calendar-skin="contour"] .ad div{background:transparent;color:#047857;border:1px solid #059669;border-radius:999px;padding:1px 6px;font-size:9.5px}
+  .sh.dk[data-calendar-skin="contour"] .ad div{color:#6ee7b7;border-color:#10b981}
+  .sh[data-calendar-skin="contour"] .tl{border-right:1px solid var(--bd);background:var(--bg2)}
+  .sh[data-calendar-skin="contour"] .tl span{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;font-weight:700;color:var(--tx3);right:8px}
+  .sh[data-calendar-skin="contour"] .tl span:not(.now-tl)::after{content:"";position:absolute;right:-8px;top:50%;width:6px;height:1px;background:var(--bd)}
+  .sh[data-calendar-skin="contour"] .hl{border-top:1px solid var(--ln)}
+  .sh[data-calendar-skin="contour"] .hl.h{border-top:1px dotted color-mix(in srgb,var(--ln2) 85%,transparent)}
+  .sh[data-calendar-skin="contour"] .dc{border-left:1px solid var(--ln)}
+  .sh[data-calendar-skin="contour"] .dc.wknd{background:var(--wknd)}
+  .sh[data-calendar-skin="contour"] .off{left:0;right:0;border-radius:0;background:repeating-linear-gradient(0deg,var(--off1) 0 1px,transparent 1px 5px),var(--off2)}
+  .sh[data-calendar-skin="contour"] .ev{background:var(--card-bg);color:var(--tx);border:1.5px solid var(--event-color,var(--acc));border-radius:9px;padding:3px 5px;box-shadow:none}
+  .sh.dk[data-calendar-skin="contour"] .ev{background:#0d121c;box-shadow:inset 0 0 14px color-mix(in srgb,var(--event-color,var(--acc)) 18%,transparent)}
+  .sh[data-calendar-skin="contour"] .ev:hover{box-shadow:0 4px 14px color-mix(in srgb,var(--event-color,var(--acc)) 24%,transparent)}
+  .sh.dk[data-calendar-skin="contour"] .ev:hover{box-shadow:inset 0 0 18px color-mix(in srgb,var(--event-color,var(--acc)) 28%,transparent),0 0 12px color-mix(in srgb,var(--event-color,var(--acc)) 25%,transparent)}
+  .sh[data-calendar-skin="contour"] .ev.ours{box-shadow:none}
+  .sh.dk[data-calendar-skin="contour"] .ev.ours{box-shadow:inset 0 0 14px color-mix(in srgb,var(--event-color,var(--acc)) 18%,transparent)}
+  .sh[data-calendar-skin="contour"] .ev.ours:hover::after{background:var(--event-color,var(--acc));height:4px;border-radius:0 0 6px 6px}
+  .sh[data-calendar-skin="contour"] .ev .t{opacity:1;font-size:9px}
+  .sh[data-calendar-skin="contour"] .ev-cap{display:inline-flex;align-items:center;background:var(--event-color,var(--acc));color:#fff;border-radius:999px;padding:1px 5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9px;font-weight:700;line-height:1.25}
+  .sh[data-calendar-skin="contour"] .ev-meta{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9px;font-weight:600;color:var(--tx3)}
+  .sh[data-calendar-skin="contour"] .ev-name{font-size:11.5px;color:var(--tx)}
+  .sh[data-calendar-skin="contour"] .ev-proc{font-size:9.5px;font-weight:500;color:var(--tx2)}
+  .sh[data-calendar-skin="contour"] .ev-sq{display:inline-block;width:5px;height:5px;border-radius:1px;background:var(--event-color,var(--acc))}
+  .sh[data-calendar-skin="contour"] .ev.compact .ev-top{display:none}
+  .sh[data-calendar-skin="contour"] .ev.compact .ev-dot-c{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--event-color,var(--acc))}
+  .sh[data-calendar-skin="contour"] .now{border-top:2px solid var(--now)}
+  .sh[data-calendar-skin="contour"] .now::before{display:none}
+  .sh[data-calendar-skin="contour"] .tl .now-tl{display:block;right:3px;z-index:8;background:var(--bg);color:var(--now);border:1.5px solid var(--now);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9px;font-weight:800;padding:0 4px;border-radius:5px;line-height:1.4;box-shadow:0 2px 8px color-mix(in srgb,var(--now) 22%,transparent)}
   `;
 
   function mount() {
@@ -654,23 +824,38 @@
     if (UI.sel && sameDay(UI.sel.day, day)) out.push({ isSel: true, s0: UI.sel.s, e0: UI.sel.e });
     return layout(out);
   }
+  function evParts(title) {
+    const raw = String(title || '').trim() || '(без названия)';
+    const parts = raw.split(/\s*·\s*/).filter(Boolean);
+    if (parts.length < 2) return { name: raw, phone: '', proc: '' };
+    const isPhone = (s) => /^[\d+\s()\-]{7,}$/.test(s) && s.replace(/\D/g, '').length >= 7;
+    if (parts.length >= 3 && isPhone(parts[1])) return { name: parts[0], phone: parts[1], proc: parts.slice(2).join(' · ') };
+    if (parts.length === 2 && isPhone(parts[1])) return { name: parts[0], phone: parts[1], proc: '' };
+    return { name: parts[0], phone: '', proc: parts.slice(1).join(' · ') };
+  }
   function grid() {
     const D = days(), [a, b] = range(); G.a = a; G.b = b;
+    const skin = readCalPrefs().skin || 'google';
+    const richSkin = skin === 'medcard' || skin === 'journal' || skin === 'contour';
     const gb = R && R.querySelector('.gb'), avail = gb ? gb.clientHeight : Math.max(400, window.innerHeight - 200);
     G.ph = Math.max(0.75, Math.min(1.6, (avail - 4) / (b - a)));
-    const H = (b - a) * G.ph, today = new Date(), focus = focusCal();
+    const H = (b - a) * G.ph, today = new Date(), focus = focusCal(), nm = minOf(today);
     let h = '<div class="gh"><div class="gut"></div>' + D.map((d) => {
       const ad = [...UI.checked].flatMap((id) => (UI.events[id] || []).filter((x) => x.allDay && x.s <= d && x.e > d));
       const sx = focus && hasWeek(focus) ? shiftText(focus, d) : '';
-      return '<div class="dh' + (sameDay(d, today) ? ' today' : '') + '"><div class="w">' + WD[d.getDay()] + '</div><div class="n">' + d.getDate() + '</div><div class="sx">' + esc(sx) + '</div>' +
+      const wknd = d.getDay() === 0 || d.getDay() === 6;
+      return '<div class="dh' + (sameDay(d, today) ? ' today' : '') + (wknd ? ' wknd' : '') + '"><div class="dh-top"><div class="w">' + WD[d.getDay()] + '</div><div class="n">' + d.getDate() + '</div></div><div class="sx">' + esc(sx) + '</div>' +
         (ad.length ? '<div class="ad">' + ad.map((x) => '<div style="background:' + esc(evColor(x)) + '" title="' + esc(x.title) + '">' + esc(x.title) + '</div>').join('') + '</div>' : '') + '</div>';
     }).join('') + '</div>';
     h += '<div class="gb"><div class="gt" style="height:' + H + 'px"><div class="tl">';
     for (let m = a + 60; m < b; m += 60) h += '<span style="top:' + ((m - a) * G.ph) + 'px">' + fmtM(m) + '</span>';
+    if (D.some((d) => sameDay(d, today)) && nm > a && nm < b) h += '<span class="now-tl" style="top:' + ((nm - a) * G.ph) + 'px">' + fmtM(nm) + '</span>';
     h += '</div><div class="cols">';
+    for (let m = a; m < b; m += 60) h += '<div class="hz' + ((((m - a) / 60) % 2) ? ' odd' : '') + '" style="top:' + ((m - a) * G.ph) + 'px;height:' + (60 * G.ph) + 'px"></div>';
     for (let m = a + 30; m < b; m += 30) h += '<div class="hl' + (m % 60 ? ' h' : '') + '" style="top:' + ((m - a) * G.ph) + 'px"></div>';
     D.forEach((d, i) => {
-      h += '<div class="dc" data-d="' + i + '">';
+      const wknd = d.getDay() === 0 || d.getDay() === 6;
+      h += '<div class="dc' + (wknd ? ' wknd' : '') + '" data-d="' + i + '">';
       if (focus && hasWeek(focus)) {   // время вне смены выбранного врача — штриховка
         const sh = shiftsOf(focus, d) || [];
         for (let m = a; m < b; m += 30) if (!sh.some(([s, e]) => m >= s && m + 30 <= e)) h += '<div class="off" style="top:' + ((m - a) * G.ph + 1) + 'px;height:' + (30 * G.ph - 2) + 'px"></div>';
@@ -682,10 +867,24 @@
         const top = (Math.max(x.s0, a) - a) * G.ph, ht = Math.max(16, (Math.min(x.e0, b) - Math.max(x.s0, a)) * G.ph - 1);
         const dim = hasWeek(x.cal) && !touchesShift(x.cal, d, x.s0, x.e0);
         const multi = UI.checked.size > 1, rn = multi ? (resById(x.cal) || {}).name : '';
-        h += '<div class="ev' + (dim ? ' dim' : '') + (x.ours ? ' ours' : '') + (UI.flash === x.id ? ' flash' : '') + '" data-ev="' + esc(x.cal + '|' + x.id) + '" style="top:' + top + 'px;height:' + ht + 'px;' + pos + ';background:' + esc(evColor(x)) + '" title="' + esc(fmtM(x.s0) + '–' + fmtM(x.e0) + ' ' + x.title + (rn ? ' · ' + rn : '') + (dim ? ' · вне смены' : '') + (x.ours ? ' · можно перетащить и растянуть' : '')) + '">' +
-          '<b>' + esc(x.title || '(без названия)') + '</b>' + (ht > 30 ? '<div class="t">' + fmtM(x.s0) + '–' + fmtM(x.e0) + (rn && ht > 44 ? ' · ' + esc(rn) : '') + '</div>' : '') + '</div>';
+        let inner;
+        if (richSkin) {
+          const p = evParts(x.title), dur = Math.max(0, Math.round(x.e0 - x.s0));
+          const metaTxt = rn ? rn : (dur ? dur + 'м' : '');
+          const sub = p.proc || (rn && ht >= 44 ? rn : '');
+          inner = '<div class="ev-in">' +
+            '<div class="ev-top"><i class="ev-dot"></i><span class="ev-cap"><span class="t">' + fmtM(x.s0) + '–' + fmtM(x.e0) + '</span></span>' +
+              (metaTxt && x.n === 1 ? '<span class="ev-meta">' + esc(metaTxt) + '</span>' : '') + '</div>' +
+            '<div class="ev-name-row"><i class="ev-dot-c"></i><span class="ev-name">' + esc(p.name) + '</span></div>' +
+            (ht >= 44 && sub ? '<div class="ev-proc"><i class="ev-sq"></i><span class="ev-proc-t">' + esc(sub) + '</span></div>' : '') +
+            '</div>';
+        } else {
+          inner = '<b>' + esc(x.title || '(без названия)') + '</b>' + (ht > 30 ? '<div class="t">' + fmtM(x.s0) + '–' + fmtM(x.e0) + (rn && ht > 44 ? ' · ' + esc(rn) : '') + '</div>' : '');
+        }
+        h += '<div class="ev' + (dim ? ' dim' : '') + (x.ours ? ' ours' : '') + (ht < 40 ? ' compact' : '') + (UI.flash === x.id ? ' flash' : '') + '" data-ev="' + esc(x.cal + '|' + x.id) + '" style="top:' + top + 'px;height:' + ht + 'px;' + pos + ';--event-color:' + esc(evColor(x)) + '" title="' + esc(fmtM(x.s0) + '–' + fmtM(x.e0) + ' ' + x.title + (rn ? ' · ' + rn : '') + (dim ? ' · вне смены' : '') + (x.ours ? ' · можно перетащить и растянуть' : '')) + '">' +
+          inner + '</div>';
       });
-      if (sameDay(d, today)) { const nm = minOf(today); if (nm > a && nm < b) h += '<div class="now" style="top:' + ((nm - a) * G.ph) + 'px"></div>'; }
+      if (sameDay(d, today) && nm > a && nm < b) h += '<div class="now" style="top:' + ((nm - a) * G.ph) + 'px"></div>';
       h += '</div>';
     });
     h += '</div></div></div>';
@@ -1498,6 +1697,6 @@
     },
     lastAppointment: () => UI.last || null,
     PROVIDERS,
-    _test: { UI, CACHE, geo: () => G, layout, shiftsOf, inShift, partsText, parsePhrase, telDigits, normCfg, suggestEmp, isoLocal, monday, titleOf, addPart, specsOf, defaultChecked, readCalPrefs, persistChecked },
+    _test: { UI, CACHE, geo: () => G, layout, shiftsOf, inShift, partsText, parsePhrase, telDigits, normCfg, suggestEmp, isoLocal, monday, titleOf, evParts, addPart, specsOf, defaultChecked, readCalPrefs, persistChecked },
   };
 })();

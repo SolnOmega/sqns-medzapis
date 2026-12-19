@@ -544,3 +544,62 @@ test('gcal-server & user-preferences.js: visit_templates roundtrip, reset, and p
   assert.equal(savedTplPatch.features.surg, false);
 });
 
+test('calendar skins: catalog, fallback, CSS rules, evParts display split, titleOf preserves phone', () => {
+  const ui = makePrefsUiFixture((msg) => {
+    if (msg.op === 'prefsPeek') return { ok: false, code: 'empty' };
+    if (msg.op === 'prefsGet') {
+      return { ok: true, linked: true, source: 'server', sections: { calendar: { rev: 1, values: {}, defaults: {}, effective: { skin: 'unknown', nonWorkingOverlay: 'bright', startupMode: 'last', startupCalendarIds: [], lastCalendarIds: [] }, meta: {} } } };
+    }
+    return { ok: true };
+  });
+  const doc = { id: '10', name: 'Врач', features: {} };
+  const helpers = { toast() {}, refresh() {}, label: (d) => d.name || '', doctor: () => doc, allCalendars: () => [] };
+  ui.prefs._test.state.sections.calendar = {
+    rev: 1, values: {}, defaults: {},
+    effective: { skin: 'unknown', nonWorkingOverlay: 'bright', startupMode: 'last', startupCalendarIds: [], lastCalendarIds: [] },
+    meta: {},
+  };
+  const html = ui.prefs.render(doc, 'calendar', helpers);
+  assert.ok(html.includes('Google-календарь'));
+  assert.ok(html.includes('Медкарта (МИС)'));
+  assert.ok(html.includes('Журнал приёма (Бланк)'));
+  assert.ok(html.includes('Контур (Монитор)'));
+
+  const normUnknown = ui.prefs.calendarPrefs('10');
+  assert.equal(normUnknown.skin, 'google');
+
+  const schedSrc = fs.readFileSync(require.resolve('../sched.js'), 'utf8');
+  assert.ok(schedSrc.includes('[data-calendar-skin="medcard"]'));
+  assert.ok(schedSrc.includes('[data-calendar-skin="journal"]'));
+  assert.ok(schedSrc.includes('[data-calendar-skin="contour"]'));
+
+  const ctx = vm.createContext({
+    location: { origin: ORIGIN },
+    document: { addEventListener() {} },
+    window: { addEventListener() {} },
+    localStorage: { getItem: () => null, setItem() {} },
+    crypto: crypto.webcrypto,
+  });
+  vm.runInContext(schedSrc, ctx);
+  const T = ctx.SQNSMZ_SCHED._test;
+
+  eqJson(T.evParts('Иванов И. И. · +7 916 402-11-84 · пломба 36, 37'), {
+    name: 'Иванов И. И.',
+    phone: '+7 916 402-11-84',
+    proc: 'пломба 36, 37',
+  });
+  eqJson(T.evParts('Иванов И. И. · пломба 36'), {
+    name: 'Иванов И. И.',
+    phone: '',
+    proc: 'пломба 36',
+  });
+  eqJson(T.evParts('Собрание клиники'), {
+    name: 'Собрание клиники',
+    phone: '',
+    proc: '',
+  });
+  assert.equal(
+    T.titleOf({ name: 'Иванов И. И.', tel: '+7 (916) 402-11-84', manual: true, what: 'пломба 36' }),
+    'Иванов И. И. · 79164021184 · пломба 36'
+  );
+});

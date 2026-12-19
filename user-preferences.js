@@ -28,6 +28,13 @@
     friendly: 'Дружелюбный',
     ironic: 'Ироничный',
   };
+  const SKIN_LABELS = {
+    google: 'Google-календарь',
+    medcard: 'Медкарта (МИС)',
+    journal: 'Журнал приёма (Бланк)',
+    contour: 'Контур (Монитор)',
+  };
+  const DEFAULT_SKINS = Object.entries(SKIN_LABELS).map(([id, label]) => ({ id, label }));
   const NW_LABELS = { bright: 'Яркая', pale: 'Бледная', off: 'Нет' };
   const STARTUP_LABELS = {
     last: 'Последние использованные',
@@ -67,7 +74,7 @@
   const normalizeCal = (raw) => {
     const src = raw && typeof raw === 'object' ? raw : {};
     return {
-      skin: typeof src.skin === 'string' && src.skin ? src.skin : 'google',
+      skin: Object.hasOwn(SKIN_LABELS, src.skin) ? src.skin : 'google',
       nonWorkingOverlay: Object.hasOwn(NW_LABELS, src.nonWorkingOverlay) ? src.nonWorkingOverlay : 'bright',
       startupMode: Object.hasOwn(STARTUP_LABELS, src.startupMode) ? src.startupMode : 'last',
       startupCalendarIds: cleanIds(src.startupCalendarIds),
@@ -650,7 +657,7 @@
         return '<div class="dp-h">Календарь' + badge + '</div><div class="dp-note warn">Нет доступа к разделу календаря.</div><div class="dp-b"><button type="button" class="dp-no" data-pref-back>Назад</button></div>';
       }
       const v = ensureDraft('calendar', doc, helpers);
-      const skins = state.sections?.calendar?.meta?.skins || [{ id: 'google', label: 'Google-календарь' }];
+      const skins = state.sections?.calendar?.meta?.skins || DEFAULT_SKINS;
       if (v.startupMode === 'custom') loadCalendarsIfNeeded();
       let calsHtml = '';
       if (v.startupMode === 'custom') {
@@ -667,6 +674,7 @@
         '<div class="dp-hint" style="margin:0 0 6px">Настройки календаря на этом ПК хранятся отдельно от телефона.</div>' +
         '<label class="dp-l" for="sqnsmz-pref-skin" style="display:block">Вид календаря</label>' +
         '<select id="sqnsmz-pref-skin" data-pref-skin>' + skins.map((s) => '<option value="' + esc(s.id) + '"' + (v.skin === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>').join('') + '</select>' +
+        '<div class="dp-hint">Меняет только внешний вид сетки и карточек — управление и записи в Google не меняются.</div>' +
         '<div class="dp-l">Нерабочее время на сетке</div>' +
         '<div class="dp-seg">' + Object.entries(NW_LABELS).map(([k, t]) => '<button type="button" class="' + (v.nonWorkingOverlay === k ? 'on' : '') + '" data-pref-nw="' + k + '">' + esc(t) + '</button>').join('') + '</div>' +
         '<div class="dp-hint">Предупреждения при записи вне смены сохраняются.</div>' +

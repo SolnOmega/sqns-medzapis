@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.6.13
+// @version      1.6.14
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -18,9 +18,9 @@
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
 // @connect      *
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/17b42c6c20a7fb92922b660941b40c8d3950b955/gcal-server.js?v=1.6.13
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/21e8eaed2737ace02c792610c918172ba152efbb/gcal-server.js?v=1.6.14
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.13
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.14
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js
@@ -29,7 +29,7 @@
 
 (function () {
   'use strict';
-  const V = '1.6.12';
+  const V = '1.6.14';
   const server = SQNS_GCAL_SERVER;
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
@@ -168,6 +168,7 @@
     }
     if (op === 'clinicalStatus' || op === 'clinicalQueue') return server.clinical(m);
     if (op === 'peekPrint' || op === 'getPrint' || op === 'setPrint') return server.printSettings(m);
+    if (op === 'prefsPeek' || op === 'prefsGet' || op === 'prefsSet' || op === 'prefsReset' || op === 'prefsDismissConflict') return server.userPreferences(m);
     if (op === 'hello') return { ok: true, data: status() };
     if (op === 'settings') { openSettings(); return { ok: true }; }
     if (m.mode && m.mode !== status().mode) return { ok: false, code: 'mode_changed', error: 'Подключение изменилось. Обновите расписание.' };
@@ -206,7 +207,7 @@
   direct.initialize(()=>{ if (!server.active()) announce(); });
   if (server.active()) announce();
   setInterval(server.resumeClinical,30000);
-  window.addEventListener('online', server.resumeClinical);
+  window.addEventListener('online', () => { server.resumeClinical(); server.resumePreferences(); });
   server.resumeClinical();
 
   /* ---------------- настройки (окно поверх страницы) ---------------- */

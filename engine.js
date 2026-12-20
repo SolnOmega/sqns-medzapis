@@ -781,6 +781,10 @@
   .btn.phf{flex:none;background:#1e293b;color:#fff;box-shadow:0 4px 12px rgba(15,23,42,.25)} .btn.phf:hover{background:#0f172a}
   .btn.ic{flex:none;min-width:42px;height:42px;padding:0 10px;font-size:17px;display:inline-flex;align-items:center;justify-content:center;gap:4px} .btn.ic small{font-size:11.5px;font-weight:800}
   .ftsp{flex:1} .ft:has(.ftsp) .pri{flex:none}
+  .ft:has(#svcdiary):has(#svcadd){flex-wrap:nowrap;gap:5px;padding:10px 12px}
+  .ft:has(#svcdiary):has(#svcadd) .btn{padding:9px 11px;font-size:12.5px;white-space:nowrap}
+  .ft:has(#svcdiary):has(#svcadd) .btn.ic{min-width:34px;height:36px;padding:0 6px;font-size:15.5px}
+  .ft:has(#svcdiary):has(#svcadd) .ftsp{min-width:2px}
   .vlist .he{position:relative} .vph{position:absolute;right:8px;bottom:6px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:8px;font-size:11px;font-weight:700;padding:1px 6px;cursor:pointer} .vph:hover{background:#e0e7ff}
   .hsec{margin-top:9px} .hl{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#6366f1;font-weight:800;margin-bottom:3px}
   .hv{font-size:13px;line-height:1.5;color:#1e293b} .hv p{margin:0 0 4px} .hv table{border-collapse:collapse}
@@ -834,7 +838,7 @@
     if (VIEW === 'ticket') globalThis.SQNSMZ_TICKET.leave();
     if (VIEW === 'printSettings') PRINTV()?.leave();
     if (VIEW === 'recSettings') globalThis.SQNSMZ_RECS?.leaveSettings?.();
-    if (VIEW === 'print') globalThis.SQNSMZ_RECS?.closeBuilder?.();
+    if (VIEW === 'print') globalThis.SQNSMZ_RECS?.closeAll?.();
   }
   function openPrintSettings() {
     togglePop(false);
@@ -1141,10 +1145,12 @@
   SVC_API.redock = () => renderDock();
   SVC_API.after = (k) => { afterPatient(k); };
   SVC_API.openPrep = () => { if (PREPV()) { VIEW = 'prep'; render(); } };
+  SVC_API.backToVisit = () => { VIEW = 'svc'; render(); };
   SVC_API.openRecommendations = (scnId, params) => {
-    VIEW = 'print';
     globalThis.SQNSMZ_RECS?.refresh?.();
-    globalThis.SQNSMZ_RECS?.openForScenario?.(scnId, params, SVC_API);
+    const res = globalThis.SQNSMZ_RECS?.openForScenario?.(scnId, params, SVC_API, { returnTo: 'svc' });
+    if (res && res.action === 'printed') return;
+    VIEW = 'print';
     render();
   };
   // аллергии и инфекции из «Анамнеза» карточки (formula.js): значок на странице и строка вверху всех вкладок панели
@@ -1191,9 +1197,10 @@
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const settings = VIEW === 'printSettings';
     const recSettings = VIEW === 'recSettings';
+    const recsActive = !ticket && !recSettings && !settings && !!globalThis.SQNSMZ_RECS?.isActive?.();
     const v = ticket ? {body:'',foot:''} : recSettings ? globalThis.SQNSMZ_RECS.renderSettings() : settings ? PRINTV().renderSettings() : PRINTV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : recSettings ? '📋' : '🖨️') + '</div><h1>' +
-      (ticket ? 'Талоны<small>следующий визит' : recSettings ? 'Настройки рекомендаций<small>общие настройки' : settings ? 'Настройки печати<small>общие настройки' : 'Печать<small>документы и рекомендации') +
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : (recSettings || recsActive) ? '📋' : '🖨️') + '</div><h1>' +
+      (ticket ? 'Талоны<small>следующий визит' : recSettings ? 'Настройки рекомендаций<small>общие настройки' : settings ? 'Настройки печати<small>общие настройки' : recsActive ? 'Рекомендации<small>памятки и назначения' : 'Печать<small>документы и рекомендации') +
       ' · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
       '<button class="x" id="close">×</button></div><div class="body">' + (settings || recSettings ? '' : alertBar()) + v.body + '</div>' +
       (v.foot || ticket ? '<div class="ft">' + v.foot + '</div>' : '');

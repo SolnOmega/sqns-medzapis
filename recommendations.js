@@ -1103,6 +1103,8 @@
   }
 
   /* ---------------- UI состояние ---------------- */
+  let viewMode = 'closed'; // 'closed' | 'list' | 'builder'
+  let returnTarget = null; // null | 'list' | 'svc'
   let activeTplId = null;
   let activeCat = 'surg';
   let builderState = null;
@@ -1127,7 +1129,13 @@
     };
   }
 
-  function initBuilderFor(tpl, { skipVisitRx = false, fromVisit = false } = {}) {
+  function visibleCount() {
+    const cat = getCatalog();
+    const prefs = prefSnapshot();
+    return (cat.templates || []).filter((t) => !t.hidden && prefs.enabledCategories[t.category] !== false).length;
+  }
+
+  function initBuilderFor(tpl, { skipVisitRx = false, fromVisit = false, returnTo } = {}) {
     const cat = getCatalog();
     const builder = tpl?.builderId ? cat.builders?.[tpl.builderId] : null;
     if (!tpl || !builder) { activeTplId = null; builderState = null; return false; }
@@ -1138,7 +1146,9 @@
     fromDiaryBanner = false;
     allergyNotes = [];
     tplDefMenu = null;
+    viewMode = 'builder';
     openedFromVisit = !!fromVisit;
+    returnTarget = returnTo !== undefined ? returnTo : (fromVisit ? 'svc' : 'list');
 
     let st = normalizeBuilderState(builder, tpl.builderDefaults);
     const personal = prefSnapshot().templateDefaults?.[tpl.id];
@@ -1163,9 +1173,27 @@
     allergyNotes = [];
     tplDefMenu = null;
     openedFromVisit = false;
+    if (viewMode === 'builder') viewMode = 'closed';
+  }
+
+  function openList({ returnTo = null } = {}) {
+    closeBuilder();
+    const cat = getCatalog();
+    const prefs = prefSnapshot();
+    const enabledCats = (cat.categories || []).filter((c) => prefs.enabledCategories[c.id] !== false);
+    if (enabledCats.length && !enabledCats.some((c) => c.id === activeCat)) activeCat = enabledCats[0].id;
+    viewMode = 'list';
+    returnTarget = returnTo;
+  }
+
+  function closeAll() {
+    closeBuilder();
+    viewMode = 'closed';
+    returnTarget = null;
   }
 
   function isBuilderOpen() { return !!(activeTplId && builderState && getTemplate(activeTplId)); }
+  function isActive() { return viewMode === 'list' || isBuilderOpen(); }
 
   function pickScenarioTemplate(scnId, extraParams) {
     const candidates = new Set();
@@ -1188,24 +1216,25 @@
     return best;
   }
 
-  function openForScenario(scnId, extraParams, API) {
+  function openForScenario(scnId, extraParams, API, opts = {}) {
+    const ret = opts && opts.returnTo !== undefined ? opts.returnTo : 'svc';
     const tpl = pickScenarioTemplate(scnId, extraParams);
     if (!tpl) {
-      closeBuilder();
+      openList({ returnTo: ret });
       const mapCat = { caries: 'ther', hygiene: 'ther', pulpitis: 'ther', periodontitis: 'ther', recalc: 'ther', obturation: 'ther', extraction: 'surg', implant: 'surg', fdm: 'surg', sinus: 'surg', nkr: 'surg', ortho: 'ortho' };
       if (mapCat[scnId]) activeCat = mapCat[scnId];
       API?.toast?.('Для этой операции пока нет шаблона — выберите из списка', 'warn');
-      return null;
+      return { action: 'list', tpl: null };
     }
     if (!tpl.builderId) {
-      closeBuilder();
+      closeAll();
       activeCat = tpl.category;
       API?.toast?.('Печать: ' + tpl.title, 'ok');
       void printTemplate(tpl, null, API);
-      return tpl;
+      return { action: 'printed', tpl };
     }
-    initBuilderFor(tpl, { fromVisit: true });
-    return tpl;
+    initBuilderFor(tpl, { fromVisit: true, returnTo: ret });
+    return { action: 'builder', tpl };
   }
 
   /* ---------------- CSS ---------------- */
@@ -1265,11 +1294,14 @@
     const prefs = prefSnapshot();
     const enabledCats = (cat.categories || []).filter((c) => prefs.enabledCategories[c.id] !== false);
     const visibleTpls = (cat.templates || []).filter((t) => !t.hidden && prefs.enabledCategories[t.category] !== false);
+    const backLabel = returnTarget === 'svc' ? '← К визиту' : '← К печати';
+    const foot = '<button type="button" class="btn sec2" data-rec-list-back="1">' + backLabel + '</button>';
 
-    let h = '<div class="sec"><h2>Рекомендации пациенту</h2>';
+    let h = '<div class="rec-top"><button type="button" class="rec-ic" data-rec-list-back="1">' +
+      (returnTarget === 'svc' ? '← К визиту' : '← Печать') + '</button><h2>Рекомендации пациенту</h2></div>';
     if (!enabledCats.length || !visibleTpls.length) {
-      h += '<div class="card"><div class="hint">Все разделы рекомендаций скрыты. Включите нужные в «Врачи → Личные настройки → Рекомендации».</div></div></div>';
-      return h;
+      h += '<div class="card"><div class="hint">Все разделы рекомендаций скрыты. Включите нужные в «Врачи → Личные настройки → Рекомендации».</div></div>';
+      return { body: h, foot };
     }
     if (!enabledCats.some((c) => c.id === activeCat)) activeCat = enabledCats[0].id;
 
@@ -1309,24 +1341,24 @@
           '</div>';
       }).join('');
     }
-    h += '</div>';
-    return h;
+    return { body: h, foot };
   }
 
   function renderBuilder(API) {
     const cat = getCatalog();
     const tpl = getTemplate(activeTplId);
     const builder = tpl?.builderId ? cat.builders?.[tpl.builderId] : null;
-    if (!tpl || !builder || !builderState) { closeBuilder(); return { body: renderList(API), foot: '' }; }
+    if (!tpl || !builder || !builderState) { openList(); return renderList(API); }
 
     const prefs = prefSnapshot();
     const isFav = (prefs.favorites || []).includes(tpl.id);
     const hasPersonal = !!prefs.templateDefaults?.[tpl.id];
     const warnings = checkAllergyWarnings(builder, builderState);
     const visibleAll = (cat.templates || []).filter((t) => !t.hidden);
+    const backText = returnTarget === 'svc' ? '← К визиту' : '← Назад';
 
     let h = '<div class="rec-top">' +
-      '<button type="button" class="rec-ic" data-rec-back="1">← Назад</button>' +
+      '<button type="button" class="rec-ic" data-rec-back="1">' + backText + '</button>' +
       '<h2>' + esc(tpl.title) + (tpl.printFormat === 'a5' ? ' <span class="rec-fmt a5" title="Бумага A5 · Лоток 1">A5</span>' : '') + '</h2>' +
       '<button type="button" class="rec-star ' + (isFav ? 'on' : '') + '" data-rec-fav="' + esc(tpl.id) + '" title="Избранное">' + (isFav ? '★' : '☆') + '</button>' +
       '<span class="rec-def-wrap"><button type="button" class="rec-ic" data-rec-def="save" title="Сохранить эти назначения как мои умолчания">★ По умолчанию</button>' +
@@ -1401,7 +1433,7 @@
       '<textarea class="rec-note" data-rec-note placeholder="Например: контрольный снимок, особые указания…">' + esc(builderState.note || '') + '</textarea></div>';
     h += '</div>';
 
-    const foot = '<button type="button" class="btn sec2" data-rec-back="1">← Назад</button>' +
+    const foot = '<button type="button" class="btn sec2" data-rec-back="1">' + backText + '</button>' +
       '<span class="ftsp"></span>' +
       '<button type="button" class="btn sec2 ic" data-rec-cur-png="1" title="Скопировать PNG для мессенджера (Ctrl+V)">📋</button>' +
       '<button type="button" class="btn sec2" data-rec-cur-pdf="1" title="Скачать PDF">PDF</button>' +
@@ -1411,12 +1443,23 @@
 
   function renderInPrint(API) {
     if (isBuilderOpen()) return renderBuilder(API);
-    return renderList(API);
+    if (viewMode === 'list') return renderList(API);
+    return { body: '', foot: '' };
   }
 
   function bindInPrint(P, API) {
     const on = (sel, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener('click', (e) => fn(e.currentTarget, e)));
 
+    on('[data-rec-list-back]', () => {
+      if (returnTarget === 'svc') {
+        closeAll();
+        if (API.backToVisit) API.backToVisit();
+        else API.rerender();
+        return;
+      }
+      closeAll();
+      API.rerender();
+    });
     on('[data-rec-tab]', (el) => { activeCat = el.dataset.recTab; API.rerender(); });
     on('[data-rec-fav]', async (el) => {
       const id = el.dataset.recFav;
@@ -1433,7 +1476,8 @@
         void printTemplate(tpl, null, API);
         return;
       }
-      initBuilderFor(tpl, { fromVisit: false });
+      const fromSvcList = returnTarget === 'svc';
+      initBuilderFor(tpl, { fromVisit: fromSvcList, returnTo: 'list' });
       API.rerender();
     });
     on('[data-rec-print]', async (el) => {
@@ -1456,12 +1500,33 @@
     const builder = tpl?.builderId ? getCatalog().builders?.[tpl.builderId] : null;
     if (!tpl || !builder) return;
 
-    on('[data-rec-back]', () => { closeBuilder(); API.rerender(); });
+    on('[data-rec-back]', () => {
+      if (returnTarget === 'svc') {
+        closeAll();
+        if (API.backToVisit) API.backToVisit();
+        else API.rerender();
+        return;
+      }
+      closeBuilder();
+      viewMode = 'list';
+      returnTarget = null;
+      API.rerender();
+    });
     P.querySelector('[data-rec-switch]')?.addEventListener('change', (e) => {
       const next = getTemplate(e.target.value);
       if (!next) return;
-      if (!next.builderId) { closeBuilder(); void printTemplate(next, null, API); API.rerender(); return; }
-      initBuilderFor(next, { fromVisit: true });
+      if (!next.builderId) {
+        void printTemplate(next, null, API);
+        if (returnTarget === 'svc' && API.backToVisit) {
+          closeAll();
+          API.backToVisit();
+        } else {
+          openList({ returnTo: returnTarget === 'svc' ? 'svc' : null });
+          API.rerender();
+        }
+        return;
+      }
+      initBuilderFor(next, { fromVisit: true, returnTo: returnTarget });
       API.rerender();
     });
     on('[data-rec-prev]', () => { showFixedPreview = !showFixedPreview; API.rerender(); });
@@ -1723,7 +1788,7 @@
     });
   }
 
-  function leave() { closeBuilder(); }
+  function leave() { closeAll(); }
 
   globalThis.SQNSMZ_RECS = {
     css: CSS,
@@ -1732,6 +1797,10 @@
     templateTitle,
     refresh,
     setOnChange(fn) { onCatalogChange = typeof fn === 'function' ? fn : null; },
+    isActive,
+    visibleCount,
+    openList,
+    closeAll,
     isBuilderOpen,
     closeBuilder,
     openForScenario,
@@ -1771,7 +1840,7 @@
         serverCatalogAddress = '';
         currentVisitKey = '';
         visitRx = null;
-        closeBuilder();
+        closeAll();
         leaveSettings();
       },
       LOCAL_CLINIC_KEY,

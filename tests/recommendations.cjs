@@ -34,6 +34,8 @@ function makeSandbox(extra = {}) {
     btoa,
     setTimeout,
     clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
     Date,
     Math,
     JSON,
@@ -177,13 +179,18 @@ async function run() {
     assert.equal(head, '%PDF-1.4');
     assert.ok(tail.includes('%%EOF'));
 
-    // Switch active category to ther (hygiene_home is fixed in Терапия) and verify row buttons
+    // Switch active category to ther (hygiene_home is fixed in Терапия) and verify row buttons inside standalone list view
     ctx.SQNSMZ_PRINT = { getSet: () => ({ org: {}, logo: '' }), printHtml: async () => {} };
-    R.openForScenario('hygiene', {}, { toast: () => {} });
-    const html = R.renderInPrint({});
-    assert.ok(html.includes('data-rec-png="hygiene_home"'));
-    assert.ok(html.includes('data-rec-pdf="hygiene_home"'));
-    assert.ok(html.includes('data-rec-print="hygiene_home"'));
+    const printedRes = R.openForScenario('hygiene', {}, { toast: () => {} }, { returnTo: 'svc' });
+    assert.equal(printedRes.action, 'printed');
+    assert.equal(R.isActive(), false);
+    R.openList();
+    assert.equal(R.isActive(), true);
+    const view = R.renderInPrint({});
+    assert.ok(view.body.includes('data-rec-png="hygiene_home"'));
+    assert.ok(view.body.includes('data-rec-pdf="hygiene_home"'));
+    assert.ok(view.body.includes('data-rec-print="hygiene_home"'));
+    assert.ok(view.body.includes('data-rec-list-back="1"'));
   });
 
   await test('recommendations.js: allergy auto-adaptation and bidirectional visitRx sync', async () => {
@@ -258,14 +265,89 @@ async function run() {
     // Fixed template does NOT open constructor
     const toasts = [];
     ctx.SQNSMZ_PRINT = { getSet: () => ({ org: {}, logo: '' }), printHtml: async () => {} };
-    R.openForScenario('hygiene', {}, { toast: (m) => toasts.push(m) });
+    const rFixed = R.openForScenario('hygiene', {}, { toast: (m) => toasts.push(m) }, { returnTo: 'svc' });
+    assert.equal(rFixed.action, 'printed');
     assert.equal(R.isBuilderOpen(), false);
+    assert.equal(R.isActive(), false);
     assert.ok(toasts.some((m) => m.includes('Гигиена полости рта')));
 
-    // Editable template opens constructor
-    R.openForScenario('extraction', {}, { toast: () => {} });
+    // Editable template opens constructor with return-to-visit navigation
+    const rBuild = R.openForScenario('extraction', {}, { toast: () => {} }, { returnTo: 'svc' });
+    assert.equal(rBuild.action, 'builder');
     assert.equal(R.isBuilderOpen(), true);
     assert.equal(T.getActiveTplId(), 'post_extraction');
+  });
+
+  await test('print.js + recommendations.js: compact subsection entry and smart back navigation', async () => {
+    const ctx = makeSandbox();
+    loadScript(ctx, 'recommendations.js');
+    loadScript(ctx, 'print.js');
+    const R = ctx.SQNSMZ_RECS;
+    const PR = ctx.SQNSMZ_PRINT;
+
+    assert.equal(R.visibleCount(), 3);
+    // Print root shows compact entry and does NOT inline template rows
+    const rootView = PR.render({});
+    assert.ok(rootView.body.includes('data-pr="recs"'));
+    assert.ok(!rootView.body.includes('data-rec-print='));
+    assert.ok(!rootView.body.includes('data-rec-png='));
+
+    // Minimal DOM stub for bindInPrint
+    const makePanel = () => {
+      const handlers = new Map();
+      return {
+        querySelectorAll(sel) {
+          return [{
+            dataset: {},
+            addEventListener: (ev, fn) => handlers.set(sel + ':' + ev, fn),
+          }];
+        },
+        querySelector: () => null,
+        trigger(sel, ev = 'click') {
+          const fn = handlers.get(sel + ':' + ev);
+          if (fn) fn({ currentTarget: { dataset: {} }, stopPropagation() {} });
+        },
+      };
+    };
+
+    // Opened from Visit into builder -> Back calls backToVisit() and closes recommendations
+    let returnedToVisit = 0;
+    let rerendered = 0;
+    const apiSvc = {
+      toast: () => {},
+      rerender: () => { rerendered++; },
+      backToVisit: () => { returnedToVisit++; },
+    };
+    R.openForScenario('implant', {}, apiSvc, { returnTo: 'svc' });
+    const svcView = R.renderInPrint(apiSvc);
+    assert.ok(svcView.body.includes('← К визиту'));
+    assert.ok(svcView.foot.includes('← К визиту'));
+    const p1 = makePanel();
+    R.bindInPrint(p1, apiSvc);
+    p1.trigger('[data-rec-back]');
+    assert.equal(returnedToVisit, 1);
+    assert.equal(R.isActive(), false);
+
+    // Opened from Print list -> Builder back goes to list -> List back goes to Print root
+    R.openList();
+    assert.equal(R.isActive(), true);
+    const listView = PR.render({});
+    assert.ok(listView.body.includes('data-rec-list-back="1"'));
+    assert.ok(listView.body.includes('← Печать'));
+    R._test.initBuilderFor(R.getTemplate('post_implant'), { fromVisit: false, returnTo: 'list' });
+    const bView = R.renderInPrint(apiSvc);
+    assert.ok(bView.body.includes('← Назад'));
+    const p2 = makePanel();
+    R.bindInPrint(p2, apiSvc);
+    p2.trigger('[data-rec-back]');
+    assert.equal(R.isBuilderOpen(), false);
+    assert.equal(R.isActive(), true);
+    const p3 = makePanel();
+    R.bindInPrint(p3, apiSvc);
+    p3.trigger('[data-rec-list-back]');
+    assert.equal(R.isActive(), false);
+    assert.equal(returnedToVisit, 1);
+    assert.ok(rerendered >= 2);
   });
 
   await test('recommendations.js: clinic settings local edit, override flag, and reset', async () => {

@@ -1293,7 +1293,7 @@
       ? (globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2 ic" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨</button>' : '') +
         (globalThis.SQNSMZ_RECS && catOk('print') ? '<button class="btn sec2 ic" id="svcrec" title="Рекомендации пациенту по выполненной операции">📋</button>' : '') +
         (SS.done.length ? '<button class="btn sec2 ic" id="svcundo" title="Отменить добавление услуг">↶</button>' : '') +
-        '<span class="ftsp"></span><button class="btn sec2" id="svcadd"' + (SS._bad || SS.error ? ' disabled' : '') + '>＋ Ещё</button><button class="btn pri" id="svcdiary">📝 Заполнить дневник →</button>'
+        '<span class="ftsp"></span><button class="btn sec2" id="svcadd"' + (SS._bad || SS.error ? ' disabled' : '') + '>＋ Ещё</button><button class="btn pri" id="svcdiary" title="Заполнить дневник приёма">📝 Дневник →</button>'
       : '<span class="ftsp"></span>' + (hasItems() && !SS.busy ? '<button class="btn sec2" id="svcdiary" title="Заполнить дневник по услугам визита">📝 Дневник →</button>' : '') +
         '<button class="btn pri" id="svcadd"' + (SS._bad || SS.busy ? ' disabled' : '') + '>' + (SS.saving ? 'Сохраняю визит…' : SS.busy ? 'Добавляю…' : 'Добавить в визит') + '</button>';
     return { body: h, foot };

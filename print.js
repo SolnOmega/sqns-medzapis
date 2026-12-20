@@ -511,7 +511,7 @@
   let draftBase = '', draftRev = null, draftAddress = '', saving = false;
   function render(API) {
     const RECS = globalThis.SQNSMZ_RECS;
-    if (RECS?.isBuilderOpen?.()) return RECS.renderInPrint(API);
+    if (RECS?.isActive?.()) return RECS.renderInPrint(API);
     let h = '';
     // акт по открытому визиту — первым, если он есть
     const A = (() => { try { return actData(); } catch (e) { return null; } })();
@@ -520,8 +520,11 @@
     // зубная формула пациента
     const FMm = globalThis.SQNSMZ_FORMULA, hasF = !!(FMm && (() => { try { return FMm.current(API && API.page && API.page()); } catch (e) { return null; } })());
     if (hasF) h += '<div class="sec"><h2>Зубная формула</h2><div class="pr-doc"><span class="pr-t"><b>Зубная формула пациента</b><small>схема, таблица, описание' + ((FMm.diags() || []).length ? ', диагноз' : '') + '</small></span><button class="pr-btn" data-pr="formula"' + (BUSY ? ' disabled' : '') + '>🖨 Печать</button></div></div>';
-    // рекомендации пациенту (доступны и без открытого пациента)
-    if (RECS?.renderInPrint) h += RECS.renderInPrint(API);
+    // рекомендации пациенту — отдельный подраздел
+    if (RECS?.openList) {
+      const rc = RECS.visibleCount ? RECS.visibleCount() : 0;
+      h += '<div class="sec"><button class="pr-sp" data-pr="recs"><span class="pr-spt">📋 Рекомендации пациенту' + (rc ? ' <span class="pr-n">' + rc + '</span>' : '') + '</span><span class="pr-cv">›</span></button></div>';
+    }
     // планы лечения — под спойлером (их бывает много)
     const P = PLANV(), tab = P && P.sq ? P.sq.tabScope() : null;
     const plans = tab ? P.sq.visiblePlans(tab).filter((p) => p.id && !(globalThis.SQNSMZ_PREP && globalThis.SQNSMZ_PREP.isSys(p))).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) : [];
@@ -615,6 +618,7 @@
       }
       if (a === 'demo') { await printHtml(demoHtml(DRAFT)); return; }
       if (a === 'plans') { PLOPEN = !PLOPEN; rr(); return; }
+      if (a === 'recs') { globalThis.SQNSMZ_RECS?.openList?.(); rr(); return; }
       if (a === 'demoact') { await printHtml(demoActHtml(DRAFT)); return; }
       if (a === 'formula') { if (BUSY) return; BUSY = true; rr(); try { await printFormula(API); } finally { BUSY = false; rr(); } return; }
       if (a === 'act') { if (BUSY) return; BUSY = true; rr(); try { await printAct(API); } finally { BUSY = false; rr(); } return; }

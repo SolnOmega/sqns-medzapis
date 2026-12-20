@@ -256,6 +256,7 @@
     if (section !== 'server') return '<div class="dp-h">Общие настройки' + statusHtml() + '</div>' +
       '<button class="dp-add dp-general" type="button" data-general-server>Сервер</button>' +
       (globalThis.SQNSMZ_PRINT ? '<button class="dp-add dp-general" type="button" data-general-print>Печать</button>' : '') +
+      (globalThis.SQNSMZ_RECS ? '<button class="dp-add dp-general" type="button" data-general-recs>Рекомендации</button>' : '') +
       '<div class="dp-b"><button class="dp-no" type="button" data-general-back>Назад</button></div>';
     return '<div class="dp-h">Сервер' + statusHtml() + '</div>' +
       '<form class="dp-f dp-server" data-server-form>' +

@@ -510,6 +510,8 @@
   let BUSY = false, DRAFT = null, PLOPEN = false;
   let draftBase = '', draftRev = null, draftAddress = '', saving = false;
   function render(API) {
+    const RECS = globalThis.SQNSMZ_RECS;
+    if (RECS?.isBuilderOpen?.()) return RECS.renderInPrint(API);
     let h = '';
     // акт по открытому визиту — первым, если он есть
     const A = (() => { try { return actData(); } catch (e) { return null; } })();
@@ -518,6 +520,8 @@
     // зубная формула пациента
     const FMm = globalThis.SQNSMZ_FORMULA, hasF = !!(FMm && (() => { try { return FMm.current(API && API.page && API.page()); } catch (e) { return null; } })());
     if (hasF) h += '<div class="sec"><h2>Зубная формула</h2><div class="pr-doc"><span class="pr-t"><b>Зубная формула пациента</b><small>схема, таблица, описание' + ((FMm.diags() || []).length ? ', диагноз' : '') + '</small></span><button class="pr-btn" data-pr="formula"' + (BUSY ? ' disabled' : '') + '>🖨 Печать</button></div></div>';
+    // рекомендации пациенту (доступны и без открытого пациента)
+    if (RECS?.renderInPrint) h += RECS.renderInPrint(API);
     // планы лечения — под спойлером (их бывает много)
     const P = PLANV(), tab = P && P.sq ? P.sq.tabScope() : null;
     const plans = tab ? P.sq.visiblePlans(tab).filter((p) => p.id && !(globalThis.SQNSMZ_PREP && globalThis.SQNSMZ_PREP.isSys(p))).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) : [];
@@ -584,6 +588,7 @@
     });
   }
   function bind(P, API) {
+    globalThis.SQNSMZ_RECS?.bindInPrint?.(P, API);
     bindPrintMenus(P);
     const on = (sel, ev, fn) => P.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     const rr = () => API.rerender();
@@ -716,7 +721,7 @@
         { name: 'Коронка из диоксида циркония', teeth: ['26'], qty: 1, price: 32000, full: 32000, sum: 30400, disc: 5, prov: 0 }] }] };
     return h;
   }
-  function leave() { DRAFT = null; }
+  function leave() { DRAFT = null; globalThis.SQNSMZ_RECS?.leave?.(); }
 
-  globalThis.SQNSMZ_PRINT = { getSet, css: CSS, planPrintButtons, bindPrintMenus, render, renderSettings, openSettings, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
+  globalThis.SQNSMZ_PRINT = { getSet, headerHtml, printHtml, css: CSS, planPrintButtons, bindPrintMenus, render, renderSettings, openSettings, bind, leave, printPlan, printAct, printFormula, _test: { formulaHtml, planFormulaHtml, planData, planHtml, demoHtml, actData, actHtml, demoActHtml, words, getSet, putSet, signer, stripCode, LSK } };
 })();

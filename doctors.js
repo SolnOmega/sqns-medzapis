@@ -432,6 +432,7 @@
       P.querySelector('[data-address]')?.focus();
     });
     on('[data-general-print]', () => API.openPrintSettings());
+    on('[data-general-recs]', () => API.openRecSettings?.());
     on('[data-general-back]', () => {
       POP.edit = null;
       API.refresh();

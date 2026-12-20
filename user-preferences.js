@@ -11,7 +11,9 @@
   const SERVER_KEY = 'sqnsmz.serverAddresses';
   const LOCAL_PREFIX = 'sqnsmz.userPrefs.local.v1.';
   const LOCAL_TPL_PREFIX = 'sqnsmz.userPrefs.tpl.v1.';
+  const LOCAL_REC_PREFIX = 'sqnsmz.userPrefs.rec.v1.';
   const TEMPLATE_FEATURE_KEYS = ['ther', 'surg', 'ortho'];
+  const REC_CATEGORIES = [['ther', 'Терапия'], ['surg', 'Хирургия'], ['ortho', 'Ортопедия']];
   const EMP_RE = /^[0-9]{1,14}$/;
   const INSTANCE_RE = /^[a-f0-9]{32}$/;
 
@@ -21,6 +23,11 @@
     startupMode: 'last',
     startupCalendarIds: [],
     lastCalendarIds: [],
+  };
+  const DEFAULT_REC = {
+    enabledCategories: { ther: true, surg: true, ortho: true },
+    favorites: [],
+    templateDefaults: {},
   };
   const STYLE_LABELS = {
     business: 'Деловой',
@@ -44,6 +51,7 @@
   const SECTION_LABELS = {
     script_profile: 'Профиль и панель',
     visit_templates: 'Шаблоны',
+    recommendations: 'Рекомендации',
     calendar: 'Календарь',
     assistant: 'Ассистент',
   };
@@ -59,6 +67,31 @@
       }
     }
     return out;
+  };
+  const normalizeRecCategories = (raw) => {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const out = {};
+    for (const [k] of REC_CATEGORIES) out[k] = src[k] !== false;
+    return out;
+  };
+  const normalizeRecFavorites = (raw) => {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set(), out = [];
+    for (const item of raw) {
+      if (typeof item !== 'string' || !item || item.length > 64 || seen.has(item)) continue;
+      seen.add(item);
+      out.push(item);
+      if (out.length >= 64) break;
+    }
+    return out;
+  };
+  const normalizeRecPrefs = (raw) => {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    return {
+      enabledCategories: normalizeRecCategories(src.enabledCategories),
+      favorites: normalizeRecFavorites(src.favorites),
+      templateDefaults: normalizeTplMap(src.templateDefaults),
+    };
   };
   const cleanIds = (arr) => {
     if (!Array.isArray(arr)) return [];
@@ -114,6 +147,24 @@
       if (Object.keys(next).length) localStorage.setItem(localTplKey(eid), JSON.stringify(next));
       else localStorage.removeItem(localTplKey(eid));
     } catch {}
+    return next;
+  }
+  function localRecKey(eid) { return LOCAL_REC_PREFIX + eid; }
+  function readLocalRec(eid) {
+    if (!eid) return clone(DEFAULT_REC);
+    try { return normalizeRecPrefs(JSON.parse(localStorage.getItem(localRecKey(eid)) || 'null')); }
+    catch { return clone(DEFAULT_REC); }
+  }
+  function writeLocalRec(eid, raw, replace = false) {
+    if (!eid) return clone(DEFAULT_REC);
+    const base = replace ? clone(DEFAULT_REC) : readLocalRec(eid);
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const next = normalizeRecPrefs({
+      enabledCategories: 'enabledCategories' in src ? src.enabledCategories : base.enabledCategories,
+      favorites: 'favorites' in src ? src.favorites : base.favorites,
+      templateDefaults: 'templateDefaults' in src ? src.templateDefaults : base.templateDefaults,
+    });
+    try { localStorage.setItem(localRecKey(eid), JSON.stringify(next)); } catch {}
     return next;
   }
 
@@ -220,6 +271,7 @@
       state.error = '';
       if (state.sections.calendar?.effective) writeLocalCal(eid, state.sections.calendar.effective, true);
       if (state.sections.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
+      if (state.sections.recommendations?.effective) writeLocalRec(eid, state.sections.recommendations.effective, true);
       return;
     }
     if (res.ok && !res.linked) {
@@ -280,6 +332,7 @@
   function sectionVisible(sec) {
     if (sec === 'profile' || sec === 'script_profile' || sec === 'templates' || sec === 'visit_templates' || sec === 'session') return true;
     if (sec === 'calendar') return state.linked ? !!state.sections?.calendar : true;
+    if (sec === 'recommendations') return state.linked ? !!state.sections?.recommendations : true;
     if (sec === 'assistant') return !!(state.linked && state.sections?.assistant);
     return false;
   }
@@ -304,6 +357,56 @@
     if (!scnId || typeof scnId !== 'string') return null;
     const all = templateDefaults(eid);
     return all[scnId] ? clone(all[scnId]) : null;
+  }
+
+  function recPrefs(eid = activeEid) {
+    const id = eid != null && EMP_RE.test(String(eid)) ? String(eid) : activeEid;
+    if (id && id === activeEid && state.linked && state.sections?.recommendations?.effective) {
+      return normalizeRecPrefs(state.sections.recommendations.effective);
+    }
+    return readLocalRec(id);
+  }
+
+  async function saveRecCategories(enabledCategories) {
+    const normalized = normalizeRecCategories(enabledCategories);
+    if (activeEid) writeLocalRec(activeEid, { enabledCategories: normalized });
+    return saveSection('recommendations', { enabledCategories: normalized });
+  }
+
+  async function toggleRecFavorite(templateId) {
+    if (!templateId || typeof templateId !== 'string') return { ok: false, code: 'invalid', error: 'Не указан шаблон.' };
+    const current = recPrefs(activeEid);
+    const set = new Set(current.favorites);
+    if (set.has(templateId)) set.delete(templateId);
+    else set.add(templateId);
+    const favorites = normalizeRecFavorites([...set]);
+    if (activeEid) writeLocalRec(activeEid, { favorites });
+    return saveSection('recommendations', { favorites });
+  }
+
+  async function saveRecTemplateDefaults(templateId, stateObj) {
+    if (!templateId || typeof templateId !== 'string') return { ok: false, code: 'invalid', error: 'Не указан шаблон.' };
+    const next = clone(recPrefs(activeEid).templateDefaults);
+    if (stateObj && typeof stateObj === 'object' && !Array.isArray(stateObj) && Object.keys(stateObj).length) {
+      next[templateId] = clone(stateObj);
+    } else {
+      delete next[templateId];
+    }
+    if (activeEid) writeLocalRec(activeEid, { templateDefaults: next });
+    return saveSection('recommendations', { templateDefaults: next });
+  }
+
+  async function resetRecTemplateDefaults(templateId) {
+    if (!templateId || typeof templateId !== 'string') return { ok: false, code: 'invalid', error: 'Не указан шаблон.' };
+    const next = clone(recPrefs(activeEid).templateDefaults);
+    delete next[templateId];
+    if (activeEid) writeLocalRec(activeEid, { templateDefaults: next });
+    return saveSection('recommendations', { templateDefaults: next });
+  }
+
+  async function resetAllRecPrefs() {
+    if (activeEid) writeLocalRec(activeEid, DEFAULT_REC, true);
+    return resetSection('recommendations');
   }
 
   async function saveTemplateDefaults(scnId, overrideObj) {
@@ -362,8 +465,11 @@
     if (section === 'visit_templates' && eid && values && 'defaults' in values) {
       writeLocalTpl(eid, values.defaults || {});
     }
+    if (section === 'recommendations' && eid && values && typeof values === 'object') {
+      writeLocalRec(eid, values);
+    }
     if (!state.linked || !state.sections?.[section]) {
-      if (section === 'calendar' || section === 'script_profile' || section === 'visit_templates') {
+      if (section === 'calendar' || section === 'script_profile' || section === 'visit_templates' || (section === 'recommendations' && !state.linked)) {
         if (!opts.quiet) notify();
         return { ok: true, localOnly: true };
       }
@@ -379,6 +485,7 @@
       state.error = '';
       if (section === 'calendar' && state.sections?.calendar?.effective) writeLocalCal(eid, state.sections.calendar.effective, true);
       if (section === 'visit_templates' && state.sections?.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
+      if (section === 'recommendations' && state.sections?.recommendations?.effective) writeLocalRec(eid, state.sections.recommendations.effective, true);
       if (!opts.quiet) notify({ source: state.mode });
       return res;
     }
@@ -388,6 +495,7 @@
       state.conflicts = res.conflicts && typeof res.conflicts === 'object' ? clone(res.conflicts) : {};
       if (section === 'calendar' && state.sections?.calendar?.effective) writeLocalCal(eid, state.sections.calendar.effective, true);
       if (section === 'visit_templates' && state.sections?.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
+      if (section === 'recommendations' && state.sections?.recommendations?.effective) writeLocalRec(eid, state.sections.recommendations.effective, true);
       clearDraft();
       notify({ source: 'conflict' });
       return res;
@@ -414,8 +522,9 @@
     const eid = activeEid, seq = syncSeq;
     if (section === 'calendar' && eid) writeLocalCal(eid, DEFAULT_CAL, true);
     if (section === 'visit_templates' && eid) writeLocalTpl(eid, {});
+    if (section === 'recommendations' && eid) writeLocalRec(eid, DEFAULT_REC, true);
     if (!state.linked || !state.sections?.[section]) {
-      if (section === 'calendar' || section === 'script_profile' || section === 'visit_templates') {
+      if (section === 'calendar' || section === 'script_profile' || section === 'visit_templates' || (section === 'recommendations' && !state.linked)) {
         notify();
         return { ok: true, localOnly: true };
       }
@@ -430,6 +539,7 @@
       state.conflicts = res.conflicts && typeof res.conflicts === 'object' ? clone(res.conflicts) : {};
       if (section === 'calendar' && state.sections?.calendar?.effective) writeLocalCal(eid, state.sections.calendar.effective, true);
       if (section === 'visit_templates' && state.sections?.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
+      if (section === 'recommendations' && state.sections?.recommendations?.effective) writeLocalRec(eid, state.sections.recommendations.effective, true);
       notify({ source: state.mode });
       return res;
     }
@@ -438,6 +548,7 @@
       state.pendingSections = Array.isArray(res.pendingSections) ? [...res.pendingSections] : [];
       state.conflicts = res.conflicts && typeof res.conflicts === 'object' ? clone(res.conflicts) : {};
       if (section === 'visit_templates' && state.sections?.visit_templates?.effective) writeLocalTpl(eid, state.sections.visit_templates.effective.defaults);
+      if (section === 'recommendations' && state.sections?.recommendations?.effective) writeLocalRec(eid, state.sections.recommendations.effective, true);
       clearDraft();
       notify({ source: 'conflict' });
     }
@@ -506,6 +617,11 @@
       values = { features };
     } else if (section === 'calendar') {
       values = clone(calendarPrefs(activeEid));
+    } else if (section === 'recommendations') {
+      const rp = recPrefs(activeEid);
+      values = {
+        enabledCategories: clone(rp.enabledCategories),
+      };
     } else if (section === 'assistant') {
       const sec = state.sections?.assistant;
       values = {
@@ -574,6 +690,13 @@
     const cal = calendarPrefs(activeEid);
     return (NW_LABELS[cal.nonWorkingOverlay] || 'Яркая') + ' · ' + (STARTUP_LABELS[cal.startupMode] || 'Последние');
   }
+  function summaryRecommendations() {
+    const rp = recPrefs(activeEid);
+    const names = REC_CATEGORIES.filter(([k]) => rp.enabledCategories[k] !== false).map(([, t]) => t);
+    const base = names.length ? names.join(', ') : 'Все разделы скрыты';
+    const defCount = Object.keys(rp.templateDefaults || {}).length;
+    return defCount ? base + ' · настроено: ' + defCount : base;
+  }
   function summaryAssistant() {
     const sec = state.sections?.assistant;
     const style = sec?.values?.style;
@@ -610,11 +733,31 @@
         modeNoteHtml() + conflictHtml() +
         '<button type="button" class="dp-pref-card" data-pref-sec="profile"><span class="dp-pref-meta"><b>Профиль и панель</b><span>' + esc(summaryProfile(doc, helpers)) + '</span></span><span class="dp-pref-arr">›</span></button>' +
         '<button type="button" class="dp-pref-card" data-pref-sec="templates"><span class="dp-pref-meta"><b>Шаблоны</b><span>' + esc(summaryTemplates(doc, helpers)) + '</span></span><span class="dp-pref-arr">›</span></button>' +
+        (sectionVisible('recommendations') ? '<button type="button" class="dp-pref-card" data-pref-sec="recommendations"><span class="dp-pref-meta"><b>Рекомендации</b><span>' + esc(summaryRecommendations()) + '</span></span><span class="dp-pref-arr">›</span></button>' : '') +
         (sectionVisible('calendar') ? '<button type="button" class="dp-pref-card" data-pref-sec="calendar"><span class="dp-pref-meta"><b>Календарь</b><span>' + esc(summaryCalendar()) + '</span></span><span class="dp-pref-arr">›</span></button>' : '') +
         (sectionVisible('assistant') ? '<button type="button" class="dp-pref-card" data-pref-sec="assistant"><span class="dp-pref-meta"><b>Ассистент</b><span>' + esc(summaryAssistant()) + '</span></span><span class="dp-pref-arr">›</span></button>' : '') +
         '<button type="button" class="dp-pref-card" data-pref-sec="session"><span class="dp-pref-meta"><b>Вход в SQNS</b><span>Только этот браузер</span></span><span class="dp-pref-arr">›</span></button>' +
         '<div class="dp-b"><button type="button" class="dp-no" data-pref-close>← Назад</button><span class="sp"></span>' +
         (hasServerConfigured() ? '<button type="button" class="dp-re" data-pref-sync>↻ Сверить</button>' : '') + '</div>';
+    }
+
+    if (section === 'recommendations' && sectionVisible('recommendations')) {
+      const v = ensureDraft('recommendations', doc, helpers);
+      const rp = recPrefs(activeEid);
+      const defIds = Object.keys(rp.templateDefaults || {});
+      const titleOf = (id) => globalThis.SQNSMZ_RECS?.templateTitle?.(id) || id;
+      return '<div class="dp-h">Рекомендации' + badge + '</div>' +
+        modeNoteHtml() + conflictHtml() +
+        '<div class="dp-f">' +
+        '<div class="dp-l" style="margin-top:0">Видимые разделы</div>' +
+        '<div class="dp-fe">' + REC_CATEGORIES.map(([k, t]) => '<label><input type="checkbox" data-rec-cat="' + k + '"' + (v.enabledCategories[k] !== false ? ' checked' : '') + '>' + esc(t) + '</label>').join('') + '</div>' +
+        '<div class="dp-hint" style="margin:6px 0 0">Эти настройки и избранные шаблоны общие для скрипта и приложения ОМЕГА.</div>' +
+        '<div class="dp-tpl-box"><div class="dp-l" style="margin-top:0">Личные умолчания шаблонов</div>' +
+        (defIds.length
+          ? defIds.map((id) => '<div style="display:flex;align-items:center;gap:6px;margin:4px 0;font-size:12px"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(titleOf(id)) + '</span><button type="button" class="dp-no" style="padding:3px 8px;font-size:11px" data-rec-rst-tpl="' + esc(id) + '">Сбросить</button></div>').join('')
+          : '<div class="dp-hint" style="margin:2px 0 0">Пока нет сохранённых личных умолчаний.</div>') +
+        '</div>' +
+        '<div class="dp-b" style="margin-top:10px;padding-top:8px;border-top:1px solid #e2e8f0"><button type="button" class="dp-reset" data-pref-reset="recommendations">Сбросить всё</button><span class="sp"></span><button type="button" class="dp-no" data-pref-back>Назад</button><button type="button" class="dp-ok" data-pref-save="recommendations">Сохранить</button></div></div>';
     }
 
     if (section === 'profile') {
@@ -871,6 +1014,50 @@
       });
     }
 
+    if (section === 'recommendations' && sectionVisible('recommendations')) {
+      const v = ensureDraft('recommendations', doc, helpers);
+      P.querySelectorAll('[data-rec-cat]').forEach((cb) => cb.addEventListener('change', () => {
+        v.enabledCategories[cb.dataset.recCat] = cb.checked;
+      }));
+      on('[data-rec-rst-tpl]', async (btn) => {
+        const id = btn.dataset.recRstTpl;
+        btn.disabled = true;
+        const r = await resetRecTemplateDefaults(id);
+        btn.disabled = false;
+        if (r?.ok) {
+          helpers.toast(r.pending ? 'Сброс поставлен в очередь' : r.localOnly ? 'Умолчания шаблона сброшены на этом ПК' : 'Умолчания шаблона сброшены', 'ok');
+          helpers.refresh();
+        } else {
+          helpers.toast(r?.error || 'Не удалось сбросить умолчания', 'bad');
+          if (r?.code === 'conflict') helpers.refresh();
+        }
+      });
+      on('[data-pref-save="recommendations"]', async (btn) => {
+        btn.disabled = true;
+        const r = await saveRecCategories(v.enabledCategories);
+        btn.disabled = false;
+        if (r?.ok) {
+          clearDraft();
+          helpers.toast(r.pending ? 'Сохранено локально — отправится при связи' : r.localOnly ? 'Сохранено на этом ПК' : 'Настройки рекомендаций сохранены', 'ok');
+          helpers.navigate('');
+        } else {
+          helpers.toast(r?.error || 'Не удалось сохранить настройки рекомендаций', 'bad');
+          if (r?.code === 'conflict') helpers.refresh();
+        }
+      });
+      on('[data-pref-reset="recommendations"]', async () => {
+        if (typeof window.confirm === 'function' && !window.confirm('Сбросить все личные настройки рекомендаций (разделы, избранное, умолчания)?')) return;
+        const r = await resetAllRecPrefs();
+        if (r?.ok) {
+          clearDraft();
+          helpers.toast(r.pending ? 'Сброс поставлен в очередь' : r.localOnly ? 'Настройки рекомендаций сброшены на этом ПК' : 'Настройки рекомендаций сброшены', 'ok');
+          helpers.navigate('');
+        } else {
+          helpers.toast(r?.error || 'Не удалось сбросить', 'bad');
+        }
+      });
+    }
+
     if (section === 'assistant' && sectionVisible('assistant')) {
       const v = ensureDraft('assistant', doc, helpers);
       P.querySelector('[data-pref-voice]')?.addEventListener('change', (e) => { v.voiceEngine = e.target.value; });
@@ -937,6 +1124,12 @@
     saveTemplateDefaults,
     resetTemplateDefaults,
     resetAllTemplateDefaults,
+    recPrefs,
+    saveRecCategories,
+    toggleRecFavorite,
+    saveRecTemplateDefaults,
+    resetRecTemplateDefaults,
+    resetAllRecPrefs,
     rememberLastCalendars,
     saveSection,
     resetSection,
@@ -954,6 +1147,13 @@
       saveTemplateDefaults,
       resetTemplateDefaults,
       resetAllTemplateDefaults,
+      recPrefs,
+      saveRecCategories,
+      toggleRecFavorite,
+      saveRecTemplateDefaults,
+      resetRecTemplateDefaults,
+      resetAllRecPrefs,
+      localRecKey,
       sectionVisible,
       setDoctor,
       refresh,

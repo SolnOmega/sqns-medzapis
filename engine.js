@@ -222,6 +222,7 @@
     // формула «Первичного приёма» для медзаписи и печати: перечитать, если на вкладке нет несохранённой правки
     if (PRIMV() && PRIMV().sync) { try { PRIMV().sync(); } catch (e) { /* */ } }
     PAGE = readPage();
+    globalThis.SQNSMZ_RECS?.setVisitContext?.(PAGE?.clientID, findWid());
     const services = (PAGE.services || getServices()).map((x) => Object.assign({}, x));
     const blocks = [newBlock('base', [], 'fixed')];
     // блоки-переключатели (switchable): всегда строкой после «Общих данных», по умолчанию выключены
@@ -795,7 +796,7 @@
     document.body.appendChild(host);
     root = host.attachShadow({ mode: 'open' });
     globalThis.SQNSMZ_GENERAL?.track(root);
-    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + (globalThis.SQNSMZ_GENERAL?.css || '') + (globalThis.SQNSMZ_PREFS?.css || '') + '</style>' +
+    root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_RECS || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + (globalThis.SQNSMZ_GENERAL?.css || '') + (globalThis.SQNSMZ_PREFS?.css || '') + '</style>' +
       '<div class="strip" id="strip"></div><div class="alrpin" id="alrpin"></div><div class="dock" id="dock" data-layout="side"><button class="di dock-launch" type="button" aria-expanded="false" aria-controls="dock-items"><span class="ic" aria-hidden="true">☰</span><span>Помощник</span></button><div class="dock-items" id="dock-items"></div></div><div class="dpop" id="dpop"></div>' +
       '<div class="wrap" id="wrap"><div class="shade" id="shade"></div><div class="panel" id="panel"></div></div>' +
       '<div class="toast" id="toast"></div><div class="lock" id="lock"></div>';
@@ -821,7 +822,7 @@
     if ((v === 'prim' || v === 'fview') && PRIMV()) { VIEW = v; if (PRIMV().fresh()) PRIMV().reload(SVC_API); }
     else if (v === 'plan' && PLANV()) VIEW = 'plan';
     else if (v === 'ticket') VIEW = v;
-    else if (v === 'print' && PRINTV()) VIEW = 'print';
+    else if (v === 'print' && PRINTV()) { VIEW = 'print'; globalThis.SQNSMZ_RECS?.refresh?.(); }
     else if (v === 'prep' && PREPV()) VIEW = 'prep';
     else if (v === 'pat' && PATV()) VIEW = 'pat';
     else if (SVCV()) VIEW = v === 'svc' || v === 'diary' ? v : (S.services.length ? 'diary' : 'svc');
@@ -832,11 +833,19 @@
     isOpen = false;
     if (VIEW === 'ticket') globalThis.SQNSMZ_TICKET.leave();
     if (VIEW === 'printSettings') PRINTV()?.leave();
+    if (VIEW === 'recSettings') globalThis.SQNSMZ_RECS?.leaveSettings?.();
+    if (VIEW === 'print') globalThis.SQNSMZ_RECS?.closeBuilder?.();
   }
   function openPrintSettings() {
     togglePop(false);
     VIEW = 'printSettings';
     PRINTV().openSettings(SVC_API);
+    showPanel();
+  }
+  function openRecSettings() {
+    togglePop(false);
+    VIEW = 'recSettings';
+    globalThis.SQNSMZ_RECS?.openSettings?.(SVC_API);
     showPanel();
   }
   function backToGeneralSettings() {
@@ -993,7 +1002,7 @@
     if (k === 'print') { if (DOCS() && !DOCS().allowed('print')) return; if (!PRINTV()) { toast('Модуль печати не загружен', 'warn'); return; }
       if (isOpen && VIEW === 'print') closePanel(); else openPanel('print'); }
   }
-  const NEED_PAT = ['svc', 'diary', 'plan', 'prim', 'fview', 'prep', 'print', 'photo'];
+  const NEED_PAT = ['svc', 'diary', 'plan', 'prim', 'fview', 'prep', 'photo'];
   const PATV = () => globalThis.SQNSMZ_PATIENTS || null;
   // после выбора пациента: открыть нужную вкладку карточки и выполнить нажатую кнопку
   async function afterPatient(k) {
@@ -1132,6 +1141,12 @@
   SVC_API.redock = () => renderDock();
   SVC_API.after = (k) => { afterPatient(k); };
   SVC_API.openPrep = () => { if (PREPV()) { VIEW = 'prep'; render(); } };
+  SVC_API.openRecommendations = (scnId, params) => {
+    VIEW = 'print';
+    globalThis.SQNSMZ_RECS?.refresh?.();
+    globalThis.SQNSMZ_RECS?.openForScenario?.(scnId, params, SVC_API);
+    render();
+  };
   // аллергии и инфекции из «Анамнеза» карточки (formula.js): значок на странице и строка вверху всех вкладок панели
   let ALR = { txt: '' };
   function alertsNow() { try { const P = PRIMV(); return P && P.alerts ? P.alerts() : null; } catch (e) { return null; } }
@@ -1175,14 +1190,16 @@
     if (ticket && globalThis.SQNSMZ_TICKET.isMounted(P)) return;
     const prevScroll = P.querySelector('.body') ? P.querySelector('.body').scrollTop : 0;
     const settings = VIEW === 'printSettings';
-    const v = ticket ? {body:'',foot:''} : settings ? PRINTV().renderSettings() : PRINTV().render(SVC_API);
-    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : '🖨️') + '</div><h1>' +
-      (ticket ? 'Талоны<small>следующий визит' : settings ? 'Настройки печати<small>общие настройки' : 'Печать<small>документы пациента') +
+    const recSettings = VIEW === 'recSettings';
+    const v = ticket ? {body:'',foot:''} : recSettings ? globalThis.SQNSMZ_RECS.renderSettings() : settings ? PRINTV().renderSettings() : PRINTV().render(SVC_API);
+    P.innerHTML = '<div class="hd"><div style="font-size:26px">' + (ticket ? '🎫' : recSettings ? '📋' : '🖨️') + '</div><h1>' +
+      (ticket ? 'Талоны<small>следующий визит' : recSettings ? 'Настройки рекомендаций<small>общие настройки' : settings ? 'Настройки печати<small>общие настройки' : 'Печать<small>документы и рекомендации') +
       ' · v' + ENGINE_VERSION + serverStatus() + '</small></h1>' +
-      '<button class="x" id="close">×</button></div><div class="body">' + (settings ? '' : alertBar()) + v.body + '</div>' +
+      '<button class="x" id="close">×</button></div><div class="body">' + (settings || recSettings ? '' : alertBar()) + v.body + '</div>' +
       (v.foot || ticket ? '<div class="ft">' + v.foot + '</div>' : '');
     P.querySelector('#close').onclick = closePanel;
     if (ticket) globalThis.SQNSMZ_TICKET.mount(P);
+    else if (recSettings) globalThis.SQNSMZ_RECS.bindSettings(P, {...SVC_API,back:backToGeneralSettings});
     else PRINTV().bind(P, settings ? {...SVC_API,back:backToGeneralSettings} : SVC_API);
     const body = P.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }
@@ -2622,7 +2639,7 @@
   }
   function render() {
     const P = root.getElementById('panel');
-    if (VIEW === 'printSettings') { renderPrint(P); return; }
+    if (VIEW === 'printSettings' || VIEW === 'recSettings') { renderPrint(P); return; }
     const ctx = getCtx();
     if (VIEW === 'pat' && PATV()) { if (PLANV()) PLANV().leave(); if (PRINTV()) PRINTV().leave(); if (PRIMV()) PRIMV().leave(); renderPat(P); return; }
     planTabBack();
@@ -2782,12 +2799,13 @@
     if (q('insert')) q('insert').onclick = doInsert;
     if (q('undo')) q('undo').onclick = doUndo;
     if (q('dur')) q('dur').onchange = (e) => { S.duration = Math.max(5, +e.target.value || DEFAULT_DURATION); render(); };
+    const syncDiaryRx = (key, b) => { if (['rxAbx', 'abx', 'rxPain', 'rinse'].includes(key)) globalThis.SQNSMZ_RECS?.syncFromDiary?.(b.params); };
     on('[data-p]', 'change', (e) => { const { b, key } = findBlock(e.target.dataset.p); const pr = tplById(b.tpl).params.find((x) => x.key === key);
-      b.params[key] = pr.type === 'number' ? (+e.target.value || pr.default) : e.target.value; delete b.auto[key]; b.touched[key] = 1; const tp = tplById(b.tpl); if (tp.onParam) tp.onParam(b, key); render(); });
-    on('[data-seg]', 'click', (e) => { const { b, key } = findBlock(e.currentTarget.dataset.seg); b.params[key] = e.currentTarget.dataset.v; delete b.auto[key]; b.touched[key] = 1; const tp = tplById(b.tpl); if (tp.onParam) tp.onParam(b, key); render(); });
+      b.params[key] = pr.type === 'number' ? (+e.target.value || pr.default) : e.target.value; delete b.auto[key]; b.touched[key] = 1; const tp = tplById(b.tpl); if (tp.onParam) tp.onParam(b, key); syncDiaryRx(key, b); render(); });
+    on('[data-seg]', 'click', (e) => { const { b, key } = findBlock(e.currentTarget.dataset.seg); b.params[key] = e.currentTarget.dataset.v; delete b.auto[key]; b.touched[key] = 1; const tp = tplById(b.tpl); if (tp.onParam) tp.onParam(b, key); syncDiaryRx(key, b); render(); });
     on('[data-chip]', 'click', (e) => { const { b, key } = findBlock(e.currentTarget.dataset.chip); const v = e.currentTarget.dataset.v; const a = b.params[key] || []; b.touched[key] = 1;
       b.params[key] = a.includes(v) ? a.filter((x) => x !== v) : a.concat(v); delete b.auto[key]; const tp = tplById(b.tpl); if (tp.onParam) tp.onParam(b, key); render(); });
-    on('[data-tg]', 'click', (e) => { const { b, key } = findBlock(e.currentTarget.dataset.tg); b.params[key] = !b.params[key]; delete b.auto[key]; b.touched[key] = 1; const tp = tplById(b.tpl); if (tp.onParam) tp.onParam(b, key); render(); });
+    on('[data-tg]', 'click', (e) => { const { b, key } = findBlock(e.currentTarget.dataset.tg); b.params[key] = !b.params[key]; delete b.auto[key]; b.touched[key] = 1; const tp = tplById(b.tpl); if (tp.onParam) tp.onParam(b, key); syncDiaryRx(key, b); render(); });
     on('[data-ts]', 'click', (e) => { const { b, key } = findBlock(e.currentTarget.dataset.ts); const t = e.currentTarget.dataset.t; const a = (b.params[key] || []).map(String);
       b.params[key] = a.includes(t) ? a.filter((x) => x !== t) : a.concat(t).sort(); delete b.auto[key]; b.touched[key] = 1; const tp = tplById(b.tpl); if (tp.onParam) tp.onParam(b, key); render(); });
     on('[data-tso]', 'click', (e) => { const { b, key } = findBlock(e.currentTarget.dataset.tso); b.tsOpen = b.tsOpen || {}; b.tsOpen[key] = !b.tsOpen[key]; render(); });
@@ -2918,7 +2936,11 @@
       if (!document.body) return;
       if (host && !document.body.contains(host)) { host = null; }   // страницу перерисовали — монтируем заново
       if (!host) { mount(); console.log('[Медзапись] кнопка добавлена'); }
-      if (!booted && DOCS()) { booted = true; DOCS().boot({ toast: (m, l) => toast(m, l), refresh: () => { renderDock(); renderPopIfOpen(); }, lock: lockTab, openPrintSettings }); }
+      if (!booted && DOCS()) {
+        booted = true;
+        DOCS().boot({ toast: (m, l) => toast(m, l), refresh: () => { renderDock(); renderPopIfOpen(); }, lock: lockTab, openPrintSettings, openRecSettings });
+        globalThis.SQNSMZ_RECS?.setOnChange?.(() => { if (isOpen && (VIEW === 'print' || VIEW === 'recSettings')) render(); });
+      }
       phInit();
       globalThis.SQNSMZ_TICKET?.init(() => openPanel('ticket'), closePanel);
       schedInit();

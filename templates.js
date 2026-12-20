@@ -208,6 +208,18 @@
   const alHas = (k) => { const a = ALR(); return !!(a && a.keys.includes(k)); };
   // назначения после операций: при аллергии на пенициллины — Цифран, при непереносимости НПВС обезболивающее не назначается
   function rxAllergy(b) {
+    const RECS = globalThis.SQNSMZ_RECS;
+    const vrx = RECS?.getVisitRx?.();
+    if (vrx && vrx.source === 'recs' && !b._recApplied) {
+      const mapped = RECS.mapVisitRxToDiaryParams?.(vrx);
+      if (mapped) {
+        if ('rxAbx' in mapped && !b.touched.rxAbx) { b.params.rxAbx = mapped.rxAbx; b.auto.rxAbx = 1; }
+        if ('abx' in mapped && !b.touched.abx) { b.params.abx = mapped.abx; b.auto.abx = 1; }
+        if ('rxPain' in mapped && !b.touched.rxPain) { b.params.rxPain = mapped.rxPain; b.auto.rxPain = 1; }
+        if ('rinse' in mapped && !b.touched.rinse) { b.params.rinse = mapped.rinse; b.auto.rinse = 1; }
+        b._recApplied = true;
+      }
+    }
     if (alHas('pen') && !b.touched.abx && /^amx/.test(b.params.abx || '')) { b.params.abx = 'cif'; b.auto.abx = 1; }
     if (alHas('nsaid') && !b.touched.rxPain && b.params.rxPain) { b.params.rxPain = false; b.auto.rxPain = 1; }
   }
@@ -221,7 +233,20 @@
   const rxNote = { key: 'alRx', label: '⚠ Аллергия', type: 'note', text: () => { const a = ALR(), L = []; if (alHas('pen')) L.push('пенициллины → Цифран'); if (alHas('nsaid')) L.push('НПВС → обезболивающее не назначено'); return a && L.length ? '<b style="color:#b91c1c">' + esc2(L.join('; ')) + '</b>' : ''; } };
   // анестетик блока → аллергия (бензокаин — эфирный, как новокаин)
   const DRUG_AL = (d) => (/Articaini/i.test(d) ? 'arti' : /Lidocaini/i.test(d) ? 'lido' : /Benzocaini/i.test(d) ? 'novo' : null);
-  const rxText = (p) => { const a = []; if (p.rxPain) a.push(RX.pain); if (p.rxAbx && RX.abx[p.abx]) a.push(RX.abx[p.abx].t); if (p.rinse && RX.rinse[p.rinse]) a.push(RX.rinse[p.rinse].t); const x = a.join(' '); return x ? 'Назначено: ' + x.charAt(0).toLowerCase() + x.slice(1) : ''; };
+  const rxText = (p) => {
+    const RECS = globalThis.SQNSMZ_RECS;
+    const vrx = RECS?.getVisitRx?.();
+    if (vrx && vrx.source === 'recs') {
+      const mapped = RECS.mapVisitRxToDiaryParams?.(vrx);
+      const same = mapped &&
+        Boolean(p.rxAbx) === Boolean(mapped.rxAbx) &&
+        (!mapped.rxAbx || p.abx === mapped.abx) &&
+        Boolean(p.rxPain) === Boolean(mapped.rxPain) &&
+        (p.rinse || '') === (mapped.rinse || '');
+      if (same && typeof vrx.diaryText === 'string') return vrx.diaryText;
+    }
+    const a = []; if (p.rxPain) a.push(RX.pain); if (p.rxAbx && RX.abx[p.abx]) a.push(RX.abx[p.abx].t); if (p.rinse && RX.rinse[p.rinse]) a.push(RX.rinse[p.rinse].t); const x = a.join(' '); return x ? 'Назначено: ' + x.charAt(0).toLowerCase() + x.slice(1) : '';
+  };
 
 
   // ---------- хирургия: общие тексты ----------

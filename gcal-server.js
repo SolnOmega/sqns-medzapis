@@ -101,6 +101,13 @@ const SQNS_GCAL_SERVER = (() => {
         else browserRoutes.delete(print);
         return print;
       }
+      if (mode === 'recommendations') {
+        if (!r.recommendations) return error('upgrade','Обновите сервер для модуля рекомендаций.');
+        const recs = url+'/api/server/v1/recommendations';
+        if (browserRoutes.has(endpoint)) browserRoutes.add(recs);
+        else browserRoutes.delete(recs);
+        return recs;
+      }
       if (!r.userPreferences) return error('upgrade','Обновите сервер для личных настроек.');
       const prefs = url+'/api/server/v1/preferences';
       if (browserRoutes.has(endpoint)) browserRoutes.add(prefs);
@@ -154,12 +161,12 @@ const SQNS_GCAL_SERVER = (() => {
       return url;
     }
     if (!bearer || bearerSecret!==link.secret || Date.now()>until) {
-      const authUrl = mode==='calendar' ? url : url.replace(/\/(print|preferences)$/,'/calendar');
+      const authUrl = mode==='calendar' ? url : url.replace(/\/(print|preferences|recommendations)$/,'/calendar');
       const auth=await handshake(link,authUrl,false);
       if (!auth.ok || auth.state!=='approved') return auth.code==='offline'?offline():denied();
     }
     if (current()?.secret!==link.secret) return denied();
-    const timeout = mode==='print' ? 6000 : mode==='preferences' ? 8000 : 44000;
+    const timeout = mode==='print' ? 6000 : mode==='preferences' ? 8000 : mode==='recommendations' ? 12000 : 44000;
     const res=await request(url,{...payload,origin:location.origin,instance:link.instance,credential:bearer},timeout);
     if (['create','update','remove','move'].includes(payload.op) && ['offline','response','server','unavailable'].includes(res.code))
       return uncertain();
@@ -826,5 +833,49 @@ const SQNS_GCAL_SERVER = (() => {
       }
     } catch {} finally { resumingPrefs = false; }
   }
-  return {clinical,resumeClinical,active,connect,handle,manual,blocked,uncertain,current,printSettings,userPreferences,resumePreferences};
+  async function recommendations(m) {
+    const link = active();
+    if (!link || link.state !== 'approved') return error('local', 'Рекомендации работают локально на этом ПК.');
+    const key = cacheKey(link) + ':rec';
+    const cached = GM_getValue(key, null);
+    if (m?.op === 'recPeek') {
+      return cached?.data ? { ok: true, data: cached.data, cachedAt: cached.cachedAt || 0 } : error('empty', '');
+    }
+    const run = async () => {
+      if (active()?.secret !== link.secret) return error('local', 'Подключение изменилось.');
+      if (m?.op === 'recGetCatalog') {
+        const res = await send(link, { op: 'getCatalog' }, 'recommendations');
+        if (active()?.secret !== link.secret) return error('local', 'Подключение изменилось.');
+        if (res.ok) {
+          const cachedAt = Date.now();
+          GM_setValue(key, { data: res, cachedAt });
+          return { ok: true, data: res, cachedAt };
+        }
+        if (['offline', 'unavailable', 'response', 'server'].includes(res.code) && cached?.data) {
+          return { ok: true, offline: true, data: cached.data, cachedAt: cached.cachedAt || 0 };
+        }
+        return res;
+      }
+      if (m?.op === 'recSetClinic') {
+        const clinicOp = m.clinicOp;
+        if (!['setTemplate', 'resetTemplate', 'resetAll'].includes(clinicOp)) return error('bad_op', 'Неизвестная операция рекомендаций.');
+        const payload = { op: clinicOp, expectedRev: m.expectedRev };
+        if (clinicOp !== 'resetAll' && typeof m.templateId === 'string') payload.templateId = m.templateId;
+        if (clinicOp === 'setTemplate') {
+          if ('printText' in m) payload.printText = m.printText;
+          if ('printFormat' in m) payload.printFormat = m.printFormat;
+          if ('hidden' in m) payload.hidden = m.hidden;
+        }
+        const res = await send(link, payload, 'recommendations');
+        if (active()?.secret !== link.secret) return error('local', 'Подключение изменилось.');
+        if (res.ok && res.catalog) {
+          GM_setValue(key, { data: res.catalog, cachedAt: Date.now() });
+        }
+        return res;
+      }
+      return error('bad_op', 'Неизвестная операция рекомендаций.');
+    };
+    return globalThis.navigator?.locks ? navigator.locks.request(ns + ':rec:' + link.instance, run) : run();
+  }
+  return {clinical,resumeClinical,active,connect,handle,manual,blocked,uncertain,current,printSettings,userPreferences,resumePreferences,recommendations};
 })();

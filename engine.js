@@ -1148,7 +1148,23 @@
   SVC_API.backToVisit = () => { VIEW = 'svc'; render(); };
   SVC_API.openRecommendations = (scnId, params) => {
     globalThis.SQNSMZ_RECS?.refresh?.();
-    const res = globalThis.SQNSMZ_RECS?.openForScenario?.(scnId, params, SVC_API, { returnTo: 'svc' });
+    let effScn = scnId;
+    let effParams = params && typeof params === 'object' ? { ...params } : {};
+    if (!effScn && Array.isArray(S?.blocks) && S.blocks.length) {
+      const scenarios = S.blocks.map((b) => b && b.tpl).filter(Boolean);
+      if (scenarios.length) {
+        effScn = scenarios[0];
+        effParams.scenarios = scenarios;
+        for (const b of S.blocks) {
+          const bp = b && b.params;
+          if (!bp || typeof bp !== 'object') continue;
+          for (const k of ['sinus', 'nkr', 'bone', 'memb', 'method']) {
+            if (bp[k] != null && effParams[k] == null) effParams[k] = bp[k];
+          }
+        }
+      }
+    }
+    const res = globalThis.SQNSMZ_RECS?.openForScenario?.(effScn, effParams, SVC_API, { returnTo: 'svc' });
     if (res && res.action === 'printed') return;
     VIEW = 'print';
     render();

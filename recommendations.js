@@ -1198,6 +1198,9 @@
   function pickScenarioTemplate(scnId, extraParams) {
     const candidates = new Set();
     if (scnId) candidates.add(String(scnId));
+    if (Array.isArray(extraParams?.scenarios)) {
+      for (const s of extraParams.scenarios) if (s) candidates.add(String(s));
+    }
     if (extraParams && typeof extraParams === 'object') {
       if (extraParams.sinus || extraParams.method === 'sinusOpen' || extraParams.method === 'sinusClosed') candidates.add('sinus');
       if (extraParams.nkr || extraParams.bone || extraParams.memb) candidates.add('nkr');

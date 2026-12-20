@@ -1288,13 +1288,16 @@
     }
     if (!PL && !SS.busy) h += discCard();
     if (PL) return { body: h, foot: '', bad: !sc || !!SS._bad };
-    // после добавления следующий шаг — дневник: он становится главной кнопкой
+    // после добавления следующий шаг — дневник: он становится главной кнопкой;
+    // для уже существующего визита с услугами тоже показываем печать акта и рекомендаций
+    const actBtn = globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2 ic" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨</button>' : '';
+    const recBtn = globalThis.SQNSMZ_RECS && catOk('print') ? '<button class="btn sec2 ic" id="svcrec" title="Рекомендации пациенту по выполненной операции">📋</button>' : '';
     const foot = SS.done && !SS.busy
-      ? (globalThis.SQNSMZ_PRINT && catOk('print') ? '<button class="btn sec2 ic" id="svcact" title="Акт выполненных работ по всем услугам визита">🖨</button>' : '') +
-        (globalThis.SQNSMZ_RECS && catOk('print') ? '<button class="btn sec2 ic" id="svcrec" title="Рекомендации пациенту по выполненной операции">📋</button>' : '') +
+      ? actBtn + recBtn +
         (SS.done.length ? '<button class="btn sec2 ic" id="svcundo" title="Отменить добавление услуг">↶</button>' : '') +
         '<span class="ftsp"></span><button class="btn sec2" id="svcadd"' + (SS._bad || SS.error ? ' disabled' : '') + '>＋ Ещё</button><button class="btn pri" id="svcdiary" title="Заполнить дневник приёма">📝 Дневник →</button>'
-      : '<span class="ftsp"></span>' + (hasItems() && !SS.busy ? '<button class="btn sec2" id="svcdiary" title="Заполнить дневник по услугам визита">📝 Дневник →</button>' : '') +
+      : (hasItems() && !SS.busy ? actBtn + recBtn : '') +
+        '<span class="ftsp"></span>' + (hasItems() && !SS.busy ? '<button class="btn sec2" id="svcdiary" title="Заполнить дневник по услугам визита">📝 Дневник →</button>' : '') +
         '<button class="btn pri" id="svcadd"' + (SS._bad || SS.busy ? ' disabled' : '') + '>' + (SS.saving ? 'Сохраняю визит…' : SS.busy ? 'Добавляю…' : 'Добавить в визит') + '</button>';
     return { body: h, foot };
   }

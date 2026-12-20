@@ -261,6 +261,11 @@ async function run() {
     assert.equal(T.pickScenarioTemplate('hygiene', {}).id, 'hygiene_home');
     assert.equal(T.pickScenarioTemplate('implant', { sinus: true }).id, 'post_implant');
     assert.equal(T.pickScenarioTemplate('caries', {}), null);
+    assert.equal(T.pickScenarioTemplate(null, { scenarios: ['extraction', 'implant'] }).id, 'post_implant');
+    assert.equal(T.pickScenarioTemplate(null, { scenarios: ['hygiene'] }).id, 'hygiene_home');
+
+    const svcCode = fs.readFileSync(path.join(ROOT, 'svc-engine.js'), 'utf8');
+    assert.ok(svcCode.includes('(hasItems() && !SS.busy ? actBtn + recBtn : \'\')'));
 
     // Fixed template does NOT open constructor
     const toasts = [];

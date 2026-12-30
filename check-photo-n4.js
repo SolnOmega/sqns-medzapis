@@ -1,21 +1,24 @@
 // Node 20+. No network. Exercise the real SQNS upload, bridge and visit selector.
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const origin = 'https://app2.sqns.ru';
-const profile = { origin, device:'dev', key:'00'.repeat(32), patients:['42'],
-  inbox:{ host:'example.invalid', vol:'vol', user:'fake', pass:'fake' } };
+const actor={employee:'1',user:'2',org:'3'};
+const key=require('node:crypto').createHmac('sha256',Buffer.alloc(32))
+  .update('photo-v2:'+JSON.stringify(['test','3','2','1'])).digest('hex');
+const profile={ok:true,key,access:{url:'https://example.invalid/vol',user:'fake',password:'fake'}};
+global.OMEGA_LINK={actor:()=>actor,config:()=>({instance:'test'}),valid:()=>true,verify:async()=>actor,
+  post:async(path,payload)=>{
+    if(payload.op==='delivery') return profile;
+    raw=payload.packet;
+    return status===200?{ok:true,state:'saved',request:payload.id}:{code:status===0?'offline':'no_access'};
+  }};
+global.GM_setValue=global.GM_deleteValue=()=>{};
 let status = 200, offline = false, raw, header, stored;
 const ops = [], listeners = [];
 global.location = { origin };
 global.window = global;
 global.addEventListener = (name,f) => { if (name === 'message') listeners.push(f); };
 global.postMessage = data => queueMicrotask(() => listeners.forEach(f => f({source:window, origin, data:structuredClone(data)})));
-global.GM_getValue = (k,v) => k === 'omegaPhotoV1' ? profile : v;
 global.GM_xmlhttpRequest = r => {
-  if (r.method === 'POST') {
-    raw = r.data;
-    header = r.headers['X-Omega-Photo'];
-    return r.onload({status,responseText:'{"ok":true,"state":"saved"}'});
-  }
   assert(r.url.includes('/omega-inbox/'));
   if (offline) return r.onerror({});
   ops.push(r.method + ' ' + r.url.split('/').pop());
@@ -26,12 +29,13 @@ global.GM_xmlhttpRequest = r => {
 const source = fs.readFileSync(__dirname+'/photos.js','utf8');
 assert(source.includes('const NAS = true;'));
 const bridge = fs.readFileSync(__dirname+'/sqns-photo-bridge.user.js','utf8');
-vm.runInThisContext(bridge.replace('const READ_ONLY = true;', 'const READ_ONLY = false;').replace('  announce();','  globalThis.handleN4 = handle; announce();'));
+vm.runInThisContext(bridge.replace('const READ_ONLY = true;', 'const READ_ONLY = false;').replace('  async function handle','  globalThis.handleN4 = handle; async function handle'));
 vm.runInThisContext(source.replace('const READ_ONLY = true;', 'const READ_ONLY = false;')
   .replace('_test: { readme', '_test: { upload, readme'));
 async function main() {
   const api = SQNSMZ_PHOTOS;
   api.init({ctx:()=>({pid:'42'}), saveVisit:async ()=>'000789'});
+  await new Promise(resolve=>setImmediate(resolve));
   const data = {cases:[{id:'case',teeth:[]}],photos:[
     {id:'a',caseId:'case',visitId:789},{id:'b',caseId:'case',visitId:'789'},
     {id:'c',caseId:'case',visitId:'789',del:1},{id:'d',caseId:'case',visitId:null}]};
@@ -44,15 +48,17 @@ async function main() {
   assert.equal(api.count('42','000789'),1);
   assert.equal(api.count('42','789'),2);
   assert.equal(JSON.parse(JSON.parse(raw).body).changes.at(-1).after.visitId,'000789');
-  assert.match(header,/^dev\.\d+\.[0-9a-f]{64}$/);
+  assert.match(JSON.parse(raw).mac,/^[0-9a-f]{64}$/);
   const first = raw;
-  const req = {op:'nasWrite', operation:'e'.repeat(32),pid:'42',changes:[],files:{}};
+  const body=JSON.parse(JSON.parse(first).body);
+  const req = {op:'nasWrite', operation:body.id,pid:'42',changes:body.changes,patient:body.patient,files:{orig:await new Blob(['example']).arrayBuffer()}};
   status = 403;
   await assert.rejects(handleN4(req));
   assert.equal(ops.length,0);
   status = 0;
   assert.equal((await handleN4(req)).state,'queued');
   assert.deepEqual(ops,['MKCOL ','PUT packet.json','GET packet.json','PUT READY']);
+  assert.equal(new TextDecoder().decode(stored),first);
   offline = true;
   await assert.rejects(handleN4(req));
   await assert.rejects(handleN4({op:'put',path:'p42/index.json'}));

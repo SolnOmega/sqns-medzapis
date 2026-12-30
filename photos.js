@@ -8,7 +8,7 @@
 (function () {
   'use strict';
   const NAS = true;
-  const READ_ONLY = true; // N5 only, never inferred from an outage
+  let READ_ONLY = true; // Enabled only by a provisioned local photo bridge.
   const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js';
   const SECT = [['before', 'До лечения'], ['process', 'Процесс лечения'], ['after', 'После лечения']];
   const SECT_L = Object.fromEntries(SECT);
@@ -92,8 +92,17 @@
   const BR = { seen: false, v: null, configured: false, seq: 0, pend: new Map(), wait: [] };
   window.addEventListener('message', (e) => {
     const m = e.data; if (e.source !== window || e.origin !== location.origin || !m || typeof m !== 'object') return;
+    if (m.sqnsph === 'photoWriter') {
+      if (READ_ONLY === (m.enabled !== true)) return;
+      READ_ONLY = m.enabled !== true;
+      if (UI.open) {
+        if (!READ_ONLY && UI.mode==='visit' && !UI.caseId && !UI.caseDraft) pickCaseForVisit();
+        render();
+      }
+      return;
+    }
     if (m.sqnsph === 'ready') { BR.seen = true; BR.v = m.v; BR.configured = !!m.configured; BR.wait.splice(0).forEach((f) => f()); if (UI.open) { if (ready()) reloadOpen(); else render(); } return; }
-    if (m.sqnsph === 'a') { const p = BR.pend.get(m.id); if (p) { BR.pend.delete(m.id); clearTimeout(p.t); p.res(p.operation && m.ok && (m.source !== 'NAS' || m.request !== p.operation)
+    if (m.sqnsph === 'a') { const p = BR.pend.get(m.id); if (p) { BR.pend.delete(m.id); clearTimeout(p.t); p.res(p.operation && m.ok && (!(m.source === 'NAS' || (p.mirror && m.source === 'Keenetic')) || m.request !== p.operation)
         ? { ok:false, error:'Источник NAS не подтверждён' } : m); } }
   });
   function call(op, o, ms) {
@@ -103,7 +112,7 @@
     return new Promise((res) => {
       const id = 'p' + (++BR.seq) + '_' + Date.now().toString(36);
       const t = setTimeout(() => { BR.pend.delete(id); res({ ok: false, status: 0, error: 'нет ответа от модуля хранилища', timeout: true }); }, ms || 330000);
-      BR.pend.set(id, { res, t, operation:READ_ONLY && ['nasRead','nasRecent'].includes(op) && o.operation });
+      BR.pend.set(id, { res, t, mirror:op==='nasRead', operation:NAS && ['nasRead','nasRecent'].includes(op) && o.operation });
       window.postMessage(Object.assign({ sqnsph: 'q', id, op }, o || {}), location.origin);
     });
   }
@@ -116,6 +125,7 @@
   async function must(p) { const r = await p; if (!r.ok) throw new Error(r.error || 'ошибка хранилища'); return r; }
   async function getJSON(path) {
     const r = await must(call('get', { path, as: 'text' }, 60000));
+    if (r.source==='Keenetic' && UI.open) mini('Открыта копия с Keenetic. Последние изменения могут отсутствовать');
     if (r.status === 404 || r.data == null) return null;
     try { return JSON.parse(r.data); } catch (e) { throw new Error('Повреждён файл ' + path); }
   }
@@ -133,7 +143,7 @@
   const DBN = 'sqnsmz-photo', VIEW_CAP = 500 << 20;
   let DBP = null;
   function db() {
-    if (READ_ONLY) return Promise.resolve(null);
+    if (NAS || READ_ONLY) return Promise.resolve(null);
     if (DBP) return DBP;
     DBP = new Promise((res) => {
       try {
@@ -154,7 +164,7 @@
   }
   let CPUTS = 0;
   async function cputFile(path, blob) {
-    if (READ_ONLY) return;
+    if (NAS) return;
     await cput(path, { b: blob, t: Date.now(), n: blob.size });
     if (/\/view\//.test(path) && ++CPUTS % 15 === 0) trimViews();
   }
@@ -193,13 +203,13 @@
     let e = IDX.get(pid);
     if (e && e.p) return e.p;
     if (!READ_ONLY && e && e.d && !force && Date.now() - e.t < 60000) return Promise.resolve(e.d);
-    if (READ_ONLY && e && force) { e.d = null; e.err = null; }
+    if (NAS && e && force) { e.d = null; e.err = null; }
     if (!e) IDX.set(pid, e = { d: null, t: 0 });
     e.p = (async () => {
       try { const j = await getJSON(pdir(pid) + 'index.json'); e.d = NAS ? (j || {v:1,cases:[],photos:[]}) : mergeIdx(j, e.d); e.t = Date.now(); e.err = null; cput('idx:' + pid, JSON.stringify(e.d));
         if (!NAS && j && live(e.d.photos).length) { const pi = identFor(pid); if (pi && !sameIdent(e.d.patient, pi)) setTimeout(() => saveIdx(pid).catch(() => {}), 0); }   // папки без подписи — подписать
         return e.d; }
-      catch (err) { if (READ_ONLY) e.d = null; e.err = String(err.message || err); throw err; }
+      catch (err) { if (NAS) e.d = null; e.err = String(err.message || err); throw err; }
       finally { e.p = null; }
     })();
     return e.p;
@@ -251,7 +261,7 @@
   const waiting = 'На Keenetic, ожидает синхронизации';
   async function sendPhoto(request) {
     const r = await must(call('nasWrite', request, 900000));
-    if (!['saved', 'queued'].includes(r.state)) throw Error('Нет подтверждения');
+    if (r.request !== request.operation || !['saved', 'queued'].includes(r.state)) throw Error('Нет подтверждения');
     return r.state;
   }
   function saveChanges(pid) {
@@ -570,18 +580,18 @@
   let thActive = 0; const thWait = [];
   function mediaURL(blob) {
     const url = URL.createObjectURL(blob);
-    if (READ_ONLY) setTimeout(() => URL.revokeObjectURL(url), 60000);
+    if (NAS) setTimeout(() => URL.revokeObjectURL(url), 60000);
     return url;
   }
   async function thumbUrl(path) {
-    if (!READ_ONLY && TH.has(path)) return TH.get(path);
+    if (!NAS && TH.has(path)) return TH.get(path);
     if (THP.has(path)) return THP.get(path);
     const p = (async () => {
       const c = READ_ONLY ? null : await cget(path);
-      if (c && c.b) { const u = URL.createObjectURL(c.b); if (!READ_ONLY) TH.set(path, u); THP.delete(path); return u; }
+      if (c && c.b) { const u = URL.createObjectURL(c.b); if (!NAS) TH.set(path, u); THP.delete(path); return u; }
       while (thActive >= 6) await new Promise((r) => thWait.push(r));
       thActive++;
-      try { const b = await getBin(path); if (!b) return null; const bl = new Blob([b], { type: 'image/jpeg' }); cputFile(path, bl); const u = mediaURL(bl); if (!READ_ONLY) TH.set(path, u); return u; }
+      try { const b = await getBin(path); if (!b) return null; const bl = new Blob([b], { type: 'image/jpeg' }); cputFile(path, bl); const u = mediaURL(bl); if (!NAS) TH.set(path, u); return u; }
       catch (e) { return null; }
       finally { thActive--; const n = thWait.shift(); if (n) n(); THP.delete(path); }
     })();
@@ -591,7 +601,7 @@
   function fillThumbs(R) {
     R.querySelectorAll('img[data-src]').forEach((img) => {
       const path = img.dataset.src; img.removeAttribute('data-src');
-      if (!READ_ONLY && TH.has(path)) { img.src = TH.get(path); img.classList.add('ld'); return; }
+      if (!NAS && TH.has(path)) { img.src = TH.get(path); img.classList.add('ld'); return; }
       thumbUrl(path).then((u) => { if (u) { img.src = u; img.classList.add('ld'); } else img.closest('.tl') && img.closest('.tl').classList.add('nothumb'); });
     });
   }
@@ -724,7 +734,7 @@
     if (!c?.pid) mode='recent';
     UI.recent=null; UI.showF=false;
     Object.assign(UI, { open: true, userCase: false, kind: 'photo', mode, pid: c?.pid ? String(c.pid) : null, ctx: c, visitId: visitId == null ? null : String(visitId), caseId: null, caseDraft: null, pick: false, filter: [], add: null, lb: null, cmp: null, editT: false, menu: null });
-    if (READ_ONLY && UI.pid) IDX.delete(UI.pid);
+    if (NAS && UI.pid) IDX.delete(UI.pid);
     render();
     if (!BR.seen) { await hello(); render(); }
     if (!ready() || !UI.open) return;
@@ -995,7 +1005,7 @@
       return '<button class="cs" data-a="opencase" data-id="' + c.id + '"><div class="pr">' + im(c.bef, 'До') + im(c.aft, 'После') + '</div><div class="tx"><b>' + esc(c.title) + '</b>' +
         '<span>' + (c.teeth.length ? esc(fmtTT(c.teeth)) + ' · ' : '') + esc(dates) + ' · ' + (K === 'xray' ? 'снимков' : 'фото') + ': ' + c.n + (c.ph.length > c.n ? ' (всего ' + c.ph.length + ')' : '') + (c.closed ? ' · <span class="cl">завершён</span>' : '') + '</span></div></button>';
     }).join('') + '</div>';
-    if (!READ_ONLY) h += '<div class="hint" style="margin-top:14px">Открытые фото запоминаются на этом компьютере — второй раз альбом открывается сразу. <button class="link" data-a="clrcache">Удалить копии фото с этого ПК</button></div>';
+    if (!NAS && !READ_ONLY) h += '<div class="hint" style="margin-top:14px">Открытые фото запоминаются на этом компьютере — второй раз альбом открывается сразу. <button class="link" data-a="clrcache">Удалить копии фото с этого ПК</button></div>';
     return h;
   }
   // --- случай: лента по датам, в каждой три раздела
@@ -1049,13 +1059,13 @@
   /* ---------------- 8. просмотр и сравнение ---------------- */
   const VW = new Map(), VWP = new Map();
   async function viewUrl(p) {
-    const k = viewPath(p); if (!READ_ONLY && VW.has(k)) return VW.get(k);
+    const k = viewPath(p); if (!NAS && VW.has(k)) return VW.get(k);
     if (VWP.has(k)) return VWP.get(k);
     const pr = (async () => {
       const c = READ_ONLY ? null : await cget(k); let bl = c && c.b;
       if (bl) cput(k, Object.assign({}, c, { t: Date.now() }));   // свежесть для вытеснения
       else { const b = await getBin(k); if (!b) return null; bl = new Blob([b], { type: 'image/jpeg' }); cputFile(k, bl); }
-      const u = mediaURL(bl); if (!READ_ONLY) VW.set(k, u); return u;
+      const u = mediaURL(bl); if (!NAS) VW.set(k, u); return u;
     })().finally(() => VWP.delete(k));
     VWP.set(k, pr);
     const u = await pr.catch(() => null); if (!u) return null;
@@ -1338,7 +1348,7 @@
   }
   async function historyPhotos(host, pid, vid) {
     if (!ready() || !pid || !vid) return;
-    if (READ_ONLY) host.replaceChildren();
+    if (NAS) host.replaceChildren();
     let index;
     try { index = await loadIdx(pid, false); }
     catch { if (host.isConnected) host.textContent = 'Не удалось загрузить список снимков.'; return; }

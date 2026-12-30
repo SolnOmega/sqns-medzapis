@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS · Помощник медзаписи
 // @namespace    sqns-medzapis
-// @version      1.29.4.30
+// @version      1.29.4.31
 // @description  Шаблоны дневника приёма и протокола ЕГИСЗ (СЭМД 227) для SQNS с предзаполнением по услугам и зубам визита
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -23,7 +23,7 @@
 // @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/6ef502d8fe3fe00662dda3b10f01d89f8cabf2b5/recommendations.js?v=1.29.4.30
 // @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/a30d35c72c5a5aebd0faad74b37394be918e354e/print.js?v=1.29.4.30
 // @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/130b2b69c3cd5eeee04eccd5b4322e54a2e93a08/patients.js?v=1.29.4.30
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/aa54f38aeca71fce9b3b6bda51b4278fb20d5607/photos.js?v=1.29.4.30
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/e6ab1166f6e2b8f2f4e4793e423b180aceac2b39/photos.js?v=1.29.4.31
 // @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/463eb3a5010446ff22561914b879d909fffe35a5/sched.js?v=1.29.4.30
 // @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/130b2b69c3cd5eeee04eccd5b4322e54a2e93a08/ticket.js?v=1.29.4.30
 // @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/130b2b69c3cd5eeee04eccd5b4322e54a2e93a08/reception.js?v=1.29.4.30

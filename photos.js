@@ -97,13 +97,13 @@
         ? { ok:false, error:'Источник NAS не подтверждён' } : m); } }
   });
   function call(op, o, ms) {
-    if (READ_ONLY && !['get','hello','settings'].includes(op)) throw Error('Только чтение');
+    if (READ_ONLY && !['get','hello','settings','nasRecent'].includes(op)) throw Error('Только чтение');
     if (NAS && op === 'get') { op = 'nasRead'; o = { ...o, operation:operation() }; ms = 260000; }
     if (NAS && ['put','move','mkcol'].includes(op)) throw Error('Прямая запись отключена');
     return new Promise((res) => {
       const id = 'p' + (++BR.seq) + '_' + Date.now().toString(36);
       const t = setTimeout(() => { BR.pend.delete(id); res({ ok: false, status: 0, error: 'нет ответа от модуля хранилища', timeout: true }); }, ms || 330000);
-      BR.pend.set(id, { res, t, operation:READ_ONLY && op === 'nasRead' && o.operation });
+      BR.pend.set(id, { res, t, operation:READ_ONLY && ['nasRead','nasRecent'].includes(op) && o.operation });
       window.postMessage(Object.assign({ sqnsph: 'q', id, op }, o || {}), location.origin);
     });
   }
@@ -686,6 +686,12 @@
   .msg .ic{font-size:40px}
   .tst{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;font-size:12.5px;font-weight:600;padding:8px 14px;border-radius:10px;z-index:20;display:none}
   .tst.show{display:block}
+  .recent summary{cursor:pointer;color:#334155;font-size:13px}
+  .recent summary b{color:#0f172a;margin-right:10px;font-size:14px}
+  .recent summary small{display:block;margin:4px 0 0 16px;color:#64748b;font-size:12px}
+  .recent .grid{margin-top:7px}
+  .recent h4{margin:13px 0 0;color:#475569}
+  @media(max-width:780px){.hd{flex-wrap:wrap}.hd .tabs{order:5;width:100%}.tabs button{flex:1;padding:6px 3px}}
   `;
   function mountUI() {
     if (host && document.body.contains(host)) return;
@@ -705,21 +711,24 @@
     if (e.key === 'Escape') { if (UI.menu) { UI.menu = null; render(); } else if (UI.lb || UI.cmp) { UI.lb = null; UI.cmp = null; render(); } else close(); return; }
     if (UI.lb) lbStep(e.key === 'ArrowLeft' ? -1 : 1);
   }, true);
-  function close() { UI.open = false; UI.lb = null; UI.cmp = null; UI.menu = null; if (R) R.getElementById('w').innerHTML = ''; if (API && API.onCounts) API.onCounts(); }
+  function close() { UI.recent = null; UI.open = false; UI.lb = null; UI.cmp = null; UI.menu = null; if (R) R.getElementById('w').innerHTML = ''; if (API && API.onCounts) API.onCounts(); }
   function mini(msg) { const t = R && R.getElementById('tst'); if (!t) { toast(msg); return; } t.textContent = msg; t.classList.add('show'); clearTimeout(mini._t); mini._t = setTimeout(() => t.classList.remove('show'), 2600); }
 
   // контекст из engine.js: пациент, визиты, текущий визит
   function ctxNow() { try { return API && API.ctx ? API.ctx() : null; } catch (e) { return null; } }
   const visitOf = (id) => (UI.ctx && UI.ctx.visits || []).find((v) => String(v.id) === String(id)) || null;
-  async function openCommon(mode, visitId) {
+  async function openCommon(mode, visitId, withoutPatient = false) {
     mountUI();
-    const c = ctxNow();
-    if (!c || !c.pid) { toast('Откройте карточку пациента', 'warn'); return; }
-    Object.assign(UI, { open: true, userCase: false, kind: 'photo', mode, pid: String(c.pid), ctx: c, visitId: visitId == null ? null : String(visitId), caseId: null, caseDraft: null, pick: false, filter: [], add: null, lb: null, cmp: null, editT: false, menu: null });
-    if (READ_ONLY) IDX.delete(UI.pid);
+    const c = withoutPatient ? null : ctxNow();
+    if (!c?.pid && mode==='visit') { toast('Откройте карточку пациента', 'warn'); return; }
+    if (!c?.pid) mode='recent';
+    UI.recent=null; UI.showF=false;
+    Object.assign(UI, { open: true, userCase: false, kind: 'photo', mode, pid: c?.pid ? String(c.pid) : null, ctx: c, visitId: visitId == null ? null : String(visitId), caseId: null, caseDraft: null, pick: false, filter: [], add: null, lb: null, cmp: null, editT: false, menu: null });
+    if (READ_ONLY && UI.pid) IDX.delete(UI.pid);
     render();
     if (!BR.seen) { await hello(); render(); }
-    if (!ready()) return;
+    if (!ready() || !UI.open) return;
+    if (UI.mode==='recent') return openRecent();
     // прошлый индекс с этого ПК — показать сразу, свежий с диска — следом
     const pid = UI.pid, e0 = IDX.get(pid);
     if (!NAS && (!e0 || !e0.d)) { const c0 = await cget('idx:' + pid); if (c0 && UI.pid === pid) { try { const e1 = IDX.get(pid) || { d: null, t: 0 }; if (!e1.d) { e1.d = mergeIdx(JSON.parse(c0), null); e1.t = 0; IDX.set(pid, e1); if (mode === 'visit') pickCaseForVisit(); render(); } } catch (er) { /* */ } } }
@@ -733,6 +742,7 @@
   // перечитать индекс открытого пациента (после настройки моста, «Повторить»)
   async function reloadOpen() {
     if (!UI.open || !ready()) { render(); return; }
+    if (UI.mode==='recent') return openRecent();
     render();
     try { await loadIdx(UI.pid, true); } catch (e) { /* покажем ошибку */ }
     if (UI.mode === 'visit' && !UI.caseId && !UI.caseDraft) pickCaseForVisit();
@@ -743,7 +753,29 @@
     if (vid == null && !(c && c.selNew)) { toast('Сначала откройте визит', 'warn'); return; }
     return openCommon('visit', vid == null ? null : vid);
   }
-  function openAlbum() { return openCommon('album', null); }
+  function openAlbum(withoutPatient=false) { return openCommon('album', null, withoutPatient===true); }
+  async function openRecent() {
+    const recent={open:new Set(),kind:'photo',filter:[],albums:null};
+    Object.assign(UI,{mode:'recent',recent,lb:null,menu:null,cmp:null,editT:false,cedit:null});
+    render();
+    try {
+      const r=await must(call('nasRecent',{operation:operation(),as:'text'},50000));
+      const data=JSON.parse(r.data);
+      if(!Array.isArray(data?.albums)) throw Error('Нет списка случаев');
+      recent.albums=data.albums;
+      recent.errors=data.errors;
+    } catch(e) { recent.error=e.message; }
+    if(UI.open && UI.recent===recent && UI.mode==='recent') render();
+  }
+  function personal(mode) {
+    if(!UI.pid) return;
+    UI.recent=null; UI.mode=mode; UI.editT=false; UI.cmp=null; UI.lb=null; UI.menu=null;
+    if(mode==='visit') pickCaseForVisit();
+    render();
+  }
+  const viewerPid=()=>UI.mode==='recent' ? UI.recent?.pid : UI.pid;
+  const viewerIndex=()=>UI.mode==='recent' ? UI.recent.albums.find(a=>a.pid===viewerPid()) : idxNow(UI.pid);
+
 
   // случай для визита: уже есть фото визита → его случай; иначе открытый случай с теми же зубами; иначе — новый (черновик)
   function pickCaseForVisit() {
@@ -789,20 +821,21 @@
       return Object.assign({}, c, { ph, bef: bef[0] || null, aft: aft[aft.length - 1] || null, first: ph.length ? ph[0].date : null, last, n: kind ? pk.length : ph.length });
     }).sort((a, b) => (b.last || '').localeCompare(a.last || '') || (b.created || 0) - (a.created || 0));
   }
-  const thumbPath = (p) => pdir(UI.pid) + 'thumb/' + p.id + '.jpg';
-  const viewPath = (p) => pdir(UI.pid) + 'view/' + p.id + '.jpg';
-  const origPath = (p) => pdir(UI.pid) + 'orig/' + p.id + '.' + p.ext;
+  const thumbPath = (p,pid=viewerPid()) => pdir(pid) + 'thumb/' + p.id + '.jpg';
+  const viewPath = (p) => pdir(viewerPid()) + 'view/' + p.id + '.jpg';
+  const origPath = (p) => pdir(viewerPid()) + 'orig/' + p.id + '.' + p.ext;
 
   /* ---------------- 7. отрисовка ---------------- */
   function render() {
     if (!UI.open || !R) return;
     const W = R.getElementById('w'), prev = W.querySelector('.bd'), sc = prev ? prev.scrollTop : 0;
-    const c = UI.ctx || {}, pn = c.patient ? c.patient.name : '';
+    const c = UI.ctx || {}, recent = UI.mode==='recent', pn = !recent && c.patient ? c.patient.name : '';
     const v = UI.mode === 'visit' ? (UI.visitId ? visitOf(UI.visitId) : (c.visits || []).find((x) => x.isNew)) : null;
-    const sub = UI.mode === 'visit' ? 'Визит ' + (v ? 'от ' + dmy(ymd(v.date)) + (v.sum ? ' · ' + v.sum : '') : '') : UI.mode === 'case' ? 'Случай' : 'Все фото пациента';
+    const sub = recent ? 'Свежие случаи' : UI.mode === 'visit' ? 'Визит ' + (v ? 'от ' + dmy(ymd(v.date)) + (v.sum ? ' · ' + v.sum : '') : '') : UI.mode === 'case' ? 'Случай' : 'Все фото пациента';
     let body = '';
     if (!BR.seen) body = noBridge();
     else if (!BR.configured) body = notConfigured();
+    else if (recent) body = recentBody();
     else {
       const e = IDX.get(UI.pid);
       if (!e || (!e.d && !e.err)) body = '<div class="msg"><div class="ic">⏳</div><p>Загружаю фото пациента…</p></div>';
@@ -812,13 +845,26 @@
       else if (UI.mode === 'add') body = addBody(e.d);
       else body = albumBody(e.d);
     }
-    const tabs = '<div class="tabs">' + (UI.visitId || (c.selId != null) || c.selNew ? '<button data-a="tvisit"' + (UI.mode === 'visit' ? ' class="on"' : '') + '>Визит</button>' : '') + '<button data-a="talbum"' + (UI.mode !== 'visit' ? ' class="on"' : '') + '>Альбом пациента</button></div>';
+    const tab=(action,label,on)=>'<button data-a="'+action+'"'+(on?' class="on"':'')+'>'+label+'</button>';
+    const tabs='<div class="tabs">'+(UI.pid && (UI.visitId || c.selId!=null || c.selNew) ? tab('tvisit','Визит',UI.mode==='visit'):'')+
+      (UI.pid ? tab('talbum','Альбом пациента',!recent && UI.mode!=='visit'):'')+
+      tab('trecent','Общий альбом',recent)+'</div>';
     W.innerHTML = '<div class="sh" id="sh"><div class="md"><div class="hd"><div style="font-size:24px">📷</div><h1>Фото' + (pn ? ' · ' + esc(pn) : '') + '<small>' + esc(sub) + '</small>' + (globalThis.SQNSMZ_GENERAL?.statusHtml || '') + '</h1>' + tabs +
       (BR.seen ? '<button class="x" data-a="settings" title="Настройки хранилища фото">⚙</button>' : '') + '<button class="x" data-a="close" title="Закрыть (Esc)">×</button></div>' +
       '<div class="bd">' + body + '</div>' + queueHtml() + (UI.lb ? lbHtml() : '') + (UI.cmp ? cmpHtml() : '') + '<div class="tst" id="tst"></div></div></div>';
     const bd = W.querySelector('.bd'); if (bd) bd.scrollTop = sc;
     bind(W);
-    fillThumbs(W);
+    if (recent) {
+      W.querySelectorAll('details.recent').forEach(el=>{
+        const state=UI.recent;
+        el.ontoggle=()=>{
+          if(!el.isConnected || state!==UI.recent) return;
+          if(el.open){ state.open.add(el.dataset.key); fillThumbs(el); }
+          else state.open.delete(el.dataset.key);
+        };
+        if(el.open) fillThumbs(el);
+      });
+    } else fillThumbs(W);
     if (UI.lb) lbLoad();
     if (UI.cmp) cmpLoad();
   }
@@ -885,9 +931,9 @@
     return h;
   }
   // вкладки «Фото | Рентген» с числами
-  function kindTabs(list) {
+  function kindTabs(list,kind=UI.kind) {
     const n = (k) => list.filter((p) => ofKind(p, k)).length;
-    return '<div class="ktabs">' + ['photo', 'xray'].map((k) => '<button data-a="kind" data-k="' + k + '" class="' + (UI.kind === k ? 'on' : '') + '">' + (k === 'xray' ? '🩻 ' : '📷 ') + KIND_L[k] + (n(k) ? ' <span>' + n(k) + '</span>' : '') + '</button>').join('') + '</div>';
+    return '<div class="ktabs">' + ['photo', 'xray'].map((k) => '<button data-a="kind" data-k="' + k + '" class="' + (kind === k ? 'on' : '') + '">' + (k === 'xray' ? '🩻 ' : '📷 ') + KIND_L[k] + (n(k) ? ' <span>' + n(k) + '</span>' : '') + '</button>').join('') + '</div>';
   }
   // три раздела с перетаскиванием (визит и «вне визита»); файлы — текущего типа (фото / рентген)
   function cols(all) {
@@ -899,6 +945,40 @@
         (L.length ? '<div class="grid">' + L.map((p) => tile(p)).join('') + '</div>' : '<div class="empty">' + (rg ? 'Перетащите снимки сюда<br>или «＋ Добавить»<br>JPEG-экспорт из EasyDent' : 'Перетащите фото сюда<br>или «＋ Добавить»<br>CR3, JPEG, фото с телефона') + '</div>') + '</div>';
     }).join('') + '</div>';
   }
+  function recentBody() {
+    const r=UI.recent;
+    if(r?.error) return '<div class="msg"><p>'+esc(r.error)+'</p><button class="btn pri" data-a="retry">Повторить</button></div>';
+    if(!r?.albums) return '<div class="msg"><p>Загружаю случаи…</p></div>';
+    const cases=r.albums.flatMap(a=>caseList(a,r.kind).filter(c=>c.n).map(c=>{
+      const frames=c.ph.filter(p=>ofKind(p,r.kind)).sort((a,b)=>(a.date||'').localeCompare(b.date||'') ||
+        SECT.findIndex(x=>x[0]===a.section)-SECT.findIndex(x=>x[0]===b.section) || captureOrder(a,b));
+      return {a,c,frames,last:frames.at(-1),teeth:(c.teeth||[]).map(String)};
+    })).sort((x,y)=>(y.last.date||'').localeCompare(x.last.date||'') || (y.last.added||0)-(x.last.added||0));
+    let h=kindTabs(r.albums.flatMap(a=>a.photos),r.kind);
+    if(r.errors) h+='<div class="hint warn">Недоступно папок: '+Number(r.errors)+' <button class="link" data-a="retry">Повторить</button></div>';
+    h+='<div class="row" style="margin-bottom:12px"><span class="sp"></span>'+
+      (r.filter.length?'<span class="hint">'+esc(fmtTT(r.filter))+'</span><button class="link" data-a="nofilter">сбросить</button>':'')+
+      '<button class="link" data-a="showfilter">'+(r.showF?'скрыть схему':'🦷 по зубам')+'</button></div>';
+    if(r.showF) h+='<div class="card">'+teethPicker(r.filter,cases.flatMap(x=>x.teeth),'data-ft')+'</div>';
+    const visible=cases.filter(x=>!r.filter.length || x.teeth.some(t=>r.filter.includes(t)));
+    if(!visible.length) return h+'<div class="msg"><p>'+(r.filter.length?'По выбранным зубам случаев нет.':'Снимков нет')+'</p></div>';
+    if(!r.initialized){ r.open=new Set([visible[0].a.pid+':'+visible[0].c.id]); r.initialized=true; }
+    return h+visible.map(({a,c,frames,last,teeth})=>{
+      const key=a.pid+':'+c.id;
+      let html='<details class="card recent" data-pid="'+esc(a.pid)+'" data-key="'+esc(key)+'"'+(r.open.has(key)?' open':'')+'><summary><b>'+
+        esc(a.name)+'</b>'+esc(c.title)+' · '+frames.length+'<small>'+esc([dmy(last.date),fmtTT(teeth),last.doc].filter(Boolean).join(' · '))+'</small></summary>';
+      for(const [section,label] of [...SECT,['','Снимки']]){
+        const group=frames.filter(p=>(Object.hasOwn(SECT_L,p.section)?p.section:'')===section);
+        if(!group.length) continue;
+        html+='<h4>'+label+'</h4><div class="grid">'+group.map(p=>
+          '<div class="tl'+(p.view?'':' noview')+(isRg(p)?' rg':'')+'"><div class="im" data-a="lb" data-id="'+esc(p.id)+'" data-ext="'+esc(p.ext)+'">'+
+          (p.view?'<img data-src="'+esc(thumbPath(p,a.pid))+'" alt="">':'')+'</div><div class="ac"><button data-a="dl" data-id="'+esc(p.id)+'" title="Скачать оригинал">⬇</button></div></div>'
+        ).join('')+'</div>';
+      }
+      return html+'</details>';
+    }).join('');
+  }
+
   // --- альбом: фильтр по зубам + карточки случаев
   function albumBody(d) {
     const K = UI.kind, all = caseList(d, K).filter((c) => c.n || (K === 'photo' && !c.ph.length)), F = UI.filter, every = live(d.photos);
@@ -983,9 +1063,10 @@
     return u;
   }
   function lbList() {
-    const d = idxNow(UI.pid); if (!d) return [];
+    const d = viewerIndex(); if (!d) return [];
     const p = live(d.photos).find((x) => x.id === UI.lb); if (!p) return [];
     let L = live(d.photos).filter((x) => x.caseId === p.caseId);
+    if (UI.mode==='recent') L=L.filter(x=>ofKind(x,UI.recent.kind));
     if (UI.mode === 'visit') L = L.filter((x) => String(x.visitId) === String(p.visitId));
     const so = { before: 0, process: 1, after: 2 };
     return L.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (so[a.section] ?? 3) - (so[b.section] ?? 3) || captureOrder(a, b));
@@ -998,9 +1079,9 @@
       '<div class="lf"><span>Комментарий:</span><input type="text" data-lbc="' + p.id + '" value="' + esc(p.comment || '') + '" placeholder="уточнение к фото"></div></div>';
   }
   function lbLoad() {
-    const d = idxNow(UI.pid), p = d && live(d.photos).find((x) => x.id === UI.lb); if (!p || !p.view) return;
-    const id = UI.lb;
-    viewUrl(p).then((u) => { if (UI.lb !== id) return; const s = R.getElementById('lbimg'); if (!s) return; if (u) s.outerHTML = '<img id="lbimg" src="' + u + '" alt="">'; else if (s.tagName !== 'IMG') s.textContent = 'Не удалось загрузить фото'; });
+    const d = viewerIndex(), p = d && live(d.photos).find((x) => x.id === UI.lb); if (!p || !p.view) return;
+    const id = UI.lb, pid=viewerPid();
+    viewUrl(p).then((u) => { if (!UI.open || UI.lb !== id || viewerPid()!==pid) return; const s = R.getElementById('lbimg'); if (!s) return; if (u) s.outerHTML = '<img id="lbimg" src="' + u + '" alt="">'; else if (s.tagName !== 'IMG') s.textContent = 'Не удалось загрузить фото'; });
     if (READ_ONLY) return;
     const L = lbList(), i = L.findIndex((x) => x.id === id); [L[i + 1], L[i - 1]].forEach((n) => { if (n && n.view) viewUrl(n); });   // соседи — заранее
   }
@@ -1147,7 +1228,7 @@
     finally { UI.zipping = false; }
   }
   async function download(id) {
-    const d = idxNow(UI.pid); const p = d && live(d.photos).find((x) => x.id === id); if (!p) return;
+    const d = viewerIndex(); const p = d && live(d.photos).find((x) => x.id === id); if (!p) return;
     mini('Скачиваю оригинал…');
     try {
       const b = await getBin(origPath(p)); if (!b) { mini('Файл не найден на диске'); return; }
@@ -1170,13 +1251,25 @@
       if (a === 'closed') return;   // чекбокс — ниже, по change
       e.stopPropagation();
       const d = idxNow(UI.pid);
+      if(UI.mode==='recent'){
+        const r=UI.recent, album=el.closest('details.recent');
+        if(album) r.pid=album.dataset.pid;
+        if(a==='kind' || a==='nofilter' || a==='showfilter'){
+          if(a==='kind') r.kind=el.dataset.k;
+          if(a==='nofilter') r.filter=[];
+          if(a==='showfilter') r.showF=!r.showF;
+          else r.initialized=false;
+          render(); return;
+        }
+      }
       switch (a) {
+        case 'trecent': return openRecent();
         case 'close': close(); return;
         case 'settings': call('settings', {}, 2000); return;
         case 'recheck': BR.seen = false; await hello(); reloadOpen(); return;
         case 'retry': reloadOpen(); return;
-        case 'tvisit': UI.mode = 'visit'; UI.editT = false; UI.pick = false; UI.suggested = false; pickCaseForVisit(); render(); return;
-        case 'talbum': UI.mode = 'album'; UI.editT = false; UI.cmp = null; render(); return;
+        case 'tvisit': return personal('visit');
+        case 'talbum': return personal('album');
         case 'case': UI.userCase = true; UI.caseId = id; UI.caseDraft = null; UI.pick = false; UI.suggested = false; render(); return;
         case 'newcase': { const v = UI.visitId ? visitOf(UI.visitId) : (UI.ctx.visits || []).find((x) => x.isNew); UI.userCase = true; UI.caseId = null; UI.suggested = false; UI.caseDraft = draftFor(v); render(); return; }
         case 'pickcase': UI.pick = !UI.pick; render(); return;
@@ -1214,7 +1307,11 @@
     on('[data-a="closed"]', 'change', (e) => { const c = curCase(); if (c) { touch(c, { closed: e.currentTarget.checked }); render(); saveSoft(c.closed ? 'Случай отмечен завершённым' : 'Случай снова открыт'); } });
     // зубы случая / фильтр / «вне визита»
     on('[data-ct]', 'click', (e) => { const t = e.currentTarget.getAttribute('data-ct'); const c = curCase(), T = c || UI.caseDraft; if (!T) return; const S = new Set(T.teeth); S.has(t) ? S.delete(t) : S.add(t); if (c) { touch(c, { teeth: sortT([...S]) }); saveSoft(); } else T.teeth = sortT([...S]); render(); });
-    on('[data-ft]', 'click', (e) => { const t = e.currentTarget.getAttribute('data-ft'); const S = new Set(UI.filter); S.has(t) ? S.delete(t) : S.add(t); UI.filter = sortT([...S]); render(); });
+    on('[data-ft]', 'click', e=>{
+      const target=UI.mode==='recent'?UI.recent:UI, t=e.currentTarget.dataset.ft, selected=new Set(target.filter);
+      selected.has(t)?selected.delete(t):selected.add(t);
+      target.filter=sortT([...selected]); target.initialized=false; render();
+    });
     on('[data-at]', 'click', (e) => { const t = e.currentTarget.getAttribute('data-at'); const S = new Set(UI.add.teeth); S.has(t) ? S.delete(t) : S.add(t); UI.add.teeth = sortT([...S]); render(); });
     // поля
     on('[data-in="title"]', 'change', (e) => { const v = e.currentTarget.value.trim(); const c = curCase(); if (c) { if (v && v !== c.title) { touch(c, { title: v, auto: false }); saveSoft('Название сохранено'); } } else if (UI.caseDraft) UI.caseDraft.title = v; });

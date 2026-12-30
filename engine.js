@@ -1001,12 +1001,12 @@
       if (a) { closePanel(); a.click(); toast('Открыты «Планы лечения»'); } else toast('Откройте карточку пациента', 'warn');
       return;
     }
-    if (k === 'photo') { if (!PHV()) { toast('Модуль фото не загружен', 'warn'); return; } closePanel(); PHV().openAlbum(); return; }
+    if (k === 'photo') { if (!PHV()) { toast('Модуль фото не загружен', 'warn'); return; } closePanel(); PHV().openAlbum(!!PATV() && !PATV().hasContext()); return; }
     if (k === 'prep') { if (!PREPV() || (DOCS() && !DOCS().allowed('prep'))) return; if (isOpen && VIEW === 'prep') closePanel(); else openPanel('prep'); return; }
     if (k === 'print') { if (DOCS() && !DOCS().allowed('print')) return; if (!PRINTV()) { toast('Модуль печати не загружен', 'warn'); return; }
       if (isOpen && VIEW === 'print') closePanel(); else openPanel('print'); }
   }
-  const NEED_PAT = ['svc', 'diary', 'plan', 'prim', 'fview', 'prep', 'photo'];
+  const NEED_PAT = ['svc', 'diary', 'plan', 'prim', 'fview', 'prep'];
   const PATV = () => globalThis.SQNSMZ_PATIENTS || null;
   // после выбора пациента: открыть нужную вкладку карточки и выполнить нажатую кнопку
   async function afterPatient(k) {

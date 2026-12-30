@@ -3,36 +3,35 @@ const SQNS_GCAL_SERVER = (() => {
   'use strict';
   const ns = 'personal-v1:' + location.origin;
   const stored = () => GM_getValue(ns, null);
-  const same = (a,b) => a && b && a.local === b.local && a.external === b.external && a.instance === b.instance;
+  const serverOrigin = 'https://app.omega-stom.ru';
   function addresses() {
     try {
       const c = JSON.parse(localStorage.getItem('sqnsmz.serverAddresses'));
-      if (!/^[a-f0-9]{32}$/.test(c?.instance) || !(c.local || c.external)) return;
-      for (const url of [c.local,c.external]) if (url && (new URL(url).origin !== url || !url.startsWith('https://'))) return;
-      return {instance:c.instance,local:c.local,external:c.external};
+      if (location.origin !== 'https://app2.sqns.ru' || !/^\/admin(?:\/|$)/.test(location.pathname) ||
+          c?.version !== 2 || c.local !== serverOrigin || !/^[a-f0-9]{32}$/.test(c.instance)) return;
+      return {instance:c.instance,local:serverOrigin};
     } catch {}
   }
-  let clicked = 0, bearer, bearerSecret, until = 0;
-  document.addEventListener('click', event => {
-    if (event.isTrusted && event.composedPath().some(el => el.matches?.('[data-server-connect]')))
-      clicked = Date.now();
-  }, true);
+  // Project only the endpoint. The original GM record, vault key and receipt IDs
+  // must survive both a DNS change and a temporary failure to identify the server.
   const current = () => {
-    const link = stored();
-    return same(link,addresses()) ? link : null;
+    const link = stored(), a = addresses();
+    if (!a || link?.instance !== a.instance || !/^[a-f0-9]{64}$/.test(link.secret)) return null;
+    return {...a,secret:link.secret,state:link.state};
   };
+  let bearer, bearerSecret, until = 0;
   const error = (code, message) => ({ok:false,code,error:message});
-  const denied = () => error('no_access','Нет доступа к календарям. Проверьте разрешение в «Устройствах».');
+  const denied = () => error('no_access','Нет доступа к календарям. Проверьте вход в SQNS.');
   const uncertain = () => error('uncertain','Результат не подтверждён. Обновите календарь и проверьте запись перед повтором.');
   const offline = () => error('offline','Нет связи с сервером.');
   const messages = {
-    no_access:'Нет прав на календарь или устройство отключено.',
+    no_access:'Нет доступа к календарю.',
     not_ours:'Подтвердите изменение записи, созданной вне SQNS.',
     changed:'Запись уже изменили. Обновите расписание.',
     conflict:'Настройки изменились на другом ПК.',
     server_source:'Включите прямой OAuth на сервере.',
     print_invalid:'Проверьте размер или формат логотипа и длину текстов печати.',
-    first_boot:'Сначала откройте запись на первом одобренном ПК.',
+    first_boot:'Настройки календаря пока недоступны.',
     unsupported:'Перенос доступен для одиночных записей без участников.',
     scope:'Обновите разрешение Google на сервере для изменения событий.',
     unlinked:'Этот профиль врача не привязан к аккаунту ОМЕГИ.',
@@ -75,9 +74,9 @@ const SQNS_GCAL_SERVER = (() => {
       });
     });
   }
-  async function route(link, target = 'calendar', externalOnly = false, clinicalBlock = null) {
+  async function route(link, target = 'calendar', clinicalBlock = null) {
     const mode = target === true ? 'print' : target || 'calendar';
-    for (const url of new Set([externalOnly ? null : link.local,link.external])) {
+    for (const url of [link.local]) {
       if (!url) continue;
       // The extension Origin is not a SQNS page Origin. Probe without credentials.
       const endpoint=url+'/api/server/v1/calendar';
@@ -116,10 +115,10 @@ const SQNS_GCAL_SERVER = (() => {
     }
     return offline();
   }
-  async function handshake(link,url,manual) {
+  async function handshake(link,url) {
     const res = await request(url,{op:'connect',origin:location.origin,instance:link.instance,
-      credential:link.secret,request:manual},6000);
-    if (!same(link,current()) || stored().secret !== link.secret) return denied();
+      credential:link.secret,request:false},6000);
+    if (current()?.secret !== link.secret) return denied();
     if (res.code==='no_access' || (res.ok && res.state!=='approved'))
       GM_setValue(cacheKey(link)+'.denied',true);
     if (res.ok) {
@@ -133,36 +132,27 @@ const SQNS_GCAL_SERVER = (() => {
   async function connect(manual, notify) {
     const a=addresses();
     if (!a) return denied();
-    let link=current();
-    if (manual && clicked && Date.now()-clicked < 30000) {
-      clicked=0;
-      if (!link || link.state==='unknown') {
-        const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), x=>x.toString(16).padStart(2,'0')).join('');
-        link={...a,secret,state:'pending'};
-        GM_setValue(ns,link);
-        bearer=null;
-      }
-    } else manual=false;
-    if (!link) return {ok:true,state:'unlinked'};
+    const link=current();
+    if (!link) return denied();
     const url=await route(link);
     if (typeof url!=='string') return url;
-    const r=await handshake(link,url,manual);
-    if (manual && r.state==='approved') GM_deleteValue(cacheKey(link)+'.denied');
+    const r=await handshake(link,url);
+    if (r.state==='approved') GM_deleteValue(cacheKey(link)+'.denied');
     if (r.ok && r.state!==link.state) notify();
     if (r.state==='approved' && GM_getValue(cacheKey(link),null)?.dirty && active())
       void handle({op:'config'},SQNS_GCAL_DIRECT).catch(()=>{});
     return r;
   }
-  async function send(link, payload, target = 'calendar', externalOnly = false) {
+  async function send(link, payload, target = 'calendar') {
     const mode = target === true ? 'print' : target || 'calendar';
-    const url=await route(link,mode,externalOnly,payload.op==='clinical' ? payload.block : null);
+    const url=await route(link,mode,payload.op==='clinical' ? payload.block : null);
     if (typeof url!=='string') {
       if (mode==='calendar' && url.code==='no_access') GM_setValue(cacheKey(link)+'.denied',true);
       return url;
     }
     if (!bearer || bearerSecret!==link.secret || Date.now()>until) {
       const authUrl = mode==='calendar' ? url : url.replace(/\/(print|preferences|recommendations)$/,'/calendar');
-      const auth=await handshake(link,authUrl,false);
+      const auth=await handshake(link,authUrl);
       if (!auth.ok || auth.state!=='approved') return auth.code==='offline'?offline():denied();
     }
     if (current()?.secret!==link.secret) return denied();
@@ -439,9 +429,7 @@ const SQNS_GCAL_SERVER = (() => {
             const {known} = await storage.read();
             return !known[dependency.key]?.conflict && known[dependency.key]?.hash === dependency.hash;
           });
-          let result = ready ? await send(link,payload) : {code:'clinical_conflict'};
-          if (result.code==='offline' && link.local && link.external && link.local!==link.external &&
-              clinicalLink()?.secret===link.secret) result=await send(link,payload,false,true);
+          const result = ready ? await send(link,payload) : {code:'clinical_conflict'};
           if (clinicalLink()?.secret !== link.secret) break;
           if (result.code==='upgrade') {
             unsupported.add(payload.block);

@@ -5,21 +5,15 @@
   const STATUS_PATH = '/api/server/v1/status';
   const CHECK_INTERVAL = 60000;
   const INSTANCE = /^[a-f0-9]{32}$/;
-  const labels = [['local', 'Локальный адрес сервера'], ['external', 'Внешний адрес сервера']];
+  const DEFAULT = 'https://app.omega-stom.ru';
+  const labels = [['local', 'Адрес сервера']];
   const messages = {
-    local: 'Локальный режим',
-    checking: 'Проверяем сервер…',
-    pending: 'Заявка',
-    approved: 'Устройство разрешено',
-    unknown: 'Нет доступа · Подключить заново',
-    unlinked: 'Сервер доступен · Нажмите «Подключить»',
-    full: 'Очередь заявок заполнена',
-    deviceError: 'Не удалось проверить устройство',
-    connected: 'Сервер подключён',
-    unavailable: 'Сервер недоступен',
+    local:'Локальный режим', checking:'Проверяем сервер…',
+    approved:'Сервер подключён', unavailable:'Сервер недоступен',
+    deviceError:'Нет подключения к ОМЕГЕ',
   };
-  let deviceCode = '';
-  const caption = () => messages[state] + (deviceCode ? ' · ' + deviceCode : '');
+  let detail = '';
+  const caption = () => detail || messages[state];
   const roots = new Set();
   let state = 'local', route = '', pending = null, timer;
   const css = `
@@ -38,12 +32,12 @@
   .dp-server button:disabled{opacity:.52;cursor:default}
   .dp-server [data-server-error]:empty{display:none}
   `;
-  const routeTitle = () => route === 'local' ? 'Локальный адрес' : route === 'external' ? 'Внешний адрес' : '';
+  const routeTitle = () => route;
   const statusHtml = () => '<span class="sqnsmz-server-status" data-state="' + state +
     '" title="' + routeTitle() + '">' + caption() + '</span>';
 
   function show(next, through = '', code = '') {
-    deviceCode = code;
+    detail = code;
     state = next;
     route = through;
     for (const root of roots) {
@@ -66,23 +60,26 @@
   }
 
   function savedAddresses() {
-    const empty = { local: '', external: '', instance: '' };
+    // Keep the local field for print, preferences and recommendations.
+    const empty = {version:2, local:DEFAULT, instance:''};
     try {
-      const saved = JSON.parse(localStorage.getItem(KEY)) || {};
-      return {
-        local: address(typeof saved.local === 'string' ? saved.local : ''),
-        external: address(typeof saved.external === 'string' ? saved.external : ''),
-        instance: typeof saved.instance === 'string' && INSTANCE.test(saved.instance) ? saved.instance : '',
-      };
+      const raw = localStorage.getItem(KEY);
+      const old = JSON.parse(raw) || {};
+      const config = {...empty, instance: INSTANCE.test(old.instance) ? old.instance : ''};
+      if (old.version === 2) config.local = address(old.local) || DEFAULT;
+      if (old.version !== 2) {
+        if (raw && !localStorage.getItem(KEY+'.beforeDNS')) localStorage.setItem(KEY+'.beforeDNS',raw);
+        save(config);
+      }
+      return config;
     } catch { return empty; }
   }
 
   function save(config) {
-    if (config.local || config.external) localStorage.setItem(KEY, JSON.stringify(config));
-    else localStorage.removeItem(KEY);
+    localStorage.setItem(KEY, JSON.stringify({...config, version:2}));
   }
 
-  const sameAddresses = (a, b) => a.local === b.local && a.external === b.external;
+  const sameAddresses = (a,b) => a.local === b.local;
 
   function cancel() {
     clearTimeout(timer);
@@ -131,16 +128,6 @@
     }
     return pickDefaults(prev?.value);
   }
-  function receiveDefaults(id, sent, remote) {
-    if (!remote || !INSTANCE.test(remote.rev)) return;
-    const value = pickDefaults(remote.value);
-    if (!value || JSON.stringify(cached(id)) !== JSON.stringify(sent)) return;
-    if (sent?.dirty && sent.rev && JSON.stringify(sent.value) !== JSON.stringify(value))
-      localStorage.setItem(defaultsKey(id)+'.conflict', JSON.stringify(sent));
-    localStorage.setItem(defaultsKey(id), JSON.stringify({rev:remote.rev,value}));
-    onDefaults?.(value);
-  }
-
   async function calendarPresence(manual) {
     const id = crypto.randomUUID();
     return new Promise(resolve => {
@@ -151,13 +138,12 @@
       };
       const receive = event => {
         const r = event.data;
-        if (event.origin !== location.origin || r?.sqnsgc !== 'a' || r.id !== id) return;
+        if (event.source !== window || event.origin !== location.origin || r?.sqnsgc !== 'a' || r.id !== id) return;
         const issues = {offline:'Нет связи из Tampermonkey', no_access:'Сервер отклонил проверку',
-          upgrade:'Обновите сервер', response:'Неверный ответ сервера', invalid:'Сервер отклонил заявку',
+          upgrade:'Обновите сервер', response:'Неверный ответ сервера', invalid:'Сервер отклонил запрос',
           bridge:'Ошибка моста Google', unavailable:'Сервис временно недоступен'};
         if (!r.ok) return finish(['deviceError',Object.hasOwn(issues,r.code) ? issues[r.code] : 'Ошибка подключения']);
-        if (!['approved','pending','unknown','unlinked','full'].includes(r.state)) return finish(['deviceError','Неизвестный ответ']);
-        finish([r.state, /^[A-F0-9]{10}$/.test(r.code) ? r.code : '']);
+        finish(r.state === 'approved' ? ['approved',''] : ['deviceError','Проверьте вход в SQNS']);
       };
       const timer = setTimeout(()=>finish(['deviceError','Нет ответа от моста Google']),17000);
       window.addEventListener('message',receive);
@@ -165,47 +151,15 @@
     });
   }
 
-  async function presence(config, key, manual, signal) {
-    const storageKey = 'sqnsmz.presence.' + config.instance;
-    try {
-      let record = JSON.parse(localStorage.getItem(storageKey) || 'null');
-      if (!record || !sameAddresses(config, record) || !/^[a-f0-9]{64}$/.test(record.token)) {
-        if (!manual) return ['unlinked', ''];
-        const token = Array.from(crypto.getRandomValues(new Uint8Array(32)),
-          byte => byte.toString(16).padStart(2, '0')).join('');
-        record = {token, local:config.local, external:config.external};
-        localStorage.setItem(storageKey, JSON.stringify(record));
-      }
-      const sent = cached(config.instance);
-      const schedule = sent?.dirty && pickDefaults(sent.value) ?
-        {rev:sent.rev, value:pickDefaults(sent.value)} : undefined;
-      const response = await fetch(config[key] + '/api/server/v1/device', {
-        method:'POST', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer', cache:'no-store',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({token:record.token, instance:config.instance, request:manual, schedule}),
-        signal:AbortSignal.any([signal, AbortSignal.timeout(6000)]),
-      });
-      if (!response.ok || response.redirected) throw Error();
-      const result = await response.json();
-      if (result.state === 'approved' && !signal.aborted && savedAddresses().instance === config.instance)
-        receiveDefaults(config.instance, sent, result.schedule);
-      if (result.state === 'unknown') return ['unknown', ''];
-      if (result.state === 'full') return ['full', ''];
-      if (['approved','pending'].includes(result.state) && /^[A-F0-9]{10}$/.test(result.code))
-        return [result.state, result.code];
-    } catch { /* Leave local features available. */ }
-    return ['deviceError', ''];
-  }
-
   function watch() {
     clearTimeout(timer);
-    if (!pending && document.visibilityState === 'visible' && savedAddresses().instance) {
+    if (!pending && document.visibilityState === 'visible') {
       timer = setTimeout(() => check(savedAddresses()), CHECK_INTERVAL);
     }
   }
 
   async function check(config, manual = false) {
-    if (!config.local && !config.external) return;
+    if (location.hostname !== 'app2.sqns.ru' || !/^\/admin(?:\/|$)/.test(location.pathname)) return;
     cancel();
     const current = new AbortController();
     pending = current;
@@ -213,14 +167,14 @@
     let message = 'Проверьте адрес сервера и доступ браузера к локальной сети.';
     try {
       for (const [key] of labels) {
-        if (!config[key] || (key === 'external' && config.external === config.local)) continue;
+        if (!config[key]) continue;
         const info = await identify(config[key], current.signal, manual);
         const instance = info?.instance;
         const latest = savedAddresses();
         if (current.signal.aborted || !sameAddresses(config, latest) || config.instance !== latest.instance) return;
         if (!instance) continue;
         if (config.instance && config.instance !== instance) {
-          message = 'По этому адресу отвечает другая установка SQNS. Проверьте адреса сервера.';
+          message = 'По этому адресу отвечает другая установка SQNS. Проверьте адрес сервера.';
           break;
         }
         try {
@@ -229,17 +183,10 @@
           show('local');
           return 'Браузер не сохранил подключение. Проверьте доступ к локальному хранилищу.';
         }
-        if (info.devices === true) {
-          const [deviceState, code] = info.scriptCalendar ? await calendarPresence(manual) : await presence({...config, instance}, key, manual, current.signal);
-          if (current.signal.aborted || !sameAddresses(savedAddresses(), config) ||
-              savedAddresses().instance !== instance) return;
-          if (deviceState === 'deviceError' && key === 'local' && config.external &&
-              config.external !== config.local) {
-            config = {...config, instance};
-            continue;
-          }
-          show(deviceState, key, code);
-        } else show('connected', key);
+        const [result, reason] = await calendarPresence(manual);
+        if (current.signal.aborted || !sameAddresses(savedAddresses(), config) ||
+            savedAddresses().instance !== instance) return;
+        show(result, config.local, reason);
         return;
       }
       show('unavailable');
@@ -262,10 +209,10 @@
       '<form class="dp-f dp-server" data-server-form>' +
       labels.map(([key, label]) => '<label class="dp-l" for="sqnsmz-server-' + key + '">' + label + '</label>' +
         '<input id="sqnsmz-server-' + key + '" data-address="' + key + '" type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="255">').join('') +
-      '<div class="dp-hint">Можно указать один адрес или оба. Локальный адрес используется первым.</div>' +
+      '<div class="dp-hint">Подключение автоматически после входа в SQNS.</div>' +
       '<div class="dp-note bad" role="alert" data-server-error></div>' +
       '<div class="dp-b"><button class="dp-no" type="button" data-server-back>Назад</button><span class="sp"></span>' +
-      '<button class="dp-no" type="submit">Сохранить</button><button class="dp-ok" type="submit" data-server-connect>Подключить</button></div></form>';
+      '<button class="dp-ok" type="submit">Сохранить</button></div></form>';
   }
 
   function bind(panel, back, onSave) {
@@ -274,23 +221,19 @@
     const stored = savedAddresses();
     const fields = [...form.querySelectorAll('[data-address]')];
     const error = form.querySelector('[data-server-error]');
-    const connect = form.querySelector('[data-server-connect]');
-    const updateButton = () => { connect.disabled = !fields.some(field => field.value.trim()); };
     for (const field of fields) {
       field.value = stored[field.dataset.address];
-      field.addEventListener('input', updateButton);
       field.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') event.stopPropagation();
       });
     }
-    updateButton();
     form.querySelector('[data-server-back]').onclick = back;
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const next = {};
       error.textContent = '';
       for (const field of fields) {
-        try { next[field.dataset.address] = address(field.value); }
+        try { next[field.dataset.address] = address(field.value) || DEFAULT; }
         catch {
           error.textContent = 'Укажите HTTPS-адрес без пути, например https://server.example:8444.';
           field.focus();
@@ -302,28 +245,19 @@
       next.instance = changed ? '' : current.instance;
       try { save(next); }
       catch {
-        error.textContent = 'Браузер не сохранил адреса. Проверьте доступ к локальному хранилищу.';
+        error.textContent = 'Браузер не сохранил адрес. Проверьте доступ к локальному хранилищу.';
         return;
       }
       if (changed) { cancel(); show('local'); }
       for (const field of fields) field.value = next[field.dataset.address];
-      if (event.submitter !== connect) {
-        updateButton();
-        onSave();
-        return;
-      }
-      for (const control of form.querySelectorAll('input, button[type="submit"]')) control.disabled = true;
-      try { error.textContent = await check(next, true) || ''; }
-      finally {
-        for (const control of form.querySelectorAll('input, button[type="submit"]')) control.disabled = false;
-        updateButton();
-      }
+      onSave();
+      void check(next, true);
     });
   }
 
   function resume() {
     const config = savedAddresses();
-    if (config.instance && document.visibilityState === 'visible') check(config);
+    if (document.visibilityState === 'visible') check(config);
   }
 
   window.addEventListener('storage', (event) => {

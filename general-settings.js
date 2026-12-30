@@ -2,14 +2,13 @@
 (function () {
   'use strict';
   const KEY = 'sqnsmz.serverAddresses';
-  const STATUS_PATH = '/api/server/v1/status';
   const CHECK_INTERVAL = 60000;
   const INSTANCE = /^[a-f0-9]{32}$/;
   const DEFAULT = 'https://app.omega-stom.ru';
   const labels = [['local', 'Адрес сервера']];
   const messages = {
     local:'Локальный режим', checking:'Проверяем сервер…',
-    approved:'Сервер подключён', unavailable:'Сервер недоступен',
+    connected:'Сервер подключён', unavailable:'Сервер недоступен',
     deviceError:'Нет подключения к ОМЕГЕ',
   };
   let detail = '';
@@ -66,7 +65,7 @@
       const raw = localStorage.getItem(KEY);
       const old = JSON.parse(raw) || {};
       const config = {...empty, instance: INSTANCE.test(old.instance) ? old.instance : ''};
-      if (old.version === 2) config.local = address(old.local) || DEFAULT;
+      if (old.version === 2 && old.local !== DEFAULT) save(config);
       if (old.version !== 2) {
         if (raw && !localStorage.getItem(KEY+'.beforeDNS')) localStorage.setItem(KEY+'.beforeDNS',raw);
         save(config);
@@ -87,17 +86,20 @@
     pending = null;
   }
 
-  async function identify(url, signal, manual) {
-    try {
-      const response = await fetch(url + STATUS_PATH, {
-        credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(manual ? 12000 : 4000)]),
-      });
-      if (!response.ok || response.redirected) return '';
-      const info = await response.json();
-      return info?.ok === true && info.service === 'sqns-personal' && info.version === 1 &&
-        typeof info.instance === 'string' && INSTANCE.test(info.instance) ? info : null;
-    } catch { return ''; }
+  async function identify() {
+    // The isolated bridge can reach local HTTPS even when page fetch is restricted.
+    const id=crypto.randomUUID();
+    return new Promise(resolve=>{
+      const done=result=>{window.removeEventListener('message',receive);clearTimeout(timer);resolve(result);};
+      const receive=e=>{
+        const r=e.data;
+        if(e.source!==window || e.origin!==location.origin || r?.sqnsgc!=='a' || r.id!==id) return;
+        done(r.ok && INSTANCE.test(r.data?.instance) ? r.data : null);
+      };
+      const timer=setTimeout(()=>done(null),8500);
+      window.addEventListener('message',receive);
+      window.postMessage({sqnsgc:'q',op:'omegaStatus',id},location.origin);
+    });
   }
 
   // Only the three non-personal defaults. Never serialize the calendar configuration.
@@ -122,7 +124,7 @@
         JSON.stringify(prev?.value) !== JSON.stringify(value)) {
       try {
         localStorage.setItem(defaultsKey(id), JSON.stringify({rev:prev?.rev || '', value, dirty:true}));
-        if (state === 'approved' && !pending) check(config);
+        if (state === 'connected' && !pending) check(config);
       } catch { return value; }
       return value;
     }
@@ -143,7 +145,7 @@
           upgrade:'Обновите сервер', response:'Неверный ответ сервера', invalid:'Сервер отклонил запрос',
           bridge:'Ошибка моста Google', unavailable:'Сервис временно недоступен'};
         if (!r.ok) return finish(['deviceError',Object.hasOwn(issues,r.code) ? issues[r.code] : 'Ошибка подключения']);
-        finish(r.state === 'approved' ? ['approved',''] : ['deviceError','Проверьте вход в SQNS']);
+        finish(r.state === 'connected' ? ['connected',''] : ['deviceError','Проверьте вход в SQNS']);
       };
       const timer = setTimeout(()=>finish(['deviceError','Нет ответа от моста Google']),17000);
       window.addEventListener('message',receive);
@@ -154,7 +156,7 @@
   function watch() {
     clearTimeout(timer);
     if (!pending && document.visibilityState === 'visible') {
-      timer = setTimeout(() => check(savedAddresses()), CHECK_INTERVAL);
+      timer = setTimeout(() => check(savedAddresses()), state==='connected' ? CHECK_INTERVAL : 10000);
     }
   }
 
@@ -168,7 +170,8 @@
     try {
       for (const [key] of labels) {
         if (!config[key]) continue;
-        const info = await identify(config[key], current.signal, manual);
+        const info = await identify();
+        if(info && info.lanBridge!==2){ show('deviceError','','Доступно только в рабочей сети'); return; }
         const instance = info?.instance;
         const latest = savedAddresses();
         if (current.signal.aborted || !sameAddresses(config, latest) || config.instance !== latest.instance) return;
@@ -209,7 +212,7 @@
       '<form class="dp-f dp-server" data-server-form>' +
       labels.map(([key, label]) => '<label class="dp-l" for="sqnsmz-server-' + key + '">' + label + '</label>' +
         '<input id="sqnsmz-server-' + key + '" data-address="' + key + '" type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="255">').join('') +
-      '<div class="dp-hint">Подключение автоматически после входа в SQNS.</div>' +
+      '<div class="dp-hint">Скрипт подключается автоматически после входа в SQNS.</div>' +
       '<div class="dp-note bad" role="alert" data-server-error></div>' +
       '<div class="dp-b"><button class="dp-no" type="button" data-server-back>Назад</button><span class="sp"></span>' +
       '<button class="dp-ok" type="submit">Сохранить</button></div></form>';
@@ -233,9 +236,9 @@
       const next = {};
       error.textContent = '';
       for (const field of fields) {
-        try { next[field.dataset.address] = address(field.value) || DEFAULT; }
+        try { next[field.dataset.address] = address(field.value) || DEFAULT; if(next[field.dataset.address]!==DEFAULT) throw Error(); }
         catch {
-          error.textContent = 'Укажите HTTPS-адрес без пути, например https://server.example:8444.';
+          error.textContent = 'Для этой клиники укажите https://app.omega-stom.ru.';
           field.focus();
           return;
         }
@@ -272,5 +275,8 @@
   });
   globalThis.SQNSMZ_GENERAL = { css, scheduleDefaults, watchDefaults(fn) { onDefaults = fn; }, get statusHtml() { return statusHtml(); }, render, bind,
     track(root) { roots.add(root); } };
+  window.addEventListener('message',e=>{
+    if(e.origin===location.origin && e.data?.sqnsgc==='ready' && state!=='connected' && !pending) resume();
+  });
   resume();
 })();

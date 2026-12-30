@@ -29,8 +29,24 @@ const run = name=>vm.runInContext(fs.readFileSync(__dirname+'/'+name+'.js','utf8
   assert.deepEqual(JSON.parse(data.get(key)),{version:2,local,instance});
   assert.equal(data.get(key+'.beforeDNS'),JSON.stringify(old));
   assert.equal(data.get('unrelated'),'stay');
+  data.set('currentUserId','123');
+  data.set('currentEmployeeId','456');
+  data.set('currentOrgId','789');
+  Object.assign(ctx,{AbortSignal,GM_deleteValue:k=>gm.delete(k),
+    navigator:{locks:{request:(name,f,cb)=>cb?cb(null):f()}},
+    fetch:async()=>({ok:true,json:async()=>({model:{employeeInfo:{userID:123}}})}),
+    GM_xmlhttpRequest:r=>{
+      assert.equal(r.anonymous,true);
+      assert.equal(r.headers['X-Omega-Bridge'],'2');
+      assert(!r.data.includes(stored.secret));
+      assert.equal(JSON.parse(r.data).actor.employee,'456');
+      r.onload({status:200,responseText:JSON.stringify({ok:true,state:'connected',instance})});
+    }});
+  run('sqns-link');
   run('gcal-server');
   const bridge=vm.runInContext('SQNS_GCAL_SERVER',ctx);
+  assert.equal(bridge.current(),null);
+  assert.equal((await bridge.connect(false,()=>{})).state,'connected');
   const link=bridge.current();
   assert.equal(link.local,local);
   assert.equal(link.secret,stored.secret);
@@ -51,5 +67,12 @@ const run = name=>vm.runInContext(fs.readFileSync(__dirname+'/'+name+'.js','utf8
     assert.equal(bridge.current(),null);
   }
   assert.equal(gm.size,2);
-  console.log('N5.1 DNS, encrypted outbox and receipts PASS');
+  data.set(key,JSON.stringify({version:2,local,instance}));
+  gm.delete(ns);
+  assert.equal((await bridge.connect(false,()=>{})).state,'connected');
+  assert.match(gm.get(ns).secret,/^[a-f0-9]{64}$/);
+  data.set('currentEmployeeId','457');
+  assert.equal(bridge.current(),null);
+  assert.equal((await bridge.connect(false,()=>{})).ok,false);
+  console.log('N5.1 new PC, DNS, encrypted outbox, receipts and doctor switch PASS');
 })().catch(err=>{console.error(err);process.exitCode=1;});

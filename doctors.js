@@ -151,6 +151,9 @@
     if (ST.mode === 'doc') {
       const d = byId(activeId());
       prefs.setDoctor(d && d.eid != null && d.eid !== '' ? String(d.eid) : null);
+    } else if (ST.mode === 'unknown' && ST.me && TAB_UID === raw('currentUserId')) {
+      // A local shortcut is optional on a new computer.
+      prefs.setDoctor(raw('currentEmployeeId'));
     } else prefs.setDoctor(null);
   }
   function applyServerProfile(evt) {

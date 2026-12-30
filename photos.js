@@ -833,7 +833,7 @@
       '<p><a href="' + BRIDGE_URL + '" target="_blank" rel="noopener"><b>Установить модуль хранилища</b></a> → Tampermonkey → «Установить» → обновите страницу (F5).</p><button class="btn" data-a="recheck">Проверить снова</button></div>';
   }
   function notConfigured() {
-    return '<div class="msg"><div class="ic">⚙️</div><h2>Хранилище фото не настроено</h2><p>Проверьте подключение фотомоста в Tampermonkey.</p><button class="btn pri" data-a="settings">⚙ Настроить хранилище</button> <button class="btn" data-a="recheck">Проверить снова</button></div>';
+    return '<div class="msg"><div class="ic">⚙️</div><h2>Проверьте подключение к ОМЕГЕ</h2><p>Обновите модуль хранилища и откройте SQNS в рабочей сети.</p><button class="btn pri" data-a="settings">⚙ Настроить хранилище</button> <button class="btn" data-a="recheck">Проверить снова</button></div>';
   }
   function tile(p, opts) {
     opts = opts || {};

@@ -1,0 +1,62 @@
+// Node 20+. No network. Exercise the real SQNS upload, bridge and visit selector.
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const origin = 'https://app2.sqns.ru';
+const profile = { origin, device:'dev', key:'00'.repeat(32), patients:['42'],
+  inbox:{ host:'example.invalid', vol:'vol', user:'fake', pass:'fake' } };
+let status = 200, offline = false, raw, header, stored;
+const ops = [], listeners = [];
+global.location = { origin };
+global.window = global;
+global.addEventListener = (name,f) => { if (name === 'message') listeners.push(f); };
+global.postMessage = data => queueMicrotask(() => listeners.forEach(f => f({source:window, origin, data:structuredClone(data)})));
+global.GM_getValue = (k,v) => k === 'omegaPhotoV1' ? profile : v;
+global.GM_xmlhttpRequest = r => {
+  if (r.method === 'POST') {
+    raw = r.data;
+    header = r.headers['X-Omega-Photo'];
+    return r.onload({status,responseText:'{"ok":true,"state":"saved"}'});
+  }
+  assert(r.url.includes('/omega-inbox/'));
+  if (offline) return r.onerror({});
+  ops.push(r.method + ' ' + r.url.split('/').pop());
+  if (r.method === 'GET') return r.onload({status:200,response:stored});
+  if (r.url.endsWith('packet.json')) stored = r.data;
+  r.onload({status:201});
+};
+const source = fs.readFileSync(__dirname+'/photos.js','utf8');
+assert(source.includes('const NAS = false;'));
+const bridge = fs.readFileSync(__dirname+'/sqns-photo-bridge.user.js','utf8');
+vm.runInThisContext(bridge.replace('  announce();','  globalThis.handleN4 = handle; announce();'));
+vm.runInThisContext(source.replace('const NAS = false;', 'const NAS = true;')
+  .replace('_test: { readme', '_test: { upload, readme'));
+async function main() {
+  const api = SQNSMZ_PHOTOS;
+  api.init({ctx:()=>({pid:'42'}), saveVisit:async ()=>'000789'});
+  const data = {cases:[{id:'case',teeth:[]}],photos:[
+    {id:'a',caseId:'case',visitId:789},{id:'b',caseId:'case',visitId:'789'},
+    {id:'c',caseId:'case',visitId:'789',del:1},{id:'d',caseId:'case',visitId:null}]};
+  api._test.IDX.set('42',{d:data,t:Date.now()});
+  assert.equal(api.count('42','789'),2);
+  assert.equal(api.count('42','000789'),0);
+  const it = {pid:'42', name:'n4.cr3', file:new File(['example'],'n4.cr3'),meta:{caseId:'case',section:'before',visitNew:true,doc:'test',date:'2026-12-30'}};
+  await api._test.upload(it);
+  assert.equal(it.msg,'Сохранено');
+  assert.equal(api.count('42','000789'),1);
+  assert.equal(api.count('42','789'),2);
+  assert.equal(JSON.parse(JSON.parse(raw).body).changes.at(-1).after.visitId,'000789');
+  assert.match(header,/^dev\.\d+\.[0-9a-f]{64}$/);
+  const first = raw;
+  const req = {op:'nasWrite', operation:'e'.repeat(32),pid:'42',changes:[],files:{}};
+  status = 403;
+  await assert.rejects(handleN4(req));
+  assert.equal(ops.length,0);
+  status = 0;
+  assert.equal((await handleN4(req)).state,'queued');
+  assert.deepEqual(ops,['MKCOL ','PUT packet.json','GET packet.json','PUT READY']);
+  offline = true;
+  await assert.rejects(handleN4(req));
+  await assert.rejects(handleN4({op:'put',path:'p42/index.json'}));
+  if (process.argv.includes('--packet')) process.stdout.write(first);
+  else console.log('N4 script PASS');
+}
+main().catch(e=>{console.error(e);process.exit(1);});

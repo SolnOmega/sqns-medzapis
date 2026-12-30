@@ -7,7 +7,8 @@
  * ===================================================================== */
 (function () {
   'use strict';
-  const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-photo-bridge.user.js';
+  const NAS = false; // N5 only, never inferred from an outage
+  const BRIDGE_URL = 'https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js';
   const SECT = [['before', 'До лечения'], ['process', 'Процесс лечения'], ['after', 'После лечения']];
   const SECT_L = Object.fromEntries(SECT);
   const isRg = (p) => p && p.type === 'xray';
@@ -94,6 +95,8 @@
     if (m.sqnsph === 'a') { const p = BR.pend.get(m.id); if (p) { BR.pend.delete(m.id); clearTimeout(p.t); p.res(m); } }
   });
   function call(op, o, ms) {
+    if (NAS && op === 'get') { op = 'nasRead'; o = { ...o, operation:operation() }; ms = 260000; }
+    if (NAS && ['put','move','mkcol'].includes(op)) throw Error('Прямая запись отключена');
     return new Promise((res) => {
       const id = 'p' + (++BR.seq) + '_' + Date.now().toString(36);
       const t = setTimeout(() => { BR.pend.delete(id); res({ ok: false, status: 0, error: 'нет ответа от модуля хранилища', timeout: true }); }, ms || 330000);
@@ -187,8 +190,8 @@
     if (e && e.d && !force && Date.now() - e.t < 60000) return Promise.resolve(e.d);
     if (!e) IDX.set(pid, e = { d: null, t: 0 });
     e.p = (async () => {
-      try { const j = await getJSON(pdir(pid) + 'index.json'); e.d = mergeIdx(j, e.d); e.t = Date.now(); e.err = null; cput('idx:' + pid, JSON.stringify(e.d));
-        if (j && live(e.d.photos).length) { const pi = identFor(pid); if (pi && !sameIdent(e.d.patient, pi)) setTimeout(() => saveIdx(pid).catch(() => {}), 0); }   // папки без подписи — подписать
+      try { const j = await getJSON(pdir(pid) + 'index.json'); e.d = NAS ? (j || {v:1,cases:[],photos:[]}) : mergeIdx(j, e.d); e.t = Date.now(); e.err = null; cput('idx:' + pid, JSON.stringify(e.d));
+        if (!NAS && j && live(e.d.photos).length) { const pi = identFor(pid); if (pi && !sameIdent(e.d.patient, pi)) setTimeout(() => saveIdx(pid).catch(() => {}), 0); }   // папки без подписи — подписать
         return e.d; }
       catch (err) { e.err = String(err.message || err); throw err; }
       finally { e.p = null; }
@@ -237,7 +240,56 @@
     return L.join('\r\n') + '\r\n';
   }
   // запись: перечитать с диска → слить по id (новее по upd) → записать; записи одного пациента — по очереди
+  const operation = () => crypto.randomUUID().replaceAll('-', '');
+  const originals = new WeakMap();
+  const waiting = 'На Keenetic, ожидает синхронизации';
+  async function sendPhoto(request) {
+    const r = await must(call('nasWrite', request, 900000));
+    if (!['saved', 'queued'].includes(r.state)) throw Error('Нет подтверждения');
+    return r.state;
+  }
+  function saveChanges(pid) {
+    const d = idxNow(pid), changes = [];
+    for (const kind of ['photos', 'cases']) for (const row of d[kind]) {
+      if (!originals.has(row)) continue;
+      changes.push({ kind, before: originals.get(row), after: structuredClone(row) });
+      originals.delete(row);
+    }
+    if (!changes.length) return Promise.resolve();
+    const req = { operation:operation(), pid, changes, files:{}, patient:identFor(pid) };
+    const task = (SAVEQ.get(pid) || Promise.resolve()).catch(() => {}).then(async () => {
+      try {
+        const state = await sendPhoto(req);
+        if (state === 'saved') cput('idx:' + pid, JSON.stringify(d));
+        return state;
+      } catch (e) {
+        IDX.delete(pid);
+        await loadIdx(pid, true).catch(() => {});
+        render();
+        throw e;
+      }
+    });
+    SAVEQ.set(pid, task);
+    return task;
+  }
+  async function deliver(it) {
+    const req = it.request, state = await sendPhoto(req);
+    it.st = 'done';
+    it.msg = state === 'queued' ? waiting : 'Сохранено';
+    const e = IDX.get(it.pid);
+    if (state === 'saved' && e && e.d) {
+      for (const c of req.changes) {
+        const rows = e.d[c.kind], i = rows.findIndex(x => x.id === c.after.id);
+        if (i < 0) rows.push(c.after);
+        else if (JSON.stringify(rows[i]) === JSON.stringify(c.before)) rows[i] = c.after;
+      }
+      e.t = Date.now();
+      cput('idx:' + it.pid, JSON.stringify(e.d));
+    }
+    delete it.request;
+  }
   function saveIdx(pid) {
+    if (NAS) return saveChanges(pid);
     const prev = SAVEQ.get(pid) || Promise.resolve();
     const p = prev.catch(() => {}).then(async () => {
       const e = IDX.get(pid); if (!e || !e.d) return;
@@ -259,7 +311,7 @@
     SAVEQ.set(pid, p);
     return p;
   }
-  function touch(x, ch) { Object.assign(x, ch, { upd: Date.now() }); }
+  function touch(x, ch) { if (NAS && !originals.has(x)) originals.set(x, structuredClone(x)); Object.assign(x, ch, { upd: Date.now() }); }
   function count(pid, vid) {
     const d = pid && idxNow(String(pid)); if (!d) return null;
     return live(d.photos).filter((p) => vid == null || String(p.visitId) === String(vid)).length;
@@ -423,20 +475,22 @@
     try {
       for (;;) {
         const it = Q.list.find((x) => x.st === 'wait'); if (!it) break;
-        try { await upload(it); } catch (e) { it.st = 'err'; it.msg = String((e && e.message) || e); }
+        try { await upload(it); } catch (e) { it.st = 'err'; it.msg = (NAS ? 'Не сохранено · ' : '') + String((e && e.message) || e); }
         it.file = null; if (it.st !== 'err') it.fileKeep = null;
         repaint();
       }
     } finally { Q.busy = false; }
     const errs = Q.list.filter((x) => x.st === 'err').length;
-    if (!UI.open && Q.list.length) toast(errs ? 'Фото: не загружено ' + errs + ' — откройте «Фото»' : 'Фото загружены', errs ? 'warn' : 'ok');
+    if (!UI.open && Q.list.length) toast(errs ? 'Фото: не загружено ' + errs + ' — откройте «Фото»' : NAS && Q.list.some(x => x.msg === waiting) ? waiting : 'Фото загружены', errs ? 'warn' : 'ok');
     if (API && API.onCounts) API.onCounts();
     render();
   }
   async function upload(it) {
     const pid = it.pid, m = it.meta;
     it.st = 'proc'; it.msg = 'обработка'; repaint();
-    const d = await loadIdx(pid);
+    if (NAS && it.request) return deliver(it);
+    const source = NAS ? structuredClone(await loadIdx(pid)) : await loadIdx(pid);
+    const d = NAS ? structuredClone(source) : source;
     if (live(d.photos).some((p) => p.name === it.name && p.size === it.file.size)) { it.st = 'skip'; it.msg = 'уже есть у пациента'; return; }
     const P = await prepare(it.file, m.type === 'xray');
     // визит ещё не сохранён — сохранить, чтобы был id
@@ -449,24 +503,32 @@
     }
     // случай: черновик создаётся при первом фото
     let cs = m.caseId ? live(d.cases).find((c) => c.id === m.caseId) : null;
+    if (NAS && !cs && m.caseDraft && m.caseDraft.pending) cs = structuredClone(m.caseDraft.pending);
+    if (NAS && !cs && m.caseId) {
+      const queued = Q.list.find(x => x.pid === pid && x.meta.caseId === m.caseId && x.meta.caseDraft?.pending);
+      if (queued) cs = structuredClone(queued.meta.caseDraft.pending);
+    }
     if (!cs && m.caseDraft) {
       const same = Q.list.find((x) => x !== it && x.meta.caseDraft === m.caseDraft && x.meta.caseId);
       if (same) cs = live(d.cases).find((c) => c.id === same.meta.caseId);
-      if (!cs) { cs = { id: uid(), title: m.caseDraft.title || 'Фото', teeth: sortT(m.caseDraft.teeth || []), kinds: m.caseDraft.kinds || [], auto: !!m.caseDraft.auto, closed: false, created: Date.now() }; touch(cs, {}); d.cases.push(cs); }
+      if (!cs) { cs = { id: NAS ? operation() : uid(), title: m.caseDraft.title || 'Фото', teeth: sortT(m.caseDraft.teeth || []), kinds: m.caseDraft.kinds || [], auto: !!m.caseDraft.auto, closed: false, created: Date.now() }; touch(cs, {}); d.cases.push(cs); }
+      if (NAS) m.caseDraft.pending = structuredClone(cs);
       m.caseId = cs.id; Q.list.forEach((x) => { if (x.meta.caseDraft === m.caseDraft) x.meta.caseId = cs.id; });
       if (UI.caseDraft === m.caseDraft) { UI.caseId = cs.id; UI.caseDraft = null; }
       if (UI.add && UI.add.draft === m.caseDraft) { UI.add.caseId = cs.id; UI.add.draft = null; }
     }
     if (!cs) throw new Error('Случай не найден');
-    const id = uid(), base = pdir(pid);
+    const id = NAS ? operation() : uid(), base = pdir(pid);
     it.st = 'up'; it.msg = 'загрузка'; repaint();
-    await mkdirs(base + 'orig/'); await mkdirs(base + 'view/'); await mkdirs(base + 'thumb/');
-    await must(call('put', { path: base + 'orig/' + id + '.' + P.ext, data: P.buf, type: it.file.type || 'application/octet-stream' }));
-    if (P.view) {
-      await must(call('put', { path: base + 'view/' + id + '.jpg', data: await P.view.arrayBuffer(), type: 'image/jpeg' }));
-      await must(call('put', { path: base + 'thumb/' + id + '.jpg', data: await P.thumb.arrayBuffer(), type: 'image/jpeg' }));
-      TH.set(base + 'thumb/' + id + '.jpg', URL.createObjectURL(P.thumb));
-      cputFile(base + 'thumb/' + id + '.jpg', P.thumb); cputFile(base + 'view/' + id + '.jpg', P.view);
+    if (!NAS) {
+      await mkdirs(base + 'orig/'); await mkdirs(base + 'view/'); await mkdirs(base + 'thumb/');
+      await must(call('put', { path: base + 'orig/' + id + '.' + P.ext, data: P.buf, type: it.file.type || 'application/octet-stream' }));
+      if (P.view) {
+        await must(call('put', { path: base + 'view/' + id + '.jpg', data: await P.view.arrayBuffer(), type: 'image/jpeg' }));
+        await must(call('put', { path: base + 'thumb/' + id + '.jpg', data: await P.thumb.arrayBuffer(), type: 'image/jpeg' }));
+        TH.set(base + 'thumb/' + id + '.jpg', URL.createObjectURL(P.thumb));
+        cputFile(base + 'thumb/' + id + '.jpg', P.thumb); cputFile(base + 'view/' + id + '.jpg', P.view);
+      }
     }
     const ph = { id, caseId: cs.id, visitId: m.visitId || null, vs: m.vs || '', date: m.date, shot: P.shot, section: m.section, teeth: sortT(m.teeth || cs.teeth || []),
       comment: '', doc: m.doc || '', name: it.name, type: m.type === 'xray' ? 'xray' : undefined, ext: P.ext, size: it.file.size, w: P.w, h: P.h, view: !!P.view, added: Date.now() };
@@ -479,6 +541,16 @@
       if (JSON.stringify(K) !== JSON.stringify(cs.kinds || []) || T.length !== cs.teeth.length) {
         const ch = { kinds: K, teeth: T }; if (cs.auto) { const t = titleOf(K); if (t) ch.title = t; } touch(cs, ch);
       }
+    }
+    if (NAS) {
+      const changes = [], before = source.cases.find(x => x.id === cs.id) || null;
+      if (JSON.stringify(before) !== JSON.stringify(cs)) changes.push({ kind:'cases', before:structuredClone(before), after:cs });
+      if (!before && m.caseDraft) m.caseDraft.pending = structuredClone(cs);
+      changes.push({ kind:'photos', before:null, after:ph });
+      const files = { orig:P.buf };
+      if (P.view) { files.view = await P.view.arrayBuffer(); files.thumb = await P.thumb.arrayBuffer(); }
+      it.request = { operation:operation(), pid, patient:identFor(pid), changes, files };
+      return deliver(it);
     }
     await saveIdx(pid);
     it.st = 'done'; it.msg = P.view ? '' : 'сохранено без превью (формат ' + P.ext.toUpperCase() + ')';
@@ -636,7 +708,7 @@
     if (!ready()) return;
     // прошлый индекс с этого ПК — показать сразу, свежий с диска — следом
     const pid = UI.pid, e0 = IDX.get(pid);
-    if (!e0 || !e0.d) { const c0 = await cget('idx:' + pid); if (c0 && UI.pid === pid) { try { const e1 = IDX.get(pid) || { d: null, t: 0 }; if (!e1.d) { e1.d = mergeIdx(JSON.parse(c0), null); e1.t = 0; IDX.set(pid, e1); if (mode === 'visit') pickCaseForVisit(); render(); } } catch (er) { /* */ } } }
+    if (!NAS && (!e0 || !e0.d)) { const c0 = await cget('idx:' + pid); if (c0 && UI.pid === pid) { try { const e1 = IDX.get(pid) || { d: null, t: 0 }; if (!e1.d) { e1.d = mergeIdx(JSON.parse(c0), null); e1.t = 0; IDX.set(pid, e1); if (mode === 'visit') pickCaseForVisit(); render(); } } catch (er) { /* */ } } }
     try { await loadIdx(pid, true); } catch (e) { /* покажем ошибку */ }
     if (UI.pid !== pid) return;
     // случай визита — заново по свежему индексу, если врач ещё не выбрал сам
@@ -872,7 +944,7 @@
     const n = Q.list.length, done = Q.list.filter((x) => x.st === 'done' || x.st === 'skip' || x.st === 'err').length, act = Q.list.find((x) => x.st === 'proc' || x.st === 'up');
     const err = Q.list.filter((x) => x.st === 'err');
     const stl = { wait: 'в очереди', proc: 'обработка…', up: 'загрузка…', done: '✓ загружено', skip: 'пропущено', err: '✕ ошибка' };
-    let h = '<div class="qb"><div class="row"><b>' + (done < n ? 'Загрузка фото: ' + done + ' из ' + n + (act ? ' · ' + esc(act.name) + ' — ' + esc(act.msg) : '') : 'Загружено: ' + Q.list.filter((x) => x.st === 'done').length + ' из ' + n) + '</b><span class="sp"></span>' +
+    let h = '<div class="qb"><div class="row"><b>' + (done < n ? 'Загрузка фото: ' + done + ' из ' + n + (act ? ' · ' + esc(act.name) + ' — ' + esc(act.msg) : '') : (NAS ? 'Обработано: ' : 'Загружено: ') + Q.list.filter((x) => x.st === 'done').length + ' из ' + n) + '</b><span class="sp"></span>' +
       (done === n ? '<button class="link" data-a="qclear">скрыть</button>' : '') + (err.length && done === n ? '<button class="link" data-a="qretry">повторить ошибки</button>' : '') + '</div>' +
       '<div class="bar"><i style="width:' + Math.round(done / n * 100) + '%"></i></div>';
     Q.list.filter((x) => x.st === 'err' || x.st === 'skip' || (x.st === 'done' && x.msg)).forEach((x) => { h += '<div class="qi ' + x.st + '"><span class="s">' + stl[x.st] + '</span><span>' + esc(x.name) + (x.msg ? ' — ' + esc(x.msg) : '') + '</span></div>'; });
@@ -950,7 +1022,7 @@
   function addOutside(files, section) {
     const A = UI.add; if (!A) return;
     if (!A.caseId && !A.title.trim()) { mini('Укажите название случая'); return; }
-    const v = (UI.ctx.visits || []).filter((x) => x.id != null && x.date && ymd(x.date) === A.date);
+    const v = NAS ? [] : (UI.ctx.visits || []).filter((x) => x.id != null && x.date && ymd(x.date) === A.date);
     let draft = null;
     if (!A.caseId) { draft = A.draft || (A.draft = { title: A.title.trim(), teeth: sortT(A.teeth) }); draft.title = A.title.trim(); draft.teeth = sortT(A.teeth); }
     enqueue(UI.pid, files, { visitId: v.length === 1 ? String(v[0].id) : null, vs: v.length === 1 ? v[0].sum || '' : '', date: A.date, section: section || 'before', teeth: sortT(A.teeth), caseId: A.caseId || null, caseDraft: draft, doc: UI.ctx.doc || '', type: UI.kind });
@@ -993,17 +1065,19 @@
     else addToVisit(section, files);
   }
   async function saveSoft(msg) {
-    try { await saveIdx(UI.pid); if (msg) mini(msg); } catch (e) { mini('Не сохранилось: ' + ((e && e.message) || e)); }
+    try { const state = await saveIdx(UI.pid); if (state === 'queued') mini(waiting); else if (msg) mini(msg); } catch (e) { mini('Не сохранилось: ' + ((e && e.message) || e)); }
     if (API && API.onCounts) API.onCounts();
   }
   async function delPhoto(id) {
     const d = idxNow(UI.pid); const p = d && live(d.photos).find((x) => x.id === id); if (!p) return;
-    if (!confirm('Удалить фото «' + p.name + '»?\nФайл переместится в корзину на диске роутера (папка _trash).')) return;
+    if (!confirm('Удалить фото «' + p.name + '»?\n' + (NAS ? 'Файл переместится в корзину (_trash).' : 'Файл переместится в корзину на диске роутера (папка _trash).'))) return;
     try {
-      await mkdirs('_trash/');
-      const t = '_trash/' + pdir(UI.pid).slice(0, -1) + '_' + p.id;
-      await must(call('move', { path: origPath(p), to: t + '_orig.' + p.ext }));
-      if (p.view) { await call('move', { path: viewPath(p), to: t + '_view.jpg' }); await call('move', { path: thumbPath(p), to: t + '_thumb.jpg' }); }
+      if (!NAS) {
+        await mkdirs('_trash/');
+        const t = '_trash/' + pdir(UI.pid).slice(0, -1) + '_' + p.id;
+        await must(call('move', { path: origPath(p), to: t + '_orig.' + p.ext }));
+        if (p.view) { await call('move', { path: viewPath(p), to: t + '_view.jpg' }); await call('move', { path: thumbPath(p), to: t + '_thumb.jpg' }); }
+      }
       touch(p, { del: true }); UI.menu = null; if (UI.lb === id) UI.lb = null;
       render(); await saveSoft('Фото удалено');
     } catch (e) { mini('Не удалось удалить: ' + ((e && e.message) || e)); }

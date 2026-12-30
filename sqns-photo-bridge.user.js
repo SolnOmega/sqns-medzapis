@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — хранилище фото
 // @namespace    sqns-medzapis
-// @version      1.0.2
+// @version      1.0.3
 // @description  Мост между скриптом «Медзапись» и диском роутера клиники (WebDAV): загрузка и чтение фото пациентов. Логин и пароль хранятся только в Tampermonkey.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -17,13 +17,13 @@
 // @connect      keenetic.pro
 // @connect      keenetic.name
 // @connect      *
-// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-photo-bridge.user.js
-// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/main/sqns-photo-bridge.user.js
+// @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
+// @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const V = '1.0.2';
+  const V = '1.0.3';
   // Страница (photos.js) шлёт window.postMessage({sqnsph:'q', id, op, ...}); мост отвечает {sqnsph:'a', id, ok, status, data, error}.
   // Мост работает только внутри папки фото (по умолчанию sqns-photo) и не умеет удалять: удаление в скрипте — перенос в _trash.
   const cfg = () => ({ host: GM_getValue('host', ''), user: GM_getValue('user', ''), pass: GM_getValue('pass', ''), folder: GM_getValue('folder', 'sqns-photo'), vol: GM_getValue('vol', '') });
@@ -82,10 +82,98 @@
     return { error: 'Папка «' + c.folder + '» не найдена на дисках: ' + vols.join(', ') };
   }
 
+  // Provisioned only at N5. Secrets stay in the Tampermonkey sandbox.
+  const profile = GM_getValue('omegaPhotoV1', null);
+  const bytes = s => new TextEncoder().encode(s);
+  const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+  const digest = async buf => hex(await crypto.subtle.digest('SHA-256', buf));
+  const nonce = () => hex(crypto.getRandomValues(new Uint8Array(16)));
+  function binary(buf) {
+    const a = new Uint8Array(buf), chunks = [];
+    for (let i = 0; i < a.length; i += 24576) chunks.push(btoa(String.fromCharCode(...a.subarray(i, i + 24576))));
+    return chunks.join('');
+  }
+  async function packet(m) {
+    const write = m.op === 'nasWrite';
+    const pid = write ? m.pid : /^p([1-9]\d{0,13})\//.exec(safe(m.path) || '')?.[1];
+    if (!/^[1-9]\d{0,13}$/.test(pid) || profile.origin !== location.origin ||
+        !/^[a-f0-9]{64}$/.test(profile.key) || !/^[a-f0-9]{32}$/.test(m.operation || '') ||
+        (profile.patients !== '*' && !profile.patients.includes(pid))) throw Error('Нет доступа');
+    const obj = { v: 1, id: m.operation, origin: location.origin, device: profile.device, pid, op: write ? 'write' : 'read' };
+    if (write) {
+      obj.changes = m.changes;
+      obj.patient = m.patient;
+      obj.files = {};
+      for (const k of ['orig', 'view', 'thumb']) {
+        const buf = m.files[k];
+        if (buf) obj.files[k] = { sha256: await digest(buf), data: binary(buf) };
+      }
+    } else {
+      obj.path = m.path;
+      obj.time = Math.floor(Date.now() / 1000);
+    }
+    const key = await crypto.subtle.importKey('raw', new Uint8Array(profile.key.match(/../g).map(x => parseInt(x, 16))),
+      { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const body = JSON.stringify(obj);
+    const mac = hex(await crypto.subtle.sign('HMAC', key, bytes(body)));
+    const raw = JSON.stringify({ body, mac });
+    const stamp = Math.floor(Date.now() / 1000);
+    const authText = 'N4:' + profile.device + ':' + stamp + ':' + bytes(raw).length;
+    const token = hex(await crypto.subtle.sign('HMAC', key, bytes(authText)));
+    return { raw, header:profile.device + '.' + stamp + '.' + token };
+  }
+  async function queuePacket(raw) {
+    const c = profile.inbox;
+    const url = base({ ...c, folder: 'omega-inbox' }) + nonce() + '/';
+    if ((await x(c, 'MKCOL', url)).status !== 201) throw Error('Очередь недоступна');
+    async function put(name, data) {
+      const r = await x(c, 'PUT', url + name, { data, timeout: 300000, headers: { 'Content-Type': 'application/octet-stream' } });
+      if (![200,201,204].includes(r.status)) throw Error('Ошибка записи очереди');
+    }
+    const data = bytes(raw);
+    await put('packet.json', data.buffer);
+    const check = await x(c, 'GET', url + 'packet.json', { bin: true, timeout: 300000 });
+    const sum = await digest(data);
+    if (check.status !== 200 || await digest(check.body) !== sum) throw Error('Ошибка проверки очереди');
+    await put('READY', sum);
+    return { ok: true, state: 'queued' };
+  }
+  async function nas(m) {
+    const {raw, header} = await packet(m);
+    if (bytes(raw).length > 128 * 1024 * 1024) throw Error('Слишком большой пакет');
+    const r = await new Promise(resolve => GM_xmlhttpRequest({
+      method: 'POST', url: 'https://app.omega-stom.ru/api/photos/bridge',
+      anonymous: true, redirect: 'error', timeout: m.op === 'nasRead' ? 45000 : 180000,
+      headers: { 'Content-Type': 'application/json', 'X-Omega-Photo':header }, data: raw,
+      onload: resolve, ontimeout: () => resolve({status:0}), onerror: () => resolve({status:0})
+    }));
+    if (r.status === 200) {
+      const answer = JSON.parse(r.responseText);
+      if (answer.ok && m.op === 'nasWrite' && ['saved','queued'].includes(answer.state)) return answer;
+      if (answer.ok && m.op === 'nasRead') {
+        if (answer.data == null) return { ok:true, status:404, data:null };
+        const data = Uint8Array.from(atob(answer.data), x => x.charCodeAt(0));
+        return { ok:true, status:200, data:m.as === 'text' ? new TextDecoder().decode(data) : data.buffer };
+      }
+    }
+    if (![0,408,500,502,503,504].includes(r.status)) throw Error('Сервер отклонил запрос (' + r.status + ')');
+    if (m.op === 'nasWrite') return queuePacket(raw);
+    // Read-only mirror when the writer is unreachable.
+    if (!/^p[1-9]\d*\/(index\.json|(view|orig|thumb)\/[\w-]+\.\w+)$/.test(m.path)) throw Error('Недопустимый путь');
+    const c = profile.mirror;
+    const read = await x(c, 'GET', base({...c, folder:'sqns-photo'}) + enc(m.path), { bin:m.as !== 'text', timeout:180000 });
+    if (read.status !== 200 && read.status !== 404) throw Error('Зеркало недоступно');
+    return { ok:true, status:read.status, data:read.status === 404 ? null : read.body };
+  }
+
   async function handle(m) {
     const op = m.op;
-    if (op === 'hello') return { ok: true, data: { v: V, configured: configured() } };
+    if (op === 'hello') return { ok: true, data: { v: V, configured: profile ? profile.origin === location.origin : configured() } };
     if (op === 'settings') { openSettings(); return { ok: true }; }
+    if (profile) {
+      if (op === 'nasRead' || op === 'nasWrite') return nas(m);
+      throw Error('Прямая запись отключена');
+    }
     if (!configured()) return { ok: false, status: 0, error: 'Хранилище фото не настроено' };
     const c = cfg(), p = safe(m.path);
     if (p === null) return { ok: false, status: 0, error: 'Недопустимый путь' };
@@ -127,7 +215,7 @@
     try { r = await handle(m); } catch (err) { r = { ok: false, status: 0, error: String((err && err.message) || err) }; }
     window.postMessage(Object.assign({ sqnsph: 'a', id: m.id }, r), location.origin);
   });
-  const announce = () => window.postMessage({ sqnsph: 'ready', v: V, configured: configured() }, location.origin);
+  const announce = () => window.postMessage({ sqnsph: 'ready', v: V, configured: profile ? profile.origin === location.origin : configured() }, location.origin);
   announce();
 
   /* ---------------- настройки (окно поверх страницы) ---------------- */

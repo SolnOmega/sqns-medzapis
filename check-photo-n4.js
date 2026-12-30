@@ -24,10 +24,10 @@ global.GM_xmlhttpRequest = r => {
   r.onload({status:201});
 };
 const source = fs.readFileSync(__dirname+'/photos.js','utf8');
-assert(source.includes('const NAS = false;'));
+assert(source.includes('const NAS = true;'));
 const bridge = fs.readFileSync(__dirname+'/sqns-photo-bridge.user.js','utf8');
-vm.runInThisContext(bridge.replace('  announce();','  globalThis.handleN4 = handle; announce();'));
-vm.runInThisContext(source.replace('const NAS = false;', 'const NAS = true;')
+vm.runInThisContext(bridge.replace('const READ_ONLY = true;', 'const READ_ONLY = false;').replace('  announce();','  globalThis.handleN4 = handle; announce();'));
+vm.runInThisContext(source.replace('const READ_ONLY = true;', 'const READ_ONLY = false;')
   .replace('_test: { readme', '_test: { upload, readme'));
 async function main() {
   const api = SQNSMZ_PHOTOS;

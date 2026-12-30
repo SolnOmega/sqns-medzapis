@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SQNS Медзапись — хранилище фото
 // @namespace    sqns-medzapis
-// @version      1.0.3
-// @description  Мост между скриптом «Медзапись» и диском роутера клиники (WebDAV): загрузка и чтение фото пациентов. Логин и пароль хранятся только в Tampermonkey.
+// @version      1.0.4
+// @description  Н5.1 · чтение фото с NAS через локальный HTTPS ОМЕГИ. Прямая запись отключена.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
 // @noframes
@@ -16,6 +16,7 @@
 // @connect      keenetic.link
 // @connect      keenetic.pro
 // @connect      keenetic.name
+// @connect      app.omega-stom.ru
 // @connect      *
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
@@ -23,7 +24,7 @@
 
 (function () {
   'use strict';
-  const V = '1.0.3';
+  const V = '1.0.4';
   // Страница (photos.js) шлёт window.postMessage({sqnsph:'q', id, op, ...}); мост отвечает {sqnsph:'a', id, ok, status, data, error}.
   // Мост работает только внутри папки фото (по умолчанию sqns-photo) и не умеет удалять: удаление в скрипте — перенос в _trash.
   const cfg = () => ({ host: GM_getValue('host', ''), user: GM_getValue('user', ''), pass: GM_getValue('pass', ''), folder: GM_getValue('folder', 'sqns-photo'), vol: GM_getValue('vol', '') });
@@ -83,7 +84,17 @@
   }
 
   // Provisioned only at N5. Secrets stay in the Tampermonkey sandbox.
-  const profile = GM_getValue('omegaPhotoV1', null);
+  const READ_ONLY = true;
+  function readProfile() {
+    if (!READ_ONLY) return GM_getValue('omegaPhotoV1', null);
+    const link = GM_getValue('omegaPhotoLink', null);
+    if (link === null) GM_setValue('omegaPhotoLink', '');
+    const match = /^([A-F0-9]{10})[.]([a-f0-9]{64})$/.exec(String(link || '').trim());
+    if (!match) return null;
+    // The server binds the exact SQNS origin and patient list to this key.
+    return {device:match[1], key:match[2], origin:location.origin, patients:'*'};
+  }
+  const profile = readProfile();
   const bytes = s => new TextEncoder().encode(s);
   const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
   const digest = async buf => hex(await crypto.subtle.digest('SHA-256', buf));
@@ -139,23 +150,31 @@
     return { ok: true, state: 'queued' };
   }
   async function nas(m) {
+    if (READ_ONLY && m.op !== 'nasRead') throw Error('Только чтение');
     const {raw, header} = await packet(m);
     if (bytes(raw).length > 128 * 1024 * 1024) throw Error('Слишком большой пакет');
     const r = await new Promise(resolve => GM_xmlhttpRequest({
       method: 'POST', url: 'https://app.omega-stom.ru/api/photos/bridge',
       anonymous: true, redirect: 'error', timeout: m.op === 'nasRead' ? 45000 : 180000,
       headers: { 'Content-Type': 'application/json', 'X-Omega-Photo':header }, data: raw,
-      onload: resolve, ontimeout: () => resolve({status:0}), onerror: () => resolve({status:0})
+      onload: resolve, onabort: () => resolve({status:0}), ontimeout: () => resolve({status:0}), onerror: () => resolve({status:0})
     }));
+    if (r.finalUrl && r.finalUrl !== 'https://app.omega-stom.ru/api/photos/bridge') throw Error('Адрес изменился');
     if (r.status === 200) {
       const answer = JSON.parse(r.responseText);
       if (answer.ok && m.op === 'nasWrite' && ['saved','queued'].includes(answer.state)) return answer;
       if (answer.ok && m.op === 'nasRead') {
-        if (answer.data == null) return { ok:true, status:404, data:null };
+        if (answer.source !== 'NAS' || answer.request !== m.operation) throw Error('Ответ NAS не подтверждён');
+        const proof = {source:'NAS',request:m.operation};
+        if (answer.data === null) return { ...proof, ok:true, status:404, data:null };
         const data = Uint8Array.from(atob(answer.data), x => x.charCodeAt(0));
-        return { ok:true, status:200, data:m.as === 'text' ? new TextDecoder().decode(data) : data.buffer };
+        if (await digest(data) !== answer.sha256) throw Error('Контрольная сумма NAS не совпала');
+        const part = m.path.split('/')[1];
+        console.info('N5.1 NAS SHA256 OK', ['thumb','orig','view'].includes(part) ? part : 'index');
+        return { ...proof, ok:true, status:200, data:m.as === 'text' ? new TextDecoder().decode(data) : data.buffer };
       }
     }
+    if (READ_ONLY) throw Error('NAS недоступен (' + r.status + ')');
     if (![0,408,500,502,503,504].includes(r.status)) throw Error('Сервер отклонил запрос (' + r.status + ')');
     if (m.op === 'nasWrite') return queuePacket(raw);
     // Read-only mirror when the writer is unreachable.
@@ -168,7 +187,8 @@
 
   async function handle(m) {
     const op = m.op;
-    if (op === 'hello') return { ok: true, data: { v: V, configured: profile ? profile.origin === location.origin : configured() } };
+    if (op === 'hello') return { ok: true, data: { v: V, configured: profile ? profile.origin === location.origin : !READ_ONLY && configured() } };
+    if (READ_ONLY && (!profile || op !== 'nasRead')) throw Error('Только чтение с NAS');
     if (op === 'settings') { openSettings(); return { ok: true }; }
     if (profile) {
       if (op === 'nasRead' || op === 'nasWrite') return nas(m);
@@ -215,7 +235,7 @@
     try { r = await handle(m); } catch (err) { r = { ok: false, status: 0, error: String((err && err.message) || err) }; }
     window.postMessage(Object.assign({ sqnsph: 'a', id: m.id }, r), location.origin);
   });
-  const announce = () => window.postMessage({ sqnsph: 'ready', v: V, configured: profile ? profile.origin === location.origin : configured() }, location.origin);
+  const announce = () => window.postMessage({ sqnsph: 'ready', v: V, configured: profile ? profile.origin === location.origin : !READ_ONLY && configured() }, location.origin);
   announce();
 
   /* ---------------- настройки (окно поверх страницы) ---------------- */
@@ -260,5 +280,5 @@
     };
   }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }
-  if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('📷 Настройки хранилища фото', openSettings);
+  if (!READ_ONLY && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('📷 Настройки хранилища фото', openSettings);
 })();

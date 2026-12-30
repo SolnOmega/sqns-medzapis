@@ -20,7 +20,7 @@ function make(...files){
      assert.deepEqual(m.actor,{user:'3',employee:'2',org:'1'});
      assert.equal(m.instance,instance);
      if(m.op==='connect')return reply({state:'connected',instance});
-     assert.equal(m.op,'read');
+     assert(['read','recent'].includes(m.op));
      if(switched)storage.set('currentUserId','4');
      reply({request:m.id,source:'NAS',data:'e30=',sha256:corrupt?'x':crypto.createHash('sha256').update('{}').digest('hex')});
    }});
@@ -40,6 +40,7 @@ function make(...files){
    win.postMessage({sqnsph:'q',op,path:'p10/index.json',id:'1',operation:'f'.repeat(32),as:'text'});
  });
  assert.equal((await photo()).data,'{}');
+ assert.equal((await photo('nasRecent')).data,'{}');
  assert.equal((await photo('nasWrite')).ok,false);
  corrupt=true;assert.match((await photo()).error,/Контрольная сумма/);
  corrupt=false;switched=true;assert.equal((await photo()).ok,false);

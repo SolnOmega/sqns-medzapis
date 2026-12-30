@@ -1,27 +1,28 @@
 // ==UserScript==
 // @name         SQNS Медзапись — хранилище фото
 // @namespace    sqns-medzapis
-// @version      1.0.5
+// @version      1.0.6
 // @description  Н5.1 · чтение фото с NAS через локальный HTTPS ОМЕГИ. Прямая запись отключена.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
 // @noframes
 // @grant        GM_xmlhttpRequest
 // @connect      app.omega-stom.ru
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/sqns-link.js?v=1.0.5
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/sqns-link.js?v=1.0.6
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const V = '1.0.5';
+  const V = '1.0.6';
   if(location.origin!=='https://app2.sqns.ru') return;
   async function handle(m){
     if(m.op==='hello') return {ok:true,data:{v:V,configured:true}};
-    if(m.op!=='nasRead') throw Error('Доступно только чтение с NAS');
+    const recent=m.op==='nasRecent';
+    if(!recent && m.op!=='nasRead') throw Error('Доступно только чтение с NAS');
     const pid=/^p([1-9]\d{0,13})\/(?:index\.json|(?:thumb|orig|view)\/[\w-]+\.\w+)$/.exec(m.path)?.[1];
-    if(!pid || !/^[a-f0-9]{32}$/.test(m.operation)) throw Error('Некорректный запрос фото');
+    if((!recent && !pid) || !/^[a-f0-9]{32}$/.test(m.operation)) throw Error('Некорректный запрос фото');
     const actor=OMEGA_LINK.actor();
     let config=OMEGA_LINK.config();
     if(!config){
@@ -32,7 +33,7 @@
     }
     if(!config || !actor) throw Error('Проверьте вход в SQNS и подключение к ОМЕГЕ');
     const answer=await OMEGA_LINK.post('/api/photos/bridge',
-      {op:'read',path:m.path,pid,id:m.operation},config.instance,45000,actor);
+      recent ? {op:'recent',id:m.operation} : {op:'read',path:m.path,pid,id:m.operation},config.instance,45000,actor);
     if(!answer.ok) throw Error(answer.code==='no_access'?'Проверьте вход в SQNS и рабочую сеть':'NAS недоступен. Повторите запрос.');
     if(answer.source!=='NAS' || answer.request!==m.operation) throw Error('Источник NAS не подтверждён');
     const proof={source:'NAS',request:m.operation};
@@ -41,7 +42,7 @@
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
     if(hash!==answer.sha256) throw Error('Контрольная сумма NAS не совпала');
     if(!OMEGA_LINK.valid(actor,config.instance)) throw Error('Врач сменился');
-    const part=m.path.split('/')[1];
+    const part=recent?'recent':m.path.split('/')[1];
     console.info('N5.1 NAS SHA256 OK',part==='index.json'?'index':part);
     return {...proof,ok:true,status:200,data:m.as==='text'?new TextDecoder().decode(data):data.buffer};
   }

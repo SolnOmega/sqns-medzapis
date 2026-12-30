@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.6.16
+// @version      1.6.17
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -17,10 +17,12 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @grant        GM_deleteValue
+// @connect      app.omega-stom.ru
 // @connect      *
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/38b176f78c8031406cb500852f7b30fc28ee088d/gcal-server.js?v=1.6.16
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/sqns-link.js?v=1.6.17
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/gcal-server.js?v=1.6.17
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.16
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.17
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js
@@ -29,7 +31,7 @@
 
 (function () {
   'use strict';
-  const V = '1.6.16';
+  const V = '1.6.17';
   const server = SQNS_GCAL_SERVER;
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
@@ -161,9 +163,10 @@
   let reconnecting = null;
   async function handle(m) {
     const op = m.op;
+    if (op === 'omegaStatus') return {ok:true,data:await OMEGA_LINK.status()};
     if (op === 'personalConnect') {
       const r=await server.connect(m.manual===true,announce);
-      if (m.manual && r.ok && r.state==='approved') { server.manual(false); announce(); }
+      if (m.manual && r.ok && r.state==='connected') { server.manual(false); announce(); }
       return r;
     }
     if (op === 'clinicalStatus' || op === 'clinicalQueue') return server.clinical(m);
@@ -242,7 +245,7 @@
       '<div class="st" id="st" role="status"></div>' +
       '<div class="ft"><span class="sp"></span><button class="sec" id="cx">Закрыть</button><button class="pri" id="sv"></button></div></div></div>';
     const $ = id => R.getElementById(id);
-    if (server.current()?.state==='approved') {
+    if (server.current()?.state==='connected') {
       $('mode').insertBefore(new Option('Сервер','server'),$('mode').firstChild);
     }
     const st = (cls, t) => { $('st').className = 'st ' + cls; $('st').textContent = t; };
@@ -308,7 +311,7 @@
     $('sv').onclick = async () => {
       const current = generation, name = mode(), p = values();
       if (name==='server') {
-        if (server.current()?.state!=='approved') return st('bad','Подключите сервер в общих настройках.');
+        if (server.current()?.state!=='connected') return st('bad','Подключите сервер в общих настройках.');
         server.manual(false);
         announce(); close(); return;
       }

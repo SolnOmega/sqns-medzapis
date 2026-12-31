@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OMEGA N7 · разовый перенос
 // @namespace    sqns-medzapis
-// @version      0.1
+// @version      0.2
 // @match        https://app2.sqns.ru/admin*
 // @noframes
 // @grant        unsafeWindow
@@ -343,6 +343,35 @@
       await sleep(4000*(i+1));
     }
   }
+  function visitModels(json,patient,id){
+    return [json?.model,json?.visit,json?.data?.model,json?.data?.visit,json?.data,json]
+      .filter(m=>ownerId(m)===patient&&visitIdentity(m)===id);
+  }
+  function journalReason(v){
+    if(!Array.isArray(v.journals))return 'noList';
+    if(v.journals.some(j=>!Array.isArray(j?.journalItems)))return 'noItems';
+    if(v.journals.some(j=>!j.journalItems.length))return 'emptyItems';
+    if(v.journals.some(j=>j.journalItems.some(it=>!it?.section)))return 'noSection';
+    return 'invalidOrLarge';
+  }
+  async function readDiary(c,v){
+    const snapshot=m=>journalSnapshot(c,m,journalItemsOf(c,m));
+    const direct=snapshot(v);
+    if(direct)return direct;
+    add('diary_'+journalReason(v));
+    if(!config.method)return;
+    const id=visitIdentity(v);
+    const json=await get('/admin/visit/'+config.method+'/id/'+id);
+    for(const m of visitModels(json,c.patient,id)){
+      if(!Array.isArray(m.journals))continue;
+      const original=v.journals??[];
+      const jid=j=>clinicalId(j?.id??j?.journalID);
+      if(!Array.isArray(original)||original.some(j=>!jid(j)||
+        !m.journals.some(x=>jid(x)===jid(j))))continue;
+      const block=snapshot({...v,journals:m.journals});
+      if(block?.rows.length){add('diaryRecovered');return block}
+    }
+  }
   async function one(patient,test){
     const c={patient},sq=w.SQNSMZ_PLANVIEW?.sq,prep=w.SQNSMZ_PREP;
     if(!sq?.clinicalPlanIn||!prep?.parsePrep)stop('PILOT');
@@ -360,9 +389,11 @@
         const b=visitSnapshot(c,v);
         if(b){items.push(b);stats.teethLinks+=b.rows.reduce((n,r)=>n+r.teeth.length,0)}
         else add('miss_visit');
-        const j=journalSnapshot(c,v,journalItemsOf(c,v));
-        if(j){items.push(j);stats.journals+=j.rows.length}
-        else add('miss_journal');
+        try{
+          const j=await readDiary(c,v);
+          if(j){items.push(j);stats.journals+=j.rows.length}
+          else add('miss_journal');
+        }catch(e){if(e.stop)throw e;add('miss_journal')}
       }
     });
     await part('list',async()=>{
@@ -401,7 +432,7 @@
     }
     if(test)config.formula=!!formula;
     if(formula){items.push(formula);add('formula')}else add('formulaPending');
-    if(test&&(!visits.length||!ids.length||Object.keys(stats).some(k=>k.startsWith('miss_')&&k!=='miss_formula')))stop('TEST_INCOMPLETE');
+    if(test&&(!visits.length||!ids.length||Object.keys(stats).some(k=>k.startsWith('miss_')&&k!=='miss_formula'&&k!=='miss_journal')))stop('TEST_INCOMPLETE');
     show('write');
     for(const item of items)await send(item);
   }
@@ -426,7 +457,7 @@
           await one(config.p,true);
           if(stats.invalid)stop('INVALID');
           GM_setValue(key,JSON.stringify({suffix:config.suffix,path:config.path,method:config.method,formula:config.formula}));
-          show('TEST_DONE');
+          show(stats.miss_journal?'TEST_DONE_WITH_GAPS':'TEST_DONE');
           return;
         }
         config=JSON.parse(GM_getValue(key,'null'));

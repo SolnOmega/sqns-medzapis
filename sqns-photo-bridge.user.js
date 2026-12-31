@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — хранилище фото
 // @namespace    sqns-medzapis
-// @version      1.0.7
+// @version      1.0.8
 // @description  Н5.2 · фото через ОМЕГУ, аварийная доставка на Keenetic.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -12,14 +12,14 @@
 // @grant        GM_deleteValue
 // @connect      netcraze.link
 // @connect      app.omega-stom.ru
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/sqns-link.js?v=1.0.7
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/sqns-link.js?v=1.0.8
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const V = '1.0.7';
+  const V = '1.0.8';
   if(location.origin!=='https://app2.sqns.ru') return;
   const utf8=new TextEncoder();
   const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
@@ -57,19 +57,75 @@
   }
   function dav(profile,method,path,data){
     const c=profile.access;
+    const read=method==='GET';
     const url=c.url.replace(/\/$/,'')+'/'+path;
     if(new URL(url).protocol!=='https:') throw Error('Неверный адрес хранилища');
     return new Promise((resolve,reject)=>{
       const fail=()=>reject(Error('Keenetic не подтвердил операцию'));
       GM_xmlhttpRequest({url,method,data,anonymous:true,redirect:'error',timeout:180000,responseType:'arraybuffer',
-        headers:{Authorization:'Basic '+base64(utf8.encode(c.user+':'+c.password))},
+        ...(read?{nocache:true,revalidate:true}:{}),
+        headers:{...(read?{'Cache-Control':'no-cache, no-store, max-age=0',Pragma:'no-cache'}:{}),Authorization:'Basic '+base64(utf8.encode(c.user+':'+c.password))},
         onerror:fail,onabort:fail,ontimeout:fail,onload:r=>{
           if(r.finalUrl && r.finalUrl!==url) return fail();
+          if([401,403].includes(r.status)) return reject(Object.assign(Error('Keenetic отказал в доступе'),{denied:true}));
+          if(read && r.status===200 && !r.response?.byteLength) return fail();
           if(method==='GET' && r.status===404) return resolve(null);
           if(!(method==='GET'?[200]:method==='MKCOL'?[201]:[200,201,204]).includes(r.status)) return fail();
           resolve(r.response);
         }});
     });
+  }
+  async function mirrorRead(profile,path,actor,instance){
+    const index=path.endsWith('/index.json');
+    for(let i=0;i<2;i++){
+      check(actor,instance);
+      try{
+        const buf=await dav(profile,'GET','sqns-photo/'+path);
+        check(actor,instance);
+        if(buf===null && index && i) return null;
+        if(!buf?.byteLength) throw Error('Нет файла в зеркале');
+        if(index){
+          const j=JSON.parse(new TextDecoder().decode(buf));
+          if(!Array.isArray(j.photos) || !Array.isArray(j.cases)) throw Error('Ошибка индекса');
+        }else if(!path.includes('/orig/')){
+          const bytes=new Uint8Array(buf);
+          if(bytes[0]!==255 || bytes[1]!==216) throw Error('Ошибка миниатюры');
+        }
+        return buf;
+      }catch(err){
+        if(i || err.denied) throw err;
+        await new Promise(resolve=>setTimeout(resolve,300));
+      }
+    }
+  }
+
+  // Explicit read-only comparison. Never send credential material, names or IDs to the console.
+  async function compareVisit(m,actor,instance){
+    const profile=await delivery(actor,instance);
+    async function compare(path){
+      const id=nonce();
+      const r=await OMEGA_LINK.post('/api/photos/bridge',{op:'read',pid:m.pid,path,id},instance,45000,actor,actor);
+      if(!r.ok || r.source!=='NAS' || r.request!==id || !r.sha256) throw Error('NAS');
+      const buf=await mirrorRead(profile,path,actor,instance);
+      if(!buf || await digest(buf)!==r.sha256) throw Error('SHA256');
+      return buf;
+    }
+    const root='p'+m.pid+'/';
+    const index=JSON.parse(new TextDecoder().decode(await compare(root+'index.json')));
+    const rows=index.photos.filter(p=>!p.del && String(p.visitId)===m.visit);
+    if(!rows.length) throw Error('visit');
+    let files=0;
+    for(const p of rows){
+      if(!/^[a-zA-Z0-9_-]{1,100}$/.test(p.id) || !/^[a-zA-Z0-9]{1,8}$/.test(p.ext)) throw Error('path');
+      for(const part of p.view?['thumb','view','orig']:['orig']){
+        await compare(root+part+'/'+p.id+'.'+(part==='orig'?p.ext:'jpg'));
+        files++;
+      }
+    }
+    check(actor,instance);
+    console.info('N5.2 MIRROR SHA256 PASS · visit photos',rows.length,'files',files,
+      'cases',new Set(rows.map(p=>p.caseId)).size,'xray',rows.filter(p=>p.type==='xray').length);
+    return {ok:true};
   }
   async function packet(m,profile,actor,instance){
     const files={};
@@ -112,10 +168,11 @@
       return {ok:true,data:{v:V,configured:true}};
     }
     const recent=m.op==='nasRecent';
+    const comparing=m.op==='compareVisit' && typeof m.pid==='string' && typeof m.visit==='string' && /^[1-9]\d{0,13}$/.test(m.pid) && /^\d+$/.test(m.visit);
     const writing=m.op==='nasWrite';
-    if(!recent && !writing && m.op!=='nasRead') throw Error('Недоступная операция');
+    if(!comparing && !recent && !writing && m.op!=='nasRead') throw Error('Недоступная операция');
     const pid=/^p([1-9]\d{0,13})\/(?:index\.json|(?:thumb|orig|view)\/[\w-]+\.\w+)$/.exec(m.path)?.[1];
-    if((!recent && (writing ? !/^[1-9]\d{0,13}$/.test(m.pid) : !pid)) || !/^[a-f0-9]{32}$/.test(m.operation)) throw Error('Некорректный запрос фото');
+    if((!comparing && !recent && (writing ? !/^[1-9]\d{0,13}$/.test(m.pid) : !pid)) || !/^[a-f0-9]{32}$/.test(m.operation)) throw Error('Некорректный запрос фото');
     const actor=OMEGA_LINK.actor();
     let config=OMEGA_LINK.config();
     if(!config){
@@ -127,12 +184,14 @@
     if(!config || !actor) throw Error('Проверьте вход в SQNS и подключение к ОМЕГЕ');
     if(!await OMEGA_LINK.verify()) throw Error('Проверьте вход в SQNS');
     check(actor,config.instance);
+    if(comparing) return compareVisit(m,actor,config.instance);
     if(writing) return write(m,actor,config.instance);
     const answer=await OMEGA_LINK.post('/api/photos/bridge',
       recent ? {op:'recent',id:m.operation} : {op:'read',path:m.path,pid,id:m.operation},config.instance,45000,actor,actor);
     if(!recent && offline(answer)){
       const profile=await delivery(actor,config.instance);
-      const data=await dav(profile,'GET','sqns-photo/'+m.path);
+      const data=await mirrorRead(profile,m.path,actor,config.instance);
+      console.info('N5.2 Keenetic GET',m.path.endsWith('/index.json')?'index':m.path.split('/')[1],data===null?404:200);
       check(actor,config.instance);
       return {ok:true,source:'Keenetic',request:m.operation,status:data===null?404:200,
         data:data!==null && m.as==='text'?new TextDecoder().decode(data):data};
@@ -156,7 +215,7 @@
     // в песочнице Tampermonkey window — обёртка, e.source с ним не совпадает; проверяем адрес страницы
     if (e.origin !== location.origin || !m || typeof m !== 'object' || m.sqnsph !== 'q' || m.id == null) return;
     let r;
-    try { r = await handle(m); } catch (err) { r = { ok: false, status: 0, error: String((err && err.message) || err) }; }
+    try { r = await handle(m); } catch (err) { if(m.op==='compareVisit') console.warn('N5.2 MIRROR STOP',['NAS','SHA256','path','visit'].includes(err.message)?err.message:'read'); r = { ok: false, status: 0, error: String((err && err.message) || err) }; }
     window.postMessage(Object.assign({ sqnsph: 'a', id: m.id }, r), location.origin);
   });
   window.postMessage({sqnsph:'ready',v:V,configured:true},location.origin);

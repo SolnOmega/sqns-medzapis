@@ -12,6 +12,8 @@ global.OMEGA_LINK={actor:()=>actor,config:()=>({instance:'test'}),valid:()=>true
     return status===200?{ok:true,state:'saved',request:payload.id}:{code:status===0?'offline':'no_access'};
   }};
 global.GM_setValue=global.GM_deleteValue=()=>{};
+const copied=[];
+global.GM_setClipboard=(text,type)=>{assert.equal(type,'text'); copied.push(text);};
 let status = 200, offline = false, raw, header, stored;
 const ops = [], listeners = [];
 global.location = { origin };
@@ -82,10 +84,17 @@ async function main() {
     assert.equal(JSON.parse(fallback.data).photos.length,3);
     global.OMEGA_LINK.post=async(_,q)=>({ok:true,request:q.id,source:'NAS',
       sha256:require('node:crypto').createHash('sha256').update(new Uint8Array(file(q.path))).digest('hex')});
-    await handleN4({...m,op:'compareVisit',pid:'42',visit:'789'});
+    assert.equal(copied.length,0);
+    const compare=()=>listeners[0]({origin,source:window,data:{...m,sqnsph:'q',id:'mirror-check',op:'compareVisit',pid:'42',visit:'789'}});
+    await compare();
+    assert.deepEqual(copied,['N5.2 MIRROR SHA256 PASS · visit photos 3 files 9 cases 1 xray 0']);
     assert(failed && reads===11);
     global.OMEGA_LINK.post=async()=>({ok:true,source:'NAS',request:m.operation,sha256:'bad'});
-    await assert.rejects(handleN4({...m,op:'compareVisit',pid:'42',visit:'789'}));
+    await compare();
+    assert.equal(copied[1],'N5.2 MIRROR STOP NAS');
+    global.OMEGA_LINK.post=async()=>{throw Error('private data');};
+    await compare();
+    assert.equal(copied[2],'N5.2 MIRROR STOP read');
     console.log('N4 script PASS');
   }
 }

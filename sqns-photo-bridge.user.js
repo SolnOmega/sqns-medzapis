@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — хранилище фото
 // @namespace    sqns-medzapis
-// @version      1.0.8
+// @version      1.0.9
 // @description  Н5.2 · фото через ОМЕГУ, аварийная доставка на Keenetic.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -10,16 +10,17 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
+// @grant        GM_setClipboard
 // @connect      netcraze.link
 // @connect      app.omega-stom.ru
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/sqns-link.js?v=1.0.8
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/sqns-link.js?v=1.0.9
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-photo-bridge.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const V = '1.0.8';
+  const V = '1.0.9';
   if(location.origin!=='https://app2.sqns.ru') return;
   const utf8=new TextEncoder();
   const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
@@ -123,9 +124,9 @@
       }
     }
     check(actor,instance);
-    console.info('N5.2 MIRROR SHA256 PASS · visit photos',rows.length,'files',files,
-      'cases',new Set(rows.map(p=>p.caseId)).size,'xray',rows.filter(p=>p.type==='xray').length);
-    return {ok:true};
+    const report=['N5.2 MIRROR SHA256 PASS · visit photos',rows.length,'files',files,
+      'cases',new Set(rows.map(p=>p.caseId)).size,'xray',rows.filter(p=>p.type==='xray').length].join(' ');
+    return {ok:true,report};
   }
   async function packet(m,profile,actor,instance){
     const files={};
@@ -215,7 +216,16 @@
     // в песочнице Tampermonkey window — обёртка, e.source с ним не совпадает; проверяем адрес страницы
     if (e.origin !== location.origin || !m || typeof m !== 'object' || m.sqnsph !== 'q' || m.id == null) return;
     let r;
-    try { r = await handle(m); } catch (err) { if(m.op==='compareVisit') console.warn('N5.2 MIRROR STOP',['NAS','SHA256','path','visit'].includes(err.message)?err.message:'read'); r = { ok: false, status: 0, error: String((err && err.message) || err) }; }
+    try { r = await handle(m); }
+    catch (err) {
+      r = { ok:false, status:0, error:String(err?.message || err) };
+    }
+    if(m.op==='compareVisit'){
+      const reason=['NAS','SHA256','path','visit'].includes(r.error)?r.error:'read';
+      const text=r.ok?r.report:'N5.2 MIRROR STOP '+reason;
+      try { GM_setClipboard(text,'text'); } catch { r.clipboardFailed=true; }
+      console.info(text);
+    }
     window.postMessage(Object.assign({ sqnsph: 'a', id: m.id }, r), location.origin);
   });
   window.postMessage({sqnsph:'ready',v:V,configured:true},location.origin);

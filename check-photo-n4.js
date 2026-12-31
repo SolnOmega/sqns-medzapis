@@ -63,6 +63,30 @@ async function main() {
   await assert.rejects(handleN4(req));
   await assert.rejects(handleN4({op:'put',path:'p42/index.json'}));
   if (process.argv.includes('--packet')) process.stdout.write(first);
-  else console.log('N4 script PASS');
+  else {
+    const rows=['a','b','c'].map((id,i)=>({id,caseId:'case',visitId:i?'789':789,view:true,ext:'jpg'}));
+    const index=new TextEncoder().encode(JSON.stringify({cases:[{id:'case'}],photos:rows})).buffer;
+    const jpeg=new Uint8Array([255,216,255,217]).buffer;
+    const file=path=>path.endsWith('index.json')?index:jpeg;
+    let failed=false,reads=0;
+    global.GM_xmlhttpRequest=r=>{
+      assert(r.nocache && r.revalidate && r.headers['Cache-Control'].includes('no-store'));
+      assert(r.url.includes('/sqns-photo/') && r.method==='GET');
+      if(!failed && r.url.includes('/thumb/')){ failed=true; return r.onerror(); }
+      reads++;
+      r.onload({status:200,response:file(r.url)});
+    };
+    const m={op:'nasRead',operation:'d'.repeat(32),path:'p42/index.json',as:'text'};
+    const fallback=await handleN4(m);
+    assert.equal(fallback.source,'Keenetic');
+    assert.equal(JSON.parse(fallback.data).photos.length,3);
+    global.OMEGA_LINK.post=async(_,q)=>({ok:true,request:q.id,source:'NAS',
+      sha256:require('node:crypto').createHash('sha256').update(new Uint8Array(file(q.path))).digest('hex')});
+    await handleN4({...m,op:'compareVisit',pid:'42',visit:'789'});
+    assert(failed && reads===11);
+    global.OMEGA_LINK.post=async()=>({ok:true,source:'NAS',request:m.operation,sha256:'bad'});
+    await assert.rejects(handleN4({...m,op:'compareVisit',pid:'42',visit:'789'}));
+    console.log('N4 script PASS');
+  }
 }
 main().catch(e=>{console.error(e);process.exit(1);});

@@ -291,10 +291,71 @@ const SQNS_GCAL_SERVER = (() => {
   // Only the isolated bridge holds the device secret, encrypted outbox and receipts.
   const encoder = new TextEncoder();
   const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
-  const clinicalLink = () => {
-    const link = active();
-    return link?.state === 'connected' && !GM_getValue(cacheKey(link)+'.denied',false) ? link : null;
-  };
+  // An SQNS session and a known installation suffice even after a cold start.
+  function clinicalLink() {
+    const actor=OMEGA_LINK.actor(), c=OMEGA_LINK.config(), s=stored();
+    if (!actor || !c || !OMEGA_LINK.valid(actor,c.instance) ||
+        s?.instance!==c.instance || !/^[a-f0-9]{64}$/.test(s.secret)) return null;
+    return {...s,actor};
+  }
+  async function clinicalSession() {
+    const c=OMEGA_LINK.config();
+    if (!c || !navigator.locks) return null;
+    const a=OMEGA_LINK.actor();
+    if (!a || (!OMEGA_LINK.valid(a,c.instance) && !await OMEGA_LINK.verify())) return null;
+    if (!stored()) await navigator.locks.request(ns+':init',()=>{
+      if (!stored() && OMEGA_LINK.valid(a,c.instance))
+        GM_setValue(ns,{instance:c.instance,secret:hex(crypto.getRandomValues(new Uint8Array(32)))});
+    });
+    return OMEGA_LINK.valid(a,c.instance) ? clinicalLink() : null;
+  }
+  const live=l=>OMEGA_LINK.valid(l.actor,l.instance) && clinicalLink()?.secret===l.secret;
+  const profileName=l=>cacheKey(l)+':clinicalDAV:'+JSON.stringify(l.actor);
+  const validProfile=p=>p && /^[a-f0-9]{64}$/.test(p.key) && /^[a-f0-9]{32}$/.test(p.kid) &&
+    /^https:\/\/[^/?#@]+(\/[^?#]*)?$/.test(p.access?.url) && p.access.user && p.access.password;
+  const profileChecks=new Map();
+  async function refreshProfile(l) {
+    const name=profileName(l);
+    if (Date.now()<(profileChecks.get(name)||0)) return;
+    profileChecks.set(name,Date.now()+60000);
+    const p=await OMEGA_LINK.post('/api/server/v1/clinical-delivery',{op:'delivery'},l.instance,8000,l.actor);
+    if (!live(l)) return;
+    if (p.ok && validProfile(p)) {
+      GM_setValue(name,{key:p.key,kid:p.kid,access:p.access});
+      profileChecks.set(name,Date.now()+900000);
+    } else if (p.code==='no_access') GM_deleteValue(name);
+  }
+  function base64(bytes) {
+    let value='';
+    for(let i=0;i<bytes.length;i+=24576) value+=btoa(String.fromCharCode(...bytes.subarray(i,i+24576)));
+    return value;
+  }
+  async function publish(l,payload) {
+    const p=GM_getValue(profileName(l),null);
+    if (!validProfile(p)) return false;
+    const key=await crypto.subtle.importKey('raw',Uint8Array.from(p.key.match(/../g),v=>parseInt(v,16)),
+      'AES-GCM',false,['encrypt']);
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const additionalData=encoder.encode('omega-clinical-v1:'+p.kid);
+    const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData},key,encoder.encode(JSON.stringify(payload)));
+    const packet=JSON.stringify({v:1,kid:p.kid,iv:base64(iv),body:base64(new Uint8Array(body))});
+    const root=p.access.url.replace(/\/$/,'')+'/omega-clinical-inbox/'+crypto.randomUUID().replaceAll('-','');
+    const auth='Basic '+base64(encoder.encode(p.access.user+':'+p.access.password));
+    function write(method,path,data) {
+      return new Promise((resolve,reject)=>{
+        if (!live(l)) return reject();
+        const url=root+path;
+        GM_xmlhttpRequest({url,method,data,anonymous:true,redirect:'error',timeout:15000,
+          headers:{Authorization:auth},onabort:reject,onerror:reject,ontimeout:reject,
+          onload:r=>(!r.finalUrl || r.finalUrl===url) &&
+            (method==='MKCOL' ? r.status===201 : [200,201,204].includes(r.status)) ? resolve() : reject()});
+      });
+    }
+    await write('MKCOL','');
+    await write('PUT','/packet.json',packet);
+    await write('PUT','/READY',hex(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(packet)))));
+    return true;
+  }
   async function vault(link) {
     const name = cacheKey(link)+':clinical';
     const raw = await crypto.subtle.digest('SHA-256', encoder.encode(name+link.secret));
@@ -316,58 +377,81 @@ const SQNS_GCAL_SERVER = (() => {
   }
   const clinicalHash = async rows => hex(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(rows)))));
   const lock = (link,fn) => navigator.locks.request(ns+':clinical:'+link.instance,fn);
-  let draining = false;
+  // A rejected predecessor can never issue a receipt. Preserve its whole
+  // dependent chain for reconciliation instead of retrying clinical_wait forever.
+  function quarantine(state,index,result) {
+    const rejected=new Set(), objects=new Set();
+    const root=state.pending[index];
+    state.pending=state.pending.filter(x=>{
+      const p=x.payload;
+      if (x!==root && !rejected.has(p.previous) && !rejected.has(p.requires?.operation) &&
+          !(objects.has(x.objectKey) && !p.clinicalVersion)) return true;
+      rejected.add(p.operation);
+      objects.add(x.objectKey);
+      const rev=x===root ? result.rev??null : state.known[x.objectKey]?.rev??null;
+      (state.quarantine ||= []).push({...x,code:x===root ? result.code : 'dependency_conflict',rev});
+      state.known[x.objectKey]={rev,hash:null,session:x.session,at:Date.now(),conflict:true};
+      return false;
+    });
+  }
+  let draining=false;
   async function drain() {
-    const link = clinicalLink();
-    if (!link || draining || !navigator.locks) return;
-    draining = true;
+    if (draining) return;
+    draining=true;
     try {
-      const storage = await vault(link);
-      await navigator.locks.request(ns+':delivery:'+link.instance,{ifAvailable:true},async held => {
+      const link=await clinicalSession();
+      if (!link) return;
+      void refreshProfile(link).catch(()=>{});
+      const storage=await vault(link);
+      await navigator.locks.request(ns+':delivery:'+link.instance,{ifAvailable:true},async held=>{
         if (!held) return;
-        const unsupported = new Set();
-        while (clinicalLink()?.secret === link.secret) {
-          const item = await lock(link,async () => {
-            const blocked=new Set();
-            for(const x of (await storage.read()).pending){
-              if(blocked.has(x.objectKey) || blocked.has(x.dependency?.key) || unsupported.has(x.payload.block) ||
-                 (x.author && JSON.stringify(x.author)!==JSON.stringify(link.actor))){
-                blocked.add(x.objectKey);
-                continue;
-              }
-              return x;
+        const tried=new Set();
+        let offline=false, davDown=false;
+        while (live(link)) {
+          const item=await lock(link,async()=>{
+            const state=await storage.read(), blocked=new Set();
+            for (const x of state.pending) {
+              const legacy=!x.payload.clinicalVersion;
+              const behind=blocked.has(x.objectKey);
+              const skip=tried.has(x.payload.operation) ||
+                (x.author && JSON.stringify(x.author)!==JSON.stringify(link.actor)) ||
+                (legacy && (blocked.has(x.objectKey) || blocked.has(x.dependency?.key))) ||
+                ((offline || behind) && (legacy || x.uploaded || davDown));
+              blocked.add(x.objectKey);
+              if (skip) continue;
+              const dep=state.known[x.dependency?.key];
+              return {...x,behind,invalidDependency:legacy && x.dependency && (dep?.conflict || dep?.hash!==x.dependency.hash)};
             }
           });
           if (!item) break;
-          const {payload,objectKey,hash,session,dependency} = item;
-          const ready = !dependency || await lock(link,async () => {
-            const {known} = await storage.read();
-            return !known[dependency.key]?.conflict && known[dependency.key]?.hash === dependency.hash;
-          });
-          const result = ready ? await send(link,payload) : {code:'clinical_conflict'};
-          if (clinicalLink()?.secret !== link.secret) break;
-          if (result.code==='upgrade') {
-            unsupported.add(payload.block);
-            continue;
+          const {payload,objectKey,hash,session}=item;
+          tried.add(payload.operation);
+          const result=item.invalidDependency ? {code:'clinical_conflict'} : item.behind ? {code:'clinical_wait'} : offline ? {code:'offline'} :
+            await OMEGA_LINK.post('/api/server/v1/calendar',payload,link.instance,12000,link.actor)
+              .catch(()=>({code:'offline'}));
+          if (!live(link)) break;
+          const ack=result.ok===true && result.operation===payload.operation &&
+            Number.isSafeInteger(result.rev) && result.rev>=0;
+          const conflict=['clinical_conflict','clinical_id_conflict','invalid'].includes(result.code);
+          if (!ack && !conflict) {
+            offline=offline || result.code==='offline' || result.code==='unavailable';
+            if (!payload.clinicalVersion || item.uploaded || davDown ||
+                ['no_access','changed_actor','upgrade'].includes(result.code)) continue;
+            if (!await publish(link,payload).catch(()=>false)) { davDown=true; continue; }
           }
-          const conflict = result.code==='clinical_conflict' || result.code==='invalid';
-          if (!conflict && (!result.ok || result.operation!==payload.operation)) break;
-          await lock(link,async () => {
-            const state = await storage.read();
-            const index=state.pending.findIndex(x=>x.payload.operation===payload.operation);
-            if (index<0) return;
-            state.pending.splice(index,1);
-            state.known[objectKey]={rev:result.rev ?? state.known[objectKey]?.rev ?? 0,
-              hash:conflict?null:hash,session,at:Date.now(),conflict,saved:payload.saved===true};
-            if (conflict) {
-              state.rejected ||= {};
-              state.rejected[objectKey]=state.pending.filter(x=>x.objectKey===objectKey).at(-1) || item;
-              state.pending=state.pending.filter(x=>x.objectKey!==objectKey);
-            }
+          await lock(link,async()=>{
+            const state=await storage.read();
+            const i=state.pending.findIndex(x=>x.payload.operation===payload.operation);
+            if (i<0) return;
+            if (!ack && !conflict) state.pending[i].uploaded=true;
+            else if (conflict) quarantine(state,i,result);
             else {
-              if (state.rejected) delete state.rejected[objectKey];
+              state.pending.splice(i,1);
+              state.known[objectKey]={rev:result.rev,hash,dependencyId:item.dependencyId,session,at:Date.now(),
+                saved:payload.saved===true || payload.kind==='saved',
+                operation:payload.clinicalVersion ? payload.operation : null};
               const next=state.pending.find(x=>x.objectKey===objectKey);
-              if (next && next.session===session) next.payload.base=result.rev;
+              if (next && !next.payload.clinicalVersion && next.session===session) next.payload.base=result.rev;
             }
             await storage.save(state);
           });
@@ -378,45 +462,55 @@ const SQNS_GCAL_SERVER = (() => {
   }
   const resumeClinical = () => drain().catch(()=>{});
   async function clinical(m) {
-    const link = clinicalLink();
+    const link = await clinicalSession();
     if (!link || !navigator.locks) return {ok:false};
-    if (m.op==='clinicalStatus') return {ok:true,instance:link.instance,journals:true,plans:true,prep:true,formula:true};
+    if (m.op==='clinicalStatus') {
+      void refreshProfile(link).catch(()=>{});
+      return {ok:true,instance:link.instance,actor:link.actor,journals:true,plans:true,prep:true,formula:true};
+    }
+    if (m.actor && ['org','employee','user'].some(k=>m.actor[k]!==link.actor[k])) return {ok:false};
     if (m.instance!==link.instance || !Array.isArray(m.items) || m.items.length>50) return {ok:false};
     const storage=await vault(link);
     const result=await lock(link,async () => {
-      if (clinicalLink()?.secret!==link.secret) return {ok:false};
+      if (!live(link)) return {ok:false};
       const state=await storage.read();
       let conflicts=0;
       const accepted = new Map();
       for (const {patient,block,object,rows,saved,deleted,requires,visit,date} of m.items) {
         const objectKey=JSON.stringify([patient,block,object]);
         const hash=await clinicalHash(rows);
-        const dependencyKey=requires && JSON.stringify([patient,block,requires]);
-        const dependency=dependencyKey && {key:dependencyKey,hash:accepted.get(dependencyKey)};
-        const previous=state.pending.findLast(x=>x.objectKey===objectKey);
         const known=state.known[objectKey];
-        const refreshVisit = block==='visit' && saved===true;
-        const confirmFormula = block==='formula' && saved===true && !!visit;
-        if ((previous || (!confirmFormula && known))?.hash===hash &&
-            (!refreshVisit || (previous ? previous.payload.saved : known.saved))) {
-          accepted.set(objectKey,hash);
+        const previous=state.pending.findLast(x=>x.objectKey===objectKey);
+        const dep=requires && accepted.get(JSON.stringify([patient,block,requires]));
+        if (requires && (!dep || block!=='prep')) { conflicts++; continue; }
+        const confirmed=saved===true;
+        const prior=previous?.payload;
+        const operation=prior ? (prior.clinicalVersion && prior.operation) : known?.operation;
+        const same=(previous||known)?.hash===hash;
+        if (same && (!confirmed || (prior ? prior.kind==='saved' : known.saved)) &&
+            !(confirmed && block==='formula') && (block!=='prep' || operation) &&
+            (!requires || (previous || known)?.dependencyId===dep)) {
+          accepted.set(objectKey,operation);
           continue;
         }
-        if (dependency && (block!=='prep' || !dependency.hash)) {
+        // Never attach an older card's snapshot to a newer edit.
+        if (!same && ((known && known.at>=m.opened &&
+            (known.conflict || known.session!==m.session || !confirmed)) ||
+            (previous && (previous.session!==m.session && (previous.at||0)>=m.opened ||
+              !confirmed && prior.kind==='saved' && previous.session===m.session)))) {
           conflicts++;
           continue;
         }
-        // A conflict needs a new SQNS card loaded after the rejection. Never rebase an old read.
-        if (known && known.at>=m.opened && known.hash!==hash && (known.conflict || known.session!==m.session || !saved)) {
-          conflicts++;
-          continue;
-        }
-        const payload={op:'clinical',patient,block,object,rows,...(deleted ? {deleted:true} : {}),
-          ...(refreshVisit || confirmFormula ? {saved:true} : {}),
-          ...(confirmFormula ? {visit,date} : {}),base:known?.rev||0,
+        const payload={clinicalVersion:1,op:'clinical',instance:link.instance,origin:location.origin,
+          actor:link.actor,patient,block,object,rows,kind:confirmed?'saved':'snapshot',
+          ...(deleted ? {deleted:true} : {}),
+          ...(block==='formula' && confirmed ? {visit,date} : {}),
+          ...(requires ? {requires:{object:requires,operation:dep}} : {}),
+          base:previous ? null : known ? known.rev??null : 0,
+          ...(prior?.clinicalVersion ? {previous:prior.operation} : {}),
           operation:hex(crypto.getRandomValues(new Uint8Array(16)))};
-        state.pending.push({payload,objectKey,hash,author:link.actor,session:m.session,...(dependency ? {dependency} : {})});
-        accepted.set(objectKey,hash);
+        state.pending.push({payload,objectKey,hash,author:link.actor,session:m.session,at:Date.now(),dependencyId:dep});
+        accepted.set(objectKey,payload.operation);
       }
       await storage.save(state);
       return {ok:true,conflicts,pending:state.pending.length};

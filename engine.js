@@ -1480,7 +1480,7 @@
   }
   function sameClinicalPatient(c) {
     if (!c || clinicalCard!==c || c.instance!==clinicalInstance || c.doctor!==meEid() ||
-        c.cardLink?.isConnected === false ||
+        (c.actor && c.actor.org!==localStorage.getItem("currentOrgId")) || c.cardLink?.isConnected === false ||
         c.user!==localStorage.getItem('currentUserId') || c.patient!==clinicalId(PATV()?.current()?.id)) return false;
     const ch = chScope(), k = pageKey();
     return [k.clV,k.clT,ownerId(ch?.caseHistory),ownerId(ch?.selectedVisit)].every(id=>!id || id===c.patient);
@@ -1681,7 +1681,7 @@
       if (!cardStillOpen(c,plansOnly)) throw Error();
       const batch=slice.filter(item=>item.saved || !c.confirmed.has(clinicalKey(item)));
       if (!batch.length) continue;
-      const result=await clinicalMessage('clinicalQueue',{items:batch,opened:c.opened,session:c.session,instance:c.instance});
+      const result=await clinicalMessage('clinicalQueue',{actor:c.actor,items:batch,opened:c.opened,session:c.session,instance:c.instance});
       if (!result.ok || !cardStillOpen(c,plansOnly)) throw Error();
       conflicts+=result.conflicts;
       for (const item of batch) c.sent.add(clinicalKey(item));
@@ -2292,7 +2292,7 @@
         if (!ch && sameClinicalPatient(clinicalCard) && clinicalCard.cardLink === cardLink) return;
         const anchor = ch?.caseHistory || cardLink || tab;
         if (anchor && !clinicalOpened.has(anchor)) clinicalOpened.set(anchor, Date.now());
-        clinicalCard={ch,patient,cardLink,history:ch?.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
+        clinicalCard={actor:status.actor,ch,patient,cardLink,history:ch?.caseHistory,doctor:meEid(),user:localStorage.getItem('currentUserId'),
           instance:clinicalInstance,session:crypto.randomUUID(),opened:anchor ? clinicalOpened.get(anchor) : Date.now(), plans:status.plans===true,
           journals:status.journals===true,sent:new Set(),confirmed:new Set(),planReads:new Map(),prepReads:new Map(),prepSaves:new Map(),visitPlans:new Map(),journalSaves:new Map()};
         if (ch) observeSave(ch);

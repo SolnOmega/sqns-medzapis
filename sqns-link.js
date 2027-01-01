@@ -74,6 +74,7 @@ const OMEGA_LINK = (() => {
           if(!r.status || r.status>=500) return fail();
           try {
             const j=JSON.parse(r.responseText);
+            if(path==='/api/server/v1/tasks' && [400,409].includes(r.status))return resolve({ok:false,code:r.status===409?'conflict':'invalid',current:j?.current});
             // U8.1 returns the resource itself, including on list/get.
             if(r.status===200 && (path==='/api/server/v1/tasks'||path==='/api/server/v1/notifications') &&
                j && typeof j==='object' && !Array.isArray(j) && !j.error && j.ok!==false)

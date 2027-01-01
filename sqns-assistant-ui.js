@@ -338,7 +338,7 @@ const SQNS_ASSISTANT_UI = (() => {
         }
         continue;
       }
-      if(card?.source==='find_patients' && card.selectable && Array.isArray(card.rows)){
+      if(['find_patients','find_patient_visits'].includes(card?.source) && card.selectable && Array.isArray(card.rows)){
         turn.cards.append(make('span','card-title',card.title||'Пациенты'));
         for(const item of card.rows){
           const row=make('button','choice patient-choice'), body=make('span','choice-text');
@@ -376,6 +376,65 @@ const SQNS_ASSISTANT_UI = (() => {
       }
     }
   }
+  function taskCards(turn,value){
+    for(const card of value.task_cards||[]){
+      const box=make('div','choice-text'),note=make('span','card-title');
+      const controls=make('div','cards');
+      const open=id=>{
+        const row=make('button','choice',card.label);
+        row.type='button';
+        row.addEventListener('click',e=>{
+          if(!e.isTrusted||!guarded(turn)||active)return;
+          if(!SQNS_TASKS_UI.fromChat(id))note.textContent='Не удалось открыть задачу. Проверьте панель задач.';
+        });
+        controls.replaceChildren(row);
+      };
+      if(card.id)open(card.id);
+      else if(card.token){
+        box.append(make('strong','',card.label));
+        const calc=card.calculation;
+        for(const text of [[card.category,card.important?'Важно':'','Исполнитель — '+card.assignee,
+          card.manual?'Без связи с картой':''].filter(Boolean).join(' · '),card.description,
+          ...Object.values(card.facts||{}),card.services,calc&&[calc.base,calc.raw,calc.reason].filter(Boolean).join(' · ')]){
+          if(text)box.append(make('span','',text));
+        }
+        if(!card.status){
+          for(const accept of [true,false]){
+            const button=make('button','choice',accept?'Создать':'Отменить');
+            button.type='button';
+            button.addEventListener('click',async e=>{
+              if(!e.isTrusted||!guarded(turn)||active||button.disabled||confirmMode)return;
+              if(turn!==last||requiresReset){note.textContent='Черновик устарел. Подготовьте новый.';return;}
+              active=turn;turn.phase='decision';sync();note.textContent='Проверяю…';
+              try{
+                const r=await chat.decide(card,value.revision,accept,turn.context);
+                if(!guarded(turn))return;
+                if(r.status==='saved'&&r.id){open(r.id);note.textContent=card.delegated?'Поручено':'Создано';}
+                else if(r.status==='cancelled'){controls.replaceChildren();note.textContent='Отменено';}
+                else throw Error('unknown');
+              }catch(err){
+                if(!guarded(turn))return;
+                if(accessError(err.message)){reset(false,true);return;}
+                if(err.message==='screen_changed')note.textContent='Вернитесь в исходную карту или визит. Черновик сохранён.';
+                else if(['http_409','http_400','stale'].includes(err.message)){
+                  controls.replaceChildren();note.textContent='Проверьте список задач. Черновик устарел.';
+                }else{
+                  for(const child of controls.children)child.disabled=child!==button;
+                  button.textContent='Проверить результат';
+                  note.textContent='Ответ не получен. Проверьте результат перед новым поручением.';
+                }
+              }finally{
+                if(guarded(turn)&&active===turn){active=null;sync();}
+              }
+            });
+            controls.append(button);
+          }
+        }
+      }else continue;
+      if(card.status)note.textContent=card.status;
+      box.append(controls,note);turn.cards.append(box);
+    }
+  }
   function makeTurn(message) {
     const exchange=make('div','exchange'),user=make('div','user',message),answer=make('div','answer');
     const author=make('span','author','Омега'),cards=make('div','cards'),reply=make('div','reply');
@@ -399,7 +458,7 @@ const SQNS_ASSISTANT_UI = (() => {
       turnNotice(turn,'Результат не подтверждён: полученный текст не совпадает с квитанцией. Начните новый диалог.');
     } else {
       receive(turn,answer.slice(turn.source.length));turn.ended=true;receive(turn,'');
-      scrollChange(()=>showCards(turn,value?.cards,value?.card_states));
+      scrollChange(()=>{showCards(turn,value?.cards,value?.card_states);taskCards(turn,value);});
       for(const row of thread.querySelectorAll?.('.patient-choice')||[]){
         const state=value.card_states?.[row.dataset.ref];
         if(state){
@@ -475,7 +534,7 @@ const SQNS_ASSISTANT_UI = (() => {
     const context=SQNS_ASSISTANT.capture?.();
     void readSpeed();
     flush(last);setStatus();if(!selection)field.value='';layoutInput();
-    const turn=active=last=makeTurn(message);sync();
+    const turn=active=last=makeTurn(message);turn.context=context;sync();
     try{
       if(!chat) {
         const fresh=await SQNS_ASSISTANT.start();

@@ -973,5 +973,14 @@ const SQNS_TASKS_UI = (() => {
     window.addEventListener('focus',()=>{if(!document.hidden)refresh();});
     refresh();
   }
-  return {init};
+  function fromChat(id,expected=actor,installation=instance){
+    if(!current()||!expected||installation!==instance||!OMEGA_LINK.valid(expected,installation)||
+        busy||document.hidden||page()?.getElementById('wrap')?.classList.contains('open'))return false;
+    if(!discard()||!current())return false;
+    patientTab=source='';returnCard=false;day=null;offset=0;limit=50;
+    tab=id?'tasks':'feed';card=id||'';unread=false;
+    show(tab);
+    return opened;
+  }
+  return {init,fromChat};
 })();

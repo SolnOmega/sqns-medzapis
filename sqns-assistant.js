@@ -32,6 +32,7 @@ const SQNS_ASSISTANT = (() => {
         check();
       }
       const headers = {'Content-Type':'application/json','X-Omega-Bridge':'2','X-Omega-Answer':'1'};
+      if(schedule)headers['X-Omega-Tasks']='1';
       if(schedule)headers['X-Omega-Schedule']='1';
       if(workspace)headers['X-Omega-Screen']='1';
       if (stream) Object.assign(headers,{Accept:'application/x-ndjson','X-Omega-Preview':'1','X-Omega-Text':'1'});
@@ -127,6 +128,16 @@ const SQNS_ASSISTANT = (() => {
       };
       try{
         live();
+        if(schedule && event.action==='notifications'){
+          need(target?.panel==='feed','target');
+          const ready=await send({...key,op:'screen_ready'});
+          live();
+          need(ready.ok && ready.remaining_ms>0,'timeout');
+          need(SQNS_TASKS_UI.fromChat(null,actor,instance),'declined');
+          sent=true;
+          need((await send({...key,op:'screen_ack',confirmed:true,target})).ok);
+          return;
+        }
         if(schedule && ['calendar','booking'].includes(event.action)){
           const old=turn.old, booking=event.action==='booking';
           function same(){
@@ -260,7 +271,20 @@ const SQNS_ASSISTANT = (() => {
         return {...await query(turn),recovered:true,recoveryReason:reason};
       }
     }
-    return {text,async shown(warning){
+    return {text,async decide(card,rev,accept,origin){
+        need(await link.verify(),'no_access');
+        check();
+        need(schedule&&!pending&&!ending&&revision===rev,'stale');
+        const now=capture();
+        if(accept && card.from_screen){
+          need(origin?.patient && now?.card && now.patient===origin.patient &&
+            now.visit===origin.visit && now.section===origin.section &&
+            now.employee===[actor.employee,actor.user,actor.org].join('/'),'screen_changed');
+        }
+        const {patient,visit,section}=now||{patient:'',visit:'',section:'loading'};
+        return send({task,revision,op:'task_decision',token:card.token,accept,
+          view:{patient,visit,section}},null,true);
+      },async shown(warning){
         const result=await send({task,revision,request:id(),op:'exception_shown',warning,epoch:0});
         return result.ok;
       },hasPending:()=>!!pending,receipt:()=>query(pending || last),

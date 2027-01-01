@@ -145,6 +145,20 @@ const SQNS_TASKS_UI = (() => {
     }catch(e){fail(e,s);}
     finally{busy=false;if(s===serial)refresh(false,true);}
   }
+  function markRelation(container,copy,item){
+    const {relation,participant}=item.details||{};
+    const spec=new Map([
+      ['sent',['Вы поручили','#ede9fe','#5b21b6']],
+      ['received',['Вам поручено','#dbeafe','#1e40af']],
+      ['reminder',['Напоминание','#ccfbf1','#115e59']]
+    ]).get(relation);
+    if(!spec)return;
+    const badge=document.createElement('span');
+    badge.textContent=spec[0]+(participant?' · '+participant:'');
+    badge.style.cssText='display:block;width:fit-content;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;white-space:normal;padding:3px 8px;border-radius:9px;font:600 12px/1.35 Arial,sans-serif;margin:0 0 4px;background:'+spec[1]+';color:'+spec[2];
+    copy.append(badge);
+    if(relation==='sent')container.style.backgroundImage='linear-gradient(#8b5cf61a,#8b5cf61a)';
+  }
   function emit(items){
     if(!active()||!items.length)return;
     try{if(!localStorage.getItem(soundKey())&&audio?.state==='running'){
@@ -154,7 +168,10 @@ const SQNS_TASKS_UI = (() => {
     }}catch{}
     const n=items.find(x=>!opened||!source||x.source_key!==source);
     if(!n)return;
-    banner.replaceChildren(btn('×',()=>banner.hidden=true),btn((labels[n.kind]||labels.generic)+' · '+(n.details?.title||'Открыть'),()=>notice(n)));
+    const open=btn('',()=>notice(n));
+    markRelation(open,open,n);
+    open.append(el('span',(labels[n.kind]||labels.generic)+' · '+(n.details?.title||'Открыть')));
+    banner.replaceChildren(btn('×',()=>banner.hidden=true),open);
     banner.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>banner.hidden=true,6000);
   }
   function parent(){
@@ -192,6 +209,7 @@ const SQNS_TASKS_UI = (() => {
       for(const n of data.items){
         const box=el('div','','box'),open=btn(n.details?.title||labels[n.kind]||labels.generic,()=>notice(n));
         if(!n.seen)box.style.setProperty('--accent','#5168d6');
+        markRelation(box,box,n);
         box.append(el('small',(labels[n.kind]||labels.generic)+' · '+time(n.at)),open);
         if(n.details?.description)box.append(el('p',n.details.description));
         if(n.obsolete)box.append(el('small','Событие больше не актуально'));

@@ -8,25 +8,33 @@ const SQNS_TASKS_UI = (() => {
     '#b34b12 #ffa575','#985080 #ef9cd4','#4163b3 #95afff','#697115 #c3cf76',
     '#576574 #abbccc','#147384 #69cddd','#88422e #e5a592','#4e598f #abaee6'];
   const css = `
-    :host{all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483003;color:#172945;font:15px/1.4 Arial,sans-serif}
+    :host{all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483003;color:#0f172a;font:14px/1.4 Arial,sans-serif}
     *{box-sizing:border-box} [hidden]{display:none!important}
-    section{position:absolute;inset:12px 12px 12px auto;width:min(520px,100vw - 24px);background:#f8fafc;border-radius:20px;
+    section{position:absolute;inset:12px 12px 12px auto;width:min(560px,calc(100vw - 24px));background:#f8fafc;border-radius:20px;
       box-shadow:0 24px 64px #0f172a47;display:flex;flex-direction:column;overflow:hidden;transform:translateX(112%);visibility:hidden;
       transition:transform .3s cubic-bezier(.2,.8,.2,1),visibility 0s .3s}
     section.open{transform:none;visibility:visible;transition-delay:0s;pointer-events:auto}
     header,nav,.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-    header{background:#15263d;color:white;padding:12px 17px;font-size:19px;font-weight:bold}
+    header{padding:16px 18px;background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff;display:flex;align-items:center;gap:12px;font-size:17px;flex:none;flex-wrap:nowrap}
     button{font:inherit;font-weight:bold;color:inherit;background:transparent;cursor:pointer;border:none;padding:9px;border-radius:10px}
-    button:hover{background:#839cca22}header button{font-size:21px;padding:4px 10px}
+    button:hover{background:#839cca22}header button{padding:0;flex:none;border:0;background:rgba(255,255,255,.18);color:#fff;width:32px;height:32px;border-radius:10px;font-size:18px;cursor:pointer}
+    header button:hover{background:rgba(255,255,255,.3)}
     strong{flex:1}nav{background:white;border-bottom:1px solid #dae2ef;justify-content:space-around;gap:0}
-    nav button{border-radius:0;border-bottom:3px solid transparent;padding:14px 5px}
+    nav button{border-radius:0;border-bottom:3px solid transparent;padding:13px 6px;font-size:15px;flex:1 0 auto}
     button.on{color:#3459b4;border-color:#5168d6}.line button.on{background:#e2ecff}
     main{padding:16px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;flex:1}
-    .box,aside{display:block;width:100%;text-align:left;background:white;padding:14px;border:1px solid #d6e0ed;border-left:4px solid var(--accent,#cad6e5);border-radius:13px;margin:10px 0}
-    small,p{display:block;color:#546782;font-size:14px;font-weight:400;margin:5px 0;white-space:pre-wrap}
-    h3{margin:12px 0;font-size:16px}i{font:bold 14px Arial;padding:4px 8px;border-radius:9px;background:#d6f5e7;color:#08734d}
+    .box,aside{display:block;width:100%;text-align:left;background:white;padding:10px 12px;border:1px solid #d6e0ed;border-left:4px solid var(--accent,#cad6e5);border-radius:13px;margin:10px 0}
+    small,p{display:block;color:#546782;font-size:13px;font-weight:400;margin:3px 0;white-space:pre-wrap}
+    h3{margin:14px 0 8px;font-size:15px}i{font:bold 14px Arial;padding:4px 8px;border-radius:9px;background:#d6f5e7;color:#08734d}
     i+i{background:#ffedc3;color:#875307}i+i+i{background:#ffe0e4;color:#b72c42}
-    .minor button{font-size:14px;padding:6px 10px;border:1px solid #dce5ef}
+    .switch{gap:5px;background:#e8eef6;padding:4px;border-radius:13px}
+    .switch button{flex:1 1 85px;min-height:40px;padding:7px 10px;font-size:15px;color:#475569}
+    .switch button.on{background:#fff;color:#3730a3;box-shadow:0 1px 4px #0f172a1c}
+    .minor{margin:12px 0 16px;gap:7px}
+    .minor button{font-size:13px;min-height:32px;padding:5px 11px;border:1px solid #d5deeb;border-radius:18px;background:white;color:#475569;max-width:100%;overflow-wrap:anywhere}
+    .minor button.on{background:#eef2ff;border-color:#a5b4fc;color:#4338ca}
+    .box button,aside button{font-size:14px;padding:4px 0;text-align:left;overflow-wrap:anywhere;max-width:100%}
+    .box button.on{display:block;font-size:13px}
     output{color:#983c23;padding:8px 16px}output:empty{display:none}
     aside{pointer-events:auto;position:absolute;bottom:15px;right:16px;width:min(360px,100vw - 32px);box-shadow:0 8px 32px #13274c35;overflow-wrap:anywhere;--accent:#5168d6}
     aside button:first-child{float:right}aside button:last-child{max-width:85%;text-align:left}
@@ -41,7 +49,8 @@ const SQNS_TASKS_UI = (() => {
     #u82 i,#u82 em{font:bold 13px Arial;padding:4px 6px;border-radius:9px;background:#d6f5e7;color:#08734d}
     #u82 i+i{background:#ffedc3;color:#875307}#u82 i+i+i{background:#ffe0e4;color:#b72c42}
     #u82 em{position:absolute;right:-6px;top:-7px;background:#d73a51;color:white}
-    #dock[data-layout=header] #u82{margin:0}
+    #dock[data-layout=header].has-omega #dock-items:has(#u82:not([hidden])){justify-content:flex-start}
+    #dock[data-layout=header] #u82{margin:0;flex:none}
     #dock[data-layout=launcher].expanded #dock-items{max-height:calc(100dvh - 182px)}
     @media(max-width:1500px){#dock[data-layout=header] #u82 button{height:38px}}
   `;
@@ -195,9 +204,10 @@ const SQNS_TASKS_UI = (() => {
       let items=data.items;
       const cats=ctx.catalog.categories.filter(x=>x.enabled);
       if(tab==='tasks'){
-        body.append(line(...['mine','sent','history'].map((k,i)=>btn(['Мои','Поручил','История'][i],()=>{
+        const selector=line(...['mine','sent','history'].map((k,i)=>btn(['Мои','Поручил','История'][i],()=>{
           filter=k;offset=0;refresh(true);
-        },filter===k?'on':''))));
+        },filter===k?'on':'')));
+        selector.classList.add('switch');body.append(selector);
         if(!cats.some(x=>x.id===cat))cat='general';
         const row=line();row.classList.add('minor');
         for(const x of cats)row.append(btn(x.name+' · '+items.filter(t=>t.category===x.id).length,()=>{cat=x.id;offset=0;refresh(true);},cat===x.id?'on':''));

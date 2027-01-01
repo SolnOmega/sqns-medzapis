@@ -77,8 +77,8 @@ const SQNS_TASKS_UI = (() => {
     .task-tabs{width:100%;display:flex;flex-wrap:wrap;gap:4px;background:#f1f5f9;padding:3px;border-radius:10px}
     .task-tabs button{flex:1;border:0;background:transparent;padding:6px 10px;border-radius:8px;font-size:12.5px;cursor:pointer;color:#334155;font-weight:600}
     .task-tabs button[aria-pressed=true]{background:#fff;color:#4338ca;box-shadow:0 1px 3px rgba(15,23,42,.15)}
-    .task-view :where(button:not(.prow,.pmode,.task-tabs button,.u6-bar button)){border:0;border-radius:12px;padding:11px 16px;font-weight:700;font-size:13.5px;cursor:pointer}
-    .task-view :where(button:not(.primary,.prow,.pmode,.task-tabs button,.u6-bar button)){background:#f1f5f9;color:#334155} .task-view :where(button:not(.primary,.prow,.pmode,.task-tabs button,.u6-bar button)):hover{background:#e2e8f0}
+    .task-view :where(button:not(.hr,.morebtn,.prow,.pmode,.task-tabs button,.u6-bar button)){border:0;border-radius:12px;padding:11px 16px;font-weight:700;font-size:13.5px;cursor:pointer}
+    .task-view :where(button:not(.hr,.morebtn,.primary,.prow,.pmode,.task-tabs button,.u6-bar button)){background:#f1f5f9;color:#334155} .task-view :where(button:not(.hr,.morebtn,.primary,.prow,.pmode,.task-tabs button,.u6-bar button)):hover{background:#e2e8f0}
     .task-view .primary{background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff;box-shadow:0 6px 18px rgba(79,70,229,.3)}
     .task-view .primary:hover{filter:brightness(.96)}
     .task-view .danger,.task-view .danger:hover,.task-error{color:#be123c;background:#fff1f2}
@@ -97,6 +97,30 @@ const SQNS_TASKS_UI = (() => {
     .pnt{flex:1;min-width:0}
     .u61-picker{gap:5px}.u61-picker input[type=search]{border:1.5px solid #cbd5e1;border-radius:13px;padding:9px 11px;font-size:14px}
     .u61-picker input[type=search]:focus{border-color:#6366f1}
+    /* visitsBody in engine.js, scoped inside the GM shadow. */
+    .morebtn{display:block;width:100%;margin-top:6px;border:1px dashed #cbd5e1;background:#f8fafc;color:#475569;border-radius:10px;padding:7px;font-size:12.5px;font-weight:600;cursor:pointer}
+    .morebtn:hover{background:#eef2ff;color:#4338ca;border-color:#a5b4fc}
+    .hlist{display:flex;flex-direction:column;gap:6px}
+    .he{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden} .he.open{border-color:#a5b4fc;box-shadow:0 4px 14px rgba(79,70,229,.12)}
+    .vlist .he{border-left:4px solid #e2e8f0} .vlist .htt b{white-space:normal}
+    .he.k-ther{background:rgba(34,197,94,.07);border-left:4px solid rgba(34,197,94,.45)} .he.k-surg{background:rgba(239,68,68,.06);border-left:4px solid rgba(239,68,68,.4)}
+    .he.k-ortho{background:rgba(59,130,246,.07);border-left:4px solid rgba(59,130,246,.45)}
+    .hr{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:transparent;padding:9px 11px;cursor:pointer;color:#0f172a}
+    .hr:hover{background:#f8fafc} .he.open .hr{background:linear-gradient(135deg,rgba(14,165,163,.07),rgba(99,102,241,.10))}
+    .hdt{flex:none;width:76px;font-size:12.5px;font-weight:700;color:#334155;display:flex;flex-direction:column;line-height:1.25} .hdt i{font-style:normal;font-weight:500;font-size:11px;color:#94a3b8}
+    .htt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px} .htt b{font-size:13px;line-height:1.3} .htt span{font-size:11.5px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .hcur{flex:none;font-size:10.5px;font-weight:700;color:#4338ca;background:#eef2ff;border-radius:10px;padding:1px 7px}
+    .hdoc{flex:none;max-width:120px;display:flex;align-items:center;gap:5px;font-size:11.5px;color:#475569;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .hdd{flex:none;width:9px;height:9px;border-radius:50%}
+    .vlist .he{flex:none}
+    .vlist .hdt i{padding:0;background:none}
+    .vlist .hr{font-weight:400;border-radius:0}
+    .vlist{container-type:inline-size}
+    @container (max-width:390px){
+      .vlist .hr{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px 8px}
+      .vlist .hdoc{grid-column:2;max-width:100%}
+      .vlist .hcur{justify-self:start}
+    }
     .u61-results{max-height:min(245px,35vh);overflow:auto;overscroll-behavior:contain;padding:3px}
     .prow,.pnt{flex-direction:row;align-items:baseline;gap:5px 10px;flex-wrap:wrap}
     .pnt{display:flex}.pnm{min-width:0;overflow-wrap:anywhere}.pmt{font-weight:400;white-space:nowrap}
@@ -351,13 +375,26 @@ const SQNS_TASKS_UI = (() => {
           patientKey=old.revision;
           const result=await workspace().visitPage(old,more);
           if(!valid()||id!==pageId||!person.isConnected||!sameScreen(old))return;
-          const list=el('div','','plist u61-results');
+          const list=el('div','','hlist vlist u61-results');
           for(const v of result.items){
-            const option=btn('',()=>choose(v,old),'prow');
-            option.append(el('span',time(v.date),'pnm'),el('span',[v.doctor,v.service].filter(Boolean).join(' · ')||'№ '+v.id,'pnt'));
-            list.append(option);
+            const cur=v.id===old.visit;
+            const kind=['ther','surg','ortho'].includes(v.kind)?' k-'+v.kind:'';
+            const item=el('div','','he'+kind+(cur?' open':''));
+            const option=btn('',()=>choose(v,old),'hr');
+            const date=el('span',time(v.date),'hdt'),summary=el('span','','htt');
+            if(v.start)date.append(el('i',v.start));
+            if(v.today)date.append(el('i','сегодня'));
+            summary.append(el('b',v.service||'Без услуг'));
+            option.append(date,summary);
+            if(cur)option.append(el('span','текущий','hcur'));
+            if(v.doctor){
+              const doc=el('span','','hdoc'),dot=el('span','','hdd');
+              dot.style.backgroundColor=v.color||'#94a3b8';
+              doc.title=v.doctor;doc.append(dot,el('span',v.doctor));option.append(doc);
+            }
+            item.append(option);list.append(item);
           }
-          if(result.more)list.append(btn('Ещё',()=>page(true),'pmode'));
+          if(result.more)list.append(btn('▾ Загрузить ещё',()=>page(true),'morebtn'));
           if(!result.items.length&&!result.more)list.append(el('small','Нет доступных визитов'));
           visits.replaceChildren(list,btn('Свернуть',refresh,'pmode'));
           list.scrollTop=more?list.scrollHeight:0;

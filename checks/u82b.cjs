@@ -77,14 +77,18 @@ const last=()=>calls.filter(c=>c.operation).at(-1);
       patients:{current:()=>({id:patient,full:'Иванов Иван Иванович',name:'Иванов И. И.'})},
       screen:()=>({card:true,section:'visit',patient,visit,date:visit==='9'?'2026-12-28':'2026-11-02'}),
       dirty:()=>false,busy:()=>false,editor:()=>false,history(){},historyReady:()=>ch,rows:c=>c.caseHistory.visits,
-      selected:()=>visit,select:(c,v)=>visit=v.id,visitLabel:()=>({doctor:'Петров П. А.',service:'Консультация'}),
+      selected:()=>visit,select:(c,v)=>visit=v.id,visitLabel:()=>({doctor:'Петров П. А.',service:'Лечение кариеса 1.6',kind:'ther',start:'10:30',color:'#123456'}),
       more(){ch.pageEnd=true;ch.caseHistory.visits.push({id:'8',date:'2026-11-02',raw:{id:'8'}});}
     });
     await ui.refresh();await click('Активные · 1');await click('История');
     assert(calls.some(c=>c.patient==='123'&&c.tab==='history'));
     await click('+ По карте');
     find('input','text').value='Осмотр';
-    await click('Выбрать визит');await click('Ещё');
+    await click('Выбрать визит');
+    const current=nodes().find(n=>n.className==='he k-ther open');
+    assert.match(current.textContent,/28.12.202610:30Лечение кариеса 1.6текущийПетров/);
+    assert.equal(nodes().find(n=>n.className==='hdd').style.backgroundColor,'#123456');
+    await click('▾ Загрузить ещё');
     nodes().find(n=>n.tag==='button'&&n.textContent.startsWith('02.11.2026')).onclick({isTrusted:true});
     patient='456';await submit();assert(!last());assert.equal(find('input','text').value,'Осмотр');
     patient='123';agree=true;outcome=200;

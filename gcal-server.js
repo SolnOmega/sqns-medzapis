@@ -552,6 +552,9 @@ const SQNS_GCAL_SERVER = (() => {
       takeIds('startupCalendarIds'); takeIds('lastCalendarIds');
     } else if (section === 'assistant') {
       takeStr('voiceEngine'); takeStr('style');
+      const speed = raw.answerDisplaySpeed;
+      if (speed === null || Number.isInteger(speed) && speed >= 15 && speed <= 125 && speed % 5 === 0)
+        out.answerDisplaySpeed = speed;
     } else if (section === 'visit_templates') {
       if (raw.defaults === null) out.defaults = null;
       else if (raw.defaults && typeof raw.defaults === 'object' && !Array.isArray(raw.defaults)) {

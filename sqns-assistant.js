@@ -148,7 +148,7 @@ const SQNS_ASSISTANT = (() => {
       } catch(e) {
         check();
         if (turn.result) return turn.result;
-        if (['too_large','no_access','http_400','http_403','http_409'].includes(e.message)) {
+        if (['too_large','no_access','http_400','http_401','http_403','http_409'].includes(e.message)) {
           if (pending===turn) pending=null;
           throw e;
         }
@@ -157,7 +157,7 @@ const SQNS_ASSISTANT = (() => {
         return {...await query(turn),recovered:true,recoveryReason:reason};
       }
     }
-    return {text,receipt:()=>query(pending || last),
+    return {text,hasPending:()=>!!pending,receipt:()=>query(pending || last),
       cancel() {
         check();
         need(pending,'no_turn');
@@ -174,41 +174,3 @@ const SQNS_ASSISTANT = (() => {
   }
   return {start};
 })();
-
-// Temporary fixed synthetic console probe. No interaction with the SQNS page.
-if (location.origin==='https://app2.sqns.ru' && /^\/admin(?:\/|$)/.test(location.pathname)) {
-  let running=false;
-  GM_registerMenuCommand('ОМЕГА · АС2',async ()=>{
-    if (running) return;
-    running=true;
-    let chat;
-    const log=(...args)=>console.info('AC2',...args);
-    try {
-      chat=await SQNS_ASSISTANT.start();
-      let first=0, end=0, prefix='', t=performance.now();
-      const elapsed=()=>Math.round(performance.now()-t);
-      const a=await chat.text('Запомни кодовое слово «Маяк». Напиши 8 предложений о море.',(s,b)=>{
-        if (!first && s.trim()) { first=b; log('FIRST',elapsed(),b); }
-        prefix+=s;
-      },b=>{ end=b; log('END',elapsed()); });
-      const live=!!first && end>first && prefix===a.text && !a.incomplete && !a.transport_error;
-      log('STREAM',live,'batches',first,end,'match',prefix===a.text,'fallback',a.recoveryReason || 'none');
-      if (!live) return;
-      const b=await chat.text('Какое было кодовое слово? Ответь одним словом.',()=>{},()=>{
-        // Lose only the final frame locally, then recover by receipt.
-        throw Error('probe_loss');
-      });
-      log('CONTEXT',/маяк/i.test(b.text),'RECEIPT',b.recoveryReason==='probe_loss' && b.revision===a.revision+1);
-      let stop;
-      const c=await chat.text('Напиши длинный рассказ о море из 40 предложений.',()=>{
-        if (!stop) stop=chat.cancel().catch(e=>{log('STOP_ERROR',e.message);return null;});
-      });
-      const stopped=await stop;
-      log('CANCEL',!!stopped?.cancelled && !!c.cancelled && !!(await chat.receipt()).cancelled);
-    } catch(e) { log('ERROR',e.message); }
-    finally {
-      if (chat) await chat.end().catch(()=>log('END failed'));
-      running=false;
-    }
-  });
-}

@@ -627,6 +627,11 @@
   .dock .di:focus-visible{outline:2px solid #315bbb;outline-offset:-2px}
   .dock[data-layout=side] .dock-items{display:contents}
   @media(prefers-reduced-motion:reduce){.dock .di,.dock[data-layout=launcher] .dock-items{transition:none}}
+  .di[data-dk=assistant][data-omega-state=busy] .ic{animation:omega-dock-pulse 1.1s ease-in-out infinite alternate}
+  .di[data-dk=assistant][data-omega-state=unread]::after{content:"";position:absolute;left:6px;top:6px;width:9px;height:9px;border-radius:50%;background:#e4bd70;border:2px solid #fff}
+  .dock[data-layout=header] .di[data-dk=assistant][data-omega-state=unread]::after{left:auto;right:4px;top:3px}
+  @keyframes omega-dock-pulse{from{opacity:.55}to{opacity:1}}
+  @media(prefers-reduced-motion:reduce){.di[data-dk=assistant][data-omega-state=busy] .ic{animation:none;color:#b45309}}
   .di .nd{position:absolute;left:6px;top:6px;width:9px;height:9px;border-radius:50%;background:#ef4444;border:2px solid #fff}
   .alrpin{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483000;display:none;gap:6px}
   .alrpin.show{display:flex}
@@ -900,7 +905,8 @@
         : '<button class="di doc pat none" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">?</span><span>Пациент не выбран</span><span class="cv">▾</span></button>'; }
     const layout = DOCS() && DOCS().dockLayout ? DOCS().dockLayout(cur && cur.doc && cur.doc.dockLayout) : 'side';
     if (layout !== dockLayout) { dockLayout = layout; expandDock(false); }
-    const h = cur && cur.mode === 'login' ? doc : doc + pat + (globalThis.SQNSMZ_RECEPTION ? it('reception', '🕘', 'Приём') : '') + (SCHV() ? it('sched', '📅', 'Запись') : '') + (globalThis.SQNSMZ_TICKET ? it('ticket', '🎫', 'Талон') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    const assistant = location.origin === 'https://app2.sqns.ru' && /^\/admin(?:\/|$)/.test(location.pathname) ? it('assistant', 'Ω', 'Омега') : '';
+    const h = cur && cur.mode === 'login' ? doc : assistant + doc + pat + (globalThis.SQNSMZ_RECEPTION ? it('reception', '🕘', 'Приём') : '') + (SCHV() ? it('sched', '📅', 'Запись') : '') + (globalThis.SQNSMZ_TICKET ? it('ticket', '🎫', 'Талон') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) {
       const items = root.getElementById('dock-items');
       items.innerHTML = h;
@@ -944,6 +950,7 @@
   }
   function togglePop(v) { popOpen = v == null ? !popOpen : v; if (!popOpen && DOCS()) { DOCS().POP.edit = null; DOCS().POP.section = ''; globalThis.SQNSMZ_PREFS?.clearDraft?.(); } renderPopIfOpen(); renderDock(); }
   function dockAction(k) {
+    if (k === 'assistant') return; // Real dock click is handled by the isolated GM bridge.
     if (k === 'doc') { if (!DOCS()) return; if (isOpen) closePanel(); togglePop(); return; }
     togglePop(false);
     if (k === 'ticket') { if (isOpen && VIEW === 'ticket') closePanel(); else globalThis.SQNSMZ_TICKET.open(); return; }

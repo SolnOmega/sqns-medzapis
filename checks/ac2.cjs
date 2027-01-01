@@ -2,10 +2,10 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const location={origin:'https://app2.sqns.ru',pathname:'/admin/'};
-let probe,valid=true,count=0,mode='',cancelled;
+let valid=true,count=0,mode='',cancelled;
 const tabs=new Set();
 const OMEGA_LINK={config:()=>({instance:'local'}),verify:async()=>({employee:'1'}),valid:()=>valid,base:'https://app.omega-stom.ru'};
-const GM_registerMenuCommand=(_,fn)=>probe=fn;
+const GM_registerMenuCommand=()=>{throw Error('Temporary probe must be removed');};
 const client=eval(fs.readFileSync('sqns-assistant.js','utf8')+'\nSQNS_ASSISTANT');
 const receipts=new Map();
 function GM_xmlhttpRequest(o){
@@ -70,8 +70,6 @@ function GM_xmlhttpRequest(o){
   await assert.rejects(b.text('late',()=>leaked=true),/changed_actor/);
   assert(!leaked);
   assert.equal(count,5);
-  valid=true;mode='';
-  await probe();
-  assert.equal(count,8);
+  assert.equal(count,5);
   console.log('AC2 synthetic PASS');
 })().catch(e=>{ console.error(e);process.exitCode=1; });

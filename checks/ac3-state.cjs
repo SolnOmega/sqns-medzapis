@@ -31,7 +31,7 @@ const chat={
 const nodes=Object.fromEntries(['panel','thread','field','send','jump','confirmation','globalNotice','new','end'].map(k=>[k,new Node()]));
 const root={querySelector:s=>nodes[s.includes('new')?'new':'end']};
 context=vm.createContext({console,Intl,performance,setTimeout,clearTimeout,Node,localStorage:{getItem:()=>null},document:{hidden:false,createElement:n=>new Node(n),createTextNode:s=>new Node('#text',s),getElementById:()=>null},OMEGA_LINK:{actor:()=>({employee:actor}),config:()=>({instance:'local'})},SQNS_ASSISTANT:{start:async()=>chat},SQNS_GCAL_SERVER:{userPreferences:async()=>({ok:true,sections:{assistant:{effective:{answerDisplaySpeed:speed}}}})}});
-const source=fs.readFileSync('sqns-assistant-ui.js','utf8').replace('  return {init};', '  return {init,sendMessage,cancelTurn,recoverTurn,reset,flush,hide,readSpeed,scrollState,inspect:()=>({active,last,opened,requiresReset,stick}),setup:n=>{({panel,thread,field,send,jump,confirmation,globalNotice,root}=n);opened=true;scope=identity();}};');
+const source=fs.readFileSync('sqns-assistant-ui.js','utf8').replace('  return {init,hide};', '  return {init,sendMessage,cancelTurn,recoverTurn,reset,flush,hide,readSpeed,scrollState,inspect:()=>({active,last,opened,requiresReset,stick}),setup:n=>{({panel,thread,field,send,jump,confirmation,globalNotice,root}=n);opened=true;scope=identity();}};');
 const ui=vm.runInContext(source+'\nSQNS_ASSISTANT_UI',context);
 ui.setup({...nodes,root});
 (async()=>{

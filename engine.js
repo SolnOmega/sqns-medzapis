@@ -628,6 +628,9 @@
   .dock[data-layout=side] .dock-items{display:contents}
   @media(prefers-reduced-motion:reduce){.dock .di,.dock[data-layout=launcher] .dock-items{transition:none}}
   /* PWA assistant well: a permanent launch slot outside the clipped launcher list. */
+  :host([data-schedule]) .dock[data-layout]{z-index:2147483007;position:fixed;inset:calc(50% - 32px) 0 auto auto;transform:none;width:62px;display:flex}
+  :host([data-schedule]) .dock[data-layout] > :not(.omega-slot){display:none}
+  :host([data-schedule]) .dock[data-layout] .omega-slot{margin:0;width:62px}
   .omega-slot{width:70px;height:64px;flex:none;display:grid;place-items:center;pointer-events:none;overflow:visible}
   .omega-slot[hidden]{display:none!important}
   .omega-launch{width:46px;height:46px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;pointer-events:auto;

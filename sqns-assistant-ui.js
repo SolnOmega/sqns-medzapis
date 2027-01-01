@@ -100,7 +100,7 @@ const SQNS_ASSISTANT_UI = (() => {
   }
 
   const CSS = `
-  :host{all:initial;position:fixed;inset:0;z-index:2147483002;pointer-events:none}
+  :host{all:initial;position:fixed;inset:0;z-index:2147483008;pointer-events:none}
   *{box-sizing:border-box;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
   [hidden]{display:none!important}
   .panel{position:absolute;top:12px;right:12px;bottom:12px;width:min(560px,calc(100vw - 24px));background:#f8fafc;border-radius:20px;
@@ -285,9 +285,59 @@ const SQNS_ASSISTANT_UI = (() => {
   function turnNotice(turn,text='') {
     scrollChange(()=>{turn.notice.textContent=text;turn.notice.hidden=!text;});
   }
-  function showCards(turn,cards) {
+  function showCards(turn,cards,states={}) {
+    const labels=values=>(values||[]).map(f=>(f.label?f.label+' ':'')+f.value).join(' · ');
+    const color=(node,value)=>{
+      const hex=/^#[a-f0-9]{6}$/i.test(value)?value:unsafeWindow.SQNSMZ_SCHED?.calendarColor?.(value);
+      if(/^#[a-f0-9]{6}$/i.test(hex))node.style.borderLeft='4px solid '+hex;
+    };
 
     for(const card of Array.isArray(cards)?cards:[]) {
+      if(['find_doctors','list_calendars','read_schedule','read_busy','read_shifts','find_windows','get_context'].includes(card?.source)){
+        const header=make('div','choice-text');
+        header.append(make('strong','',[card.title,card.heading].filter(Boolean).join(' · ')));
+        const summary=labels([...(card.summary||[]),...(card.fields||[])]);
+        if(summary)header.append(make('span','card-title',summary));
+        turn.cards.append(header);
+        let group='';
+        for(const item of card.rows||[]){
+          if(item.group_title && group!==item.group_day+item.group_title){
+            group=item.group_day+item.group_title;
+            turn.cards.append(make('strong','card-title',[item.group_day,item.group_title].join(' · ')));
+          }
+          const row=make(card.selectable?'button':'div',card.selectable?'choice patient-choice':'choice');
+          const body=make('span','choice-text');
+          body.append(make('strong','',item.title));
+          if(item.fields?.length)body.append(make('span','card-title',labels(item.fields)));
+          color(row,item.color||card.color);
+          if(card.selectable){
+            row.type='button';row.dataset.ref=card.ref;row.dataset.index=String(item.index);
+            row.append(make('span','choice-sign',String(item.index+1)));
+            row.addEventListener('click',e=>{
+              if(e.isTrusted && guarded(turn) && !active && !row.disabled)
+                void sendMessage({ref:card.ref,index:item.index,id:item.id},item.title);
+            });
+          }
+          row.append(body);turn.cards.append(row);
+        }
+        if(card.partial)turn.cards.append(make('span','card-title','Показана часть результатов'));
+        const warning=states[card.ref]?.warning;
+        if(warning){
+          const btn=make('button','choice patient-choice'),body=make('span','choice-text');
+          btn.type='button';btn.disabled=true;
+          body.append(make('strong','','Открыть форму с предупреждением'),make('span','',labels(warning.fields)));
+          btn.append(body);turn.cards.append(btn);
+          btn.addEventListener('click',e=>{
+            if(e.isTrusted && guarded(turn) && last===turn && !active && !btn.disabled){
+              btn.disabled=true;
+              void sendMessage({warning:warning.token},'Открыть форму с предупреждением');
+            }
+          });
+          chat.shown(warning.token).then(ok=>{if(guarded(turn)&&last===turn)btn.disabled=!ok;})
+            .catch(()=>turnNotice(turn,'Не удалось подтвердить предупреждение. Повторите проверку времени.'));
+        }
+        continue;
+      }
       if(card?.source==='find_patients' && card.selectable && Array.isArray(card.rows)){
         turn.cards.append(make('span','card-title',card.title||'Пациенты'));
         for(const item of card.rows){
@@ -349,7 +399,7 @@ const SQNS_ASSISTANT_UI = (() => {
       turnNotice(turn,'Результат не подтверждён: полученный текст не совпадает с квитанцией. Начните новый диалог.');
     } else {
       receive(turn,answer.slice(turn.source.length));turn.ended=true;receive(turn,'');
-      scrollChange(()=>showCards(turn,value?.cards));
+      scrollChange(()=>showCards(turn,value?.cards,value?.card_states));
       for(const row of thread.querySelectorAll?.('.patient-choice')||[]){
         const state=value.card_states?.[row.dataset.ref];
         if(state){
@@ -360,11 +410,14 @@ const SQNS_ASSISTANT_UI = (() => {
       if(value.navigation?.confirmed===false){
         const reasons={declined:'Переход отменён.',hidden:'Переход отменён при смене вкладки.',
           edited:'Появились новые изменения. Переход остановлен.',changed:'Рабочий экран изменился. Переход не подтверждён.',
+          calendar_open:'Закройте расписание перед переходом к карте.',
+          timezone:'Для расписания требуется московское время на ПК.',calendar:'Проверьте доступ к календарю.',
+          slot:'Доступность времени изменилась. Проверьте расписание.',patient:'Пациент не подтверждён в SQNS.',
           busy:'SQNS занят. Дождитесь окончания операции.',missing:'Визит не найден в истории SQNS.'};
         turnNotice(turn,reasons[value.screenProblem]||'Открытие не подтверждено. Проверьте экран SQNS.');
       } else if(value.selection?.ok===false)turnNotice(turn,'Выбор устарел. Повторите поиск.');
       else if(value.navigation?.confirmed && !answer)turnNotice(turn,'Переход выполнен.');
-      else if(value.selection?.ok && !answer)turnNotice(turn,'Пациент выбран.');
+      else if(value.selection?.ok && !answer)turnNotice(turn,'Выбор подтверждён.');
       if(value?.cancelled || value?.incomplete || value?.transport_error) {
         flush(turn);
         turnNotice(turn,value.cancelled?'Запрос остановлен':value.transport_error==='decision_in_answer'?

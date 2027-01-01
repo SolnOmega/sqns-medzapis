@@ -209,6 +209,15 @@ const SQNS_GCAL_SERVER = (() => {
     const mutation=['create','update','remove','move'].includes(m.op);
     const marker=mutation?await intent(m):null;
     const pending=marker && GM_getValue(marker,null);
+    // A prepared form can outlive the LAN. Select the existing backup BEFORE
+    // sending create. Never fail over after an attempted or uncertain mutation.
+    if (!pending && !r && m.op==='create' && /^ac5-[0-9a-f]{64}$/.test(m.reqId) &&
+        cached && direct.status().mode==='clinic' && direct.status().connected) {
+      const probe=await send(link,{op:'connect'});
+      if (!probe.ok && probe.code!=='offline') return probe;
+      if (current()?.secret!==link.secret) return denied();
+      if (!probe.ok) r=offline();
+    }
     if (mutation) {
       payload.operationId=pending?.id || crypto.randomUUID();
       if (pending) {

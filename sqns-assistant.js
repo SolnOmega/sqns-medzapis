@@ -7,11 +7,17 @@ const SQNS_ASSISTANT = (() => {
   const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
 
   const bridge=data=>unsafeWindow.SQNSMZ_WORKSPACE.bridge(JSON.stringify(data));
+  const calendar=data=>unsafeWindow.SQNSMZ_SCHED.assistant(JSON.stringify(data));
   function capture(){
-    try{return JSON.parse(bridge({op:'read'}));}catch{return null;}
+    try{
+      const ctx=JSON.parse(bridge({op:'read'}));
+      if(unsafeWindow.SQNSMZ_SCHED?.assistant)ctx.calendar=JSON.parse(calendar({op:'read'}));
+      return ctx;
+    }catch{return null;}
   }
   async function start() {
-    const workspace=!!capture();
+    const first=capture(),workspace=!!first,schedule=!!first?.calendar;
+    const forms=new Map();
     const link = OMEGA_LINK, instance = link.config()?.instance, actor = await link.verify();
     const tab = id(), url = link.base+'/api/server/v1/assistant/agent';
     let ending=false, closed = false, pending = null, last = null, revision = 0;
@@ -26,6 +32,7 @@ const SQNS_ASSISTANT = (() => {
         check();
       }
       const headers = {'Content-Type':'application/json','X-Omega-Bridge':'2','X-Omega-Answer':'1'};
+      if(schedule)headers['X-Omega-Schedule']='1';
       if(workspace)headers['X-Omega-Screen']='1';
       if (stream) Object.assign(headers,{Accept:'application/x-ndjson','X-Omega-Preview':'1','X-Omega-Text':'1'});
       const data = JSON.stringify({origin:location.origin,actor,instance,tab,command});
@@ -120,6 +127,35 @@ const SQNS_ASSISTANT = (() => {
       };
       try{
         live();
+        if(schedule && ['calendar','booking'].includes(event.action)){
+          const old=turn.old, booking=event.action==='booking';
+          function same(){
+            live();
+            const ctx=capture();
+            need(old?.employee===[actor.employee,actor.user,actor.org].join('/') &&
+              ctx?.employee===old.employee && ctx.hidden===old.hidden && ctx.revision===old.revision &&
+              !ctx.busy && ctx.section!=='loading','changed');
+          }
+          same();
+          const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key.token));
+          const reqId='ac5-'+Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+          const args={target,old:old.calendar,reqId};
+          need(await calendar({...args,op:'prepare'})==='ready','changed');
+          same();
+          const started=Date.now(),ready=await send({...key,op:'screen_ready'});
+          same();
+          need(ready.ok && ready.remaining_ms>Date.now()-started+1500,'timeout');
+          need(calendar({...args,op:'run'})==='ok','changed');
+          need(await link.verify(),'no_access');
+          same();
+          need(calendar({...args,op:'verify'})==='ok','changed');
+          turn.old=capture();
+          sent=true;
+          if(booking)forms.set(key.token,reqId);
+          need((await send({...key,op:'screen_ack',confirmed:true,target},null,true)).ok);
+          return;
+        }
+        need(!schedule || !capture()?.calendar?.schedule,'calendar_open');
         need(event.action==='patient'||event.action==='visit' && target.visit && target.date,'target');
         const old=turn.old, args={old,target:event.action==='visit'?
           {id:target.id,visit:target.visit,date:target.date}:{id:target.id}};
@@ -181,10 +217,29 @@ const SQNS_ASSISTANT = (() => {
       check();
       need(!pending && !ending,'busy');
       need(typeof message==='string' && message.trim(),'empty');
-      const fields=selection?{selection,followup:true}:{text:message};
+      if(schedule){
+        need(old?.calendar && old.employee===[actor.employee,actor.user,actor.org].join('/'),'changed');
+        for(const [token,reqId] of forms){
+          const {status,source}=JSON.parse(calendar({op:'outcome',reqId}));
+          if(status==='open')continue;
+          try{
+            const r=await send({op:'manual_booking',task,token,status,source});
+            if(r.status==='saved'||r.status==='cancelled_before_send')forms.delete(token);
+          }catch(e){
+            if(e.message!=='http_409')throw e;
+            forms.delete(token);
+          }
+        }
+        need(!pending&&!ending,'busy');
+      }
+      const fields=selection?.warning?{op:'exception_confirm',warning:selection.warning}:selection?{selection,followup:true}:{text:message};
       if(workspace){
         const {section,patient,visit}=old||{section:'loading',patient:'',visit:''};
         fields.view={section,patient,visit};
+        if(schedule){
+          const {schedule:shown,form,source}=old.calendar;
+          Object.assign(fields.view,{schedule:shown,form,source});
+        }
       }
       const turn=pending={old,key:{task,revision,request:id()}};
       try {
@@ -205,7 +260,10 @@ const SQNS_ASSISTANT = (() => {
         return {...await query(turn),recovered:true,recoveryReason:reason};
       }
     }
-    return {text,hasPending:()=>!!pending,receipt:()=>query(pending || last),
+    return {text,async shown(warning){
+        const result=await send({task,revision,request:id(),op:'exception_shown',warning,epoch:0});
+        return result.ok;
+      },hasPending:()=>!!pending,receipt:()=>query(pending || last),
       cancel() {
         check();
         need(pending,'no_turn');

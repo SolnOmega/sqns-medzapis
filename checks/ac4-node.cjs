@@ -22,7 +22,7 @@ const ctx={performance,setTimeout,clearTimeout,console,TextEncoder,TextDecoder,R
 ctx.window=ctx;
 vm.createContext(ctx);
 const execute=code=>vm.runInContext(code,ctx);
-(async()=>{
+function setup(){
   execute(fixture.slice(fixture.indexOf('window.mock='),fixture.indexOf('    });\n    for(const name')));
   for(const name of ['templates','patients','sqns-workspace','engine','sqns-assistant']){
     execute(read(name).replace('  start();\n  setInterval(start, 2000);',''));
@@ -39,8 +39,13 @@ const execute=code=>vm.runInContext(code,ctx);
     document.createElement=n=>new Node(n);
     document.createTextNode=s=>new Node('#text',s);
   `);
-  execute(read('sqns-assistant-ui').replace('  return {init};',
+  execute(read('sqns-assistant-ui').replace('  return {init,hide};',
     '  return {init,sendMessage,opened:()=>opened,setup:n=>{({panel,thread,field,send,jump,confirmation,globalNotice,root}=n);opened=true;scope=identity();}};'));
+  return {ctx,execute};
+}
+module.exports=setup;
+if(require.main===module)(async()=>{
+  const {ctx,execute}=setup();
   await execute(`(async()=>{
     SQNS_ASSISTANT_UI.setup({...nodes,root});
     nodes.field.value='Открой Иванова';

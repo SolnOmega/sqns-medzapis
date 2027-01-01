@@ -343,10 +343,10 @@
     ids().forEach((id) => { const c = CACHE[id] && CACHE[id][w]; if (c) out[id] = c.ev; });
     UI.events = out;
   }
-  async function fetchWeek(L, week) {
+  async function fetchWeek(L, week, strict=false) {
     if (!L.length) return;
     const generation = bridgeGeneration;
-    const r = await PRV().list(L, week, addDays(week, 7));
+    const r = await PRV().list(L, week, addDays(week, 7), strict);
     if (generation !== bridgeGeneration) return;
     const t = Date.now(), w = week.getTime();
     L.forEach((id) => { (CACHE[id] = CACHE[id] || {})[w] = { t, ev: r[id] || [] }; });
@@ -362,7 +362,7 @@
     if (miss.length || force) {
       UI.loading = true; BUSY++; paint();
       try {
-        await fetchWeek(force ? L : miss, week);
+        await fetchWeek(force ? L : miss, week, !!UI.card?.assistant);
         if (current()) UI.err = '';
       } catch (e) {
         if (current()) UI.err = String((e && e.message) || e);
@@ -416,7 +416,7 @@
     if (c && (c.busy || Date.now() - c.t < FRESH)) return;
     UI.scan[k] = { busy: true, t: 0, ev: c ? c.ev : [] };
     try {
-      const L = resources().map((r) => r.id), r = await PRV().list(L, at(day, 0), addDays(at(day, 0), 1));
+      const L = resources().map((r) => r.id), r = await PRV().list(L, at(day, 0), addDays(at(day, 0), 1), !!UI.card?.assistant);
       UI.scan[k] = { t: Date.now(), ev: [].concat(...Object.values(r)).filter((x) => !x.allDay && SCAN_RE.test(x.title)) };
     } catch (e) { UI.scan[k] = { t: 0, ev: [] }; }
     paint();
@@ -735,7 +735,124 @@
     R.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }, true);
     bound = false;
   }
-  function open(opts) {
+  // AC5. Only read data before ready. The one-shot plan never calls save().
+  let scheduleRevision=0, plan=null, extraSunday=null;
+  const outcomes=new Map();
+  function screenState() {
+    const source=UI.open && UI.view==='week' ? focusCal() || (UI.checked.has(UI.target) ? UI.target : '') : '';
+    return {schedule:UI.open,form:!!(UI.open&&UI.card),source:source||'',
+      stamp:JSON.stringify([scheduleRevision,bridgeGeneration,UI.open,UI.view,+UI.week,ids(),source,!!UI.card,!!UI.info])};
+  }
+  function ensure(ok,why='changed'){if(!ok)throw Error(why);}
+  function available(old){
+    ensure(old && old.stamp===screenState().stamp);
+    ensure(!BUSY && !DRAG && !UI.loading && !UI.card && !UI.sel && !(UI.open && (UI.info||UI.view!=='week'||UI.ps.q)),'edited');
+  }
+  async function resolvePatient(p) {
+    const local=API.ctx()?.patient;
+    if(local && String(local.id)===p.id && local.full===p.full)return {...local,id:p.id};
+    const rows=await API.findPatients(p.full);
+    const match=rows.find(x=>String(x.id)===p.id);
+    ensure(match || (String(local?.id)===p.id && local.full===p.full),'patient');
+    const full=match?([match.ln,match.fn,match.pn].filter(Boolean).join(' ')||match.full):local.full;
+    ensure(full?.trim()===p.full.trim(),'patient');
+    return {id:p.id,full:p.full,short:full,tel:(match||local).tel||''};
+  }
+  async function prepareSchedule(old,target,reqId) {
+    available(old);
+    plan=null;
+    const booking=!!target.patient, provider=PRV();
+    const day=dayOf(booking?target.begin.slice(0,10):target.day), week=monday(day);
+    ensure(Number.isFinite(+day) && day.getTimezoneOffset()===-180,'timezone');
+    const sources=booking?[target.source]:target.sources;
+    const status=await provider.status();
+    ensure(status.configured && status.mode==='server','calendar');
+    const [boot,patient]=await Promise.all([provider.boot(),booking?resolvePatient(target.patient):null]);
+    ensure(boot.cfg.ok,'calendar');
+    const cfg=normCfg(boot.cfg.data), all=resources(boot.cals,cfg);
+    ensure(sources?.length && sources.every(id=>all.some(c=>c.id===id && (!booking||c.write))),'calendar');
+    const [events,scan]=await Promise.all([provider.list(sources,week,addDays(week,7),true),
+      target.scanner?provider.list(all.map(c=>c.id),day,addDays(day,1),true):null]);
+    let sel=null,what=target.what||'';
+    const scanEvents=scan?Object.values(scan).flat().filter(x=>!x.allDay&&!x.free&&SCAN_RE.test(x.title)):[];
+    if(booking){
+      const cal=target.source,s=toMin(target.begin.slice(11)),e=s+target.minutes;
+      const a=at(day,s),b=at(day,e);
+      ensure(a>Date.now() && e>s && e<=1440 && /^ac5-[a-f0-9]{64}$/.test(reqId));
+      const hit=x=>!x.allDay&&!x.free&&x.s<b&&x.e>a;
+      const shifts=shiftsOf(cal,day,cfg);
+      ensure(shifts && !shifts.some(([l,r])=>s>=l&&e<=r)===!!target.outside_shift &&
+        events[cal].some(hit)===!!target.overlap && !scanEvents.some(hit),'slot');
+      if(target.scanner&&!SCAN_RE.test(what))what=[what,'сканирование'].filter(Boolean).join(', ');
+      sel={cal,day,s,e};
+    }
+    available(old);
+    plan={old,key:JSON.stringify(target),reqId,patient,sources,week,day,sel,what,events,scanEvents,
+          cfg,boot,status,until:Date.now()+45000};
+    return 'ready';
+  }
+  function applySchedule(p){
+    UI.stat=p.status; UI.cals=p.boot.cals; UI.cfg=p.cfg; UI.rev=p.boot.cfg.rev||0;
+    UI.cfgLocal=false; UI.applyStartup=false; UI.err=''; UI.week=p.week;
+    UI.checked=new Set(p.sources); UI.target=p.sources.length===1?p.sources[0]:null;
+    UI.events=p.events; UI.scan={};
+    extraSunday=p.day.getDay()===0?+p.week:null;
+    for(const id of p.sources)(CACHE[id]=CACHE[id]||{})[+p.week]={t:Date.now(),ev:p.events[id]};
+    if(p.sel){
+      setPat(p.patient);
+      UI.sel=p.sel;
+      UI.card=newCard(p.sel.cal);
+      Object.assign(UI.card,{reqId:p.reqId,what:p.what,manual:!!p.what,assistant:true});
+      if(wantsScan(UI.card))UI.scan[+p.day]={t:Date.now(),ev:p.scanEvents};
+      outcomes.set(p.reqId,{status:'open',source:p.sel.cal});
+      if(outcomes.size>50)outcomes.delete(outcomes.keys().next().value);
+    }
+    paint();
+    if(p.sel){
+      const grid=R.querySelector('.gb');
+      if(grid)grid.scrollTop=Math.max(0,(p.sel.s-G.a-60)*G.ph);
+      placePop();
+    }
+  }
+  function assistant(command){
+    const {op,old,target,reqId}=JSON.parse(command);
+    if(op==='read')return JSON.stringify(screenState());
+    if(op==='outcome'){
+      const result=outcomes.get(reqId);
+      if(result?.status==='open' && UI.card?.reqId!==reqId)result.status='cancelled_before_send';
+      return JSON.stringify(result||{status:'unknown',source:''});
+    }
+    if(op==='prepare')return prepareSchedule(old,target,reqId);
+    if(op==='run'){
+      const p=plan; plan=null;
+      ensure(p && p.until>Date.now() && p.key===JSON.stringify(target) && p.reqId===reqId);
+      available(p.old);
+      open(null,p);
+    }
+    ensure(op==='run'||op==='verify');
+    const sources=target.patient?[target.source]:target.sources;
+    ensure(UI.open && UI.view==='week' && !UI.err && R.querySelector('.gb') &&
+      JSON.stringify(ids())===JSON.stringify(sources) &&
+      +UI.week===+monday(dayOf(target.patient?target.begin.slice(0,10):target.day)));
+    if(target.patient){
+      const c=UI.card,s=UI.sel;
+      ensure(c?.reqId===reqId && s?.cal===target.source && c.pid===target.patient.id &&
+        c.name===target.patient.full && whatText(c)===(target.scanner&&!SCAN_RE.test(target.what)?
+          [target.what,'сканирование'].filter(Boolean).join(', '):target.what) && isoLocal(at(s.day,s.s)).slice(0,16)===target.begin &&
+        s.e-s.s===target.minutes && R.getElementById('cd') && R.getElementById('sel'));
+    }
+    return 'ok';
+  }
+  function outcome(c,status,source){
+    if(c.assistant)outcomes.set(c.reqId,{status,source});
+  }
+  function scheduleDock(on){
+    document.getElementById('sqns-medzapis')?.toggleAttribute('data-schedule',on);
+    scheduleRevision++;
+  }
+  function open(opts,prepared) {
+    scheduleDock(true);
+    extraSunday=null;
     mount(); if (!bound) { bound = true; bindRoot(); }
     ensurePrefsWatch();
     UI.open = true; UI.view = 'week'; UI.sel = null; UI.card = null; UI.info = null; UI.scrolled = false; UI.pat = undefined; UI.ps = { q: '', list: null, busy: false, err: '' };
@@ -746,13 +863,14 @@
     if (UI.cals.length) { UI.checked = new Set(defaultChecked(UI.ctx)); UI.applyStartup = false; }
     void globalThis.SQNSMZ_PREFS?.refresh?.(false);
     R.getElementById('root').style.display = '';
-    applyDefaults(); paint(); reload(true);
+    if(prepared)applySchedule(prepared);
+    else {applyDefaults(); paint(); reload(true);}
     clearInterval(timer); timer = setInterval(() => { if (UI.open && !UI.sel && !DRAG && UI.view === 'week') {
       if (BR.mode==='server' && !UI.info && !UI.card && !UI.loading) reload(true);
       else loadWeek(false).then(paint);
     } }, 90000);
   }
-  function close() { UI.open = false; UI.sel = null; UI.card = null; UI.info = null; clearInterval(timer); if (R) R.getElementById('root').style.display = 'none'; }
+  function close() { scheduleDock(false); UI.open = false; UI.sel = null; UI.card = null; UI.info = null; clearInterval(timer); if (R) R.getElementById('root').style.display = 'none'; }
   document.addEventListener('keydown', (e) => {
     if (!UI.open || e.key !== 'Escape') return;
     e.stopImmediatePropagation(); e.preventDefault();
@@ -802,7 +920,7 @@
   }
 
   // ---- неделя ----
-  const days = () => Array.from({ length: UI.cfg.sun ? 7 : 6 }, (_, i) => addDays(UI.week, i));
+  const days = () => Array.from({ length: UI.cfg.sun || extraSunday===+UI.week ? 7 : 6 }, (_, i) => addDays(UI.week, i));
   function range() {
     let a = Math.min(toMin(UI.cfg.shifts[0].from), toMin(UI.cfg.shifts[1].from)), b = Math.max(toMin(UI.cfg.shifts[0].to), toMin(UI.cfg.shifts[1].to));
     a = Math.min(a, 8 * 60); b = Math.max(b, 20 * 60);
@@ -1404,20 +1522,38 @@
     paint();
   }
 
+  function reviewedSlot(c,s,st){
+    return JSON.stringify([s.cal,+s.day,s.s,s.e,c.name,c.pid,c.tel,c.spec,whatText(c),st.shOk,
+      ...[...st.cl,...st.scan].map(x=>JSON.stringify([x.cal,x.id,+x.s,+x.e,x.title])).sort()]);
+  }
   async function save() {
     const c = UI.card, s = UI.sel, generation = bridgeGeneration; if (!c || !s || c.busy) return;
+    const review=c.assistant && reviewedSlot(c,s,selState());
+    if(c.assistant && ['checking','unknown','saved'].includes(outcomes.get(c.reqId)?.status)){
+      c.err='Сначала сверьте результат предыдущей отправки в календаре.'; paint(); return;
+    }
     c.busy = true; c.err = ''; paint();
     try {
       await loadWeek(true);   // свежие записи — предупреждение о наложении по актуальным данным
       if (wantsScan(c)) { UI.scan[at(s.day, 0).getTime()] = null; await loadScan(s.day); }
       if (generation !== bridgeGeneration || UI.card !== c || UI.sel !== s) return;
       const st = selState();
+      if(c.assistant){
+        if(UI.err || !writable().some(r=>r.id===s.cal) || !c.name.trim() ||
+           (wantsScan(c)&&!UI.scan[at(s.day,0).getTime()]?.t))
+          throw Error('Не удалось проверить расписание. Обновите календарь.');
+        if(at(s.day,s.s)<=Date.now() || st.scan.length)throw Error('Проверьте время записи и доступность сканера.');
+        if(review!==reviewedSlot(c,s,st))throw Error('Данные изменились. Проверьте форму перед записью.');
+      }
       const d = UI.ctx && UI.ctx.doctor, r = resById(s.cal) || {};
       const pid = c.pid && c.name.trim() === String(c.pname || '').trim() ? c.pid : '';
       const title = titleOf(c), colorId = c.spec ? (r.scol || {})[c.spec] || '' : '';
+      const submittedCal=s.cal;
+      outcome(c,'checking',submittedCal);
       const res = await PRV().create({ cal: s.cal, s: at(s.day, s.s), e: at(s.day, s.e), title, patientId: pid, by: d ? d.name : '', reqId: c.reqId, colorId,
         description: 'Записано через SQNS' + (d && d.name ? ' · ' + d.name : '') + (c.spec ? ' · ' + specName(c.spec) : '') });
       if (generation !== bridgeGeneration) return;
+      outcome(c,res.ok?'saved':['rejected','no_access','bad_range','bad_title','scope'].includes(res.code)?'rejected':'unknown',submittedCal);
       await refreshAfterWrite(res, s.cal);
       if (generation !== bridgeGeneration) return;
       c.busy = false;
@@ -1429,7 +1565,9 @@
       UI.info = { key: s.cal + '|' + res.event.id, ev: res.event, created: true, msg: st.warn ? ['warn', st.scan.length ? 'Сканер в это время занят у другого врача' : st.cl.length ? 'Запись накладывается на другую' : 'Запись вне смены врача'] : null };
       persistChecked();
       say('Записано: ' + r.name + ', ' + dateLine(s.day, s.s, s.e), 'ok');
-    } catch (e) { c.busy = false; c.err = String((e && e.message) || e); }
+    } catch (e) {
+      if(outcomes.get(c.reqId)?.status==='checking')outcome(c,'unknown',s.cal);
+      c.busy = false; c.err = String((e && e.message) || e); }
     paint();
   }
   // талон — отдельный модуль (позже): SQNSMZ_TICKET.print(запись)
@@ -1468,7 +1606,7 @@
     if (k === 'all') { resources().forEach((r) => UI.checked.add(r.id)); persistChecked(); loadWeek(false).then(paint); paint(); return; }
     if (k === 'cclose') { UI.card = null; UI.sel = null; paint(); return; }
     if (k === 'iclose') { UI.info = null; paint(); return; }
-    if (k === 'save') { save(); return; }
+    if (k === 'save') { if(!c?.assistant || e.isTrusted)save(); return; }
     if (k === 'ticket') {
       const s = UI.sel; if (!s || !c) return;
       ticket({ cal: s.cal, calName: (resById(s.cal) || {}).name, s: at(s.day, s.s), e: at(s.day, s.e), title: titleOf(c), patient: c.name.trim(), tel: telDigits(c.tel), what: whatText(c).trim(), patientId: c.pid, draft: true });
@@ -1631,7 +1769,7 @@
 
   globalThis.SQNSMZ_SCHED = {
     init(api) { API = Object.assign(API, api || {}); },
-    open, close, isOpen: () => UI.open,
+    open: opts=>open(opts), close, assistant, calendarColor:gHex, isOpen: () => UI.open,
     status: bridgeStatus,
     receptionDoctor: () => API.doctor(),
     async receptionDay(doctor, day) {

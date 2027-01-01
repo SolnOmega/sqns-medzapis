@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OMEGA N7 · разовый перенос
 // @namespace    sqns-medzapis
-// @version      0.2
+// @version      0.3
 // @match        https://app2.sqns.ru/admin*
 // @noframes
 // @grant        unsafeWindow
@@ -159,8 +159,8 @@
       if (id) seen.add(id);
       const journalItems=[];
       for (const it of j.journalItems) {
-        if (!it?.section || (it.content!=null && typeof it.content!=='string')) return;
-        const {handle, name, title}=it.section;
+        if (!it || (it.content!=null && typeof it.content!=='string')) return;
+        const {handle, name, title}=it.section||{name:'Без названия'};
         journalItems.push({section:{handle, name, title}, content:it.content||''});
       }
       journals.push({id,startDate:j.startDate,startTime:j.startTime,creatorID:j.creatorID,creator:j.creator,journalItems});
@@ -208,7 +208,7 @@
     const base='/admin/clientInfo/caseHistory/clientID/'+patient;
     // Начальный путь задаётся по штатному чтению. Дальше offset по числу полученных строк.
     if(firstPath!==base&&!firstPath.startsWith(base+'/'))throw Error('history_path');
-    const rows=new Map();
+    const rows=new Map();let previousSize=0;
     for(let offset=0,n=0;n<200;n++){
       const result=await get(offset?base+'/offset/'+offset:firstPath);
       const part=page(result);
@@ -216,9 +216,14 @@
       for(const v of part){
         const id=String(v?.id??v?.visitID);
         if(!valid(id)||owner(v)!==String(patient))throw Error('history_owner');
-        if(rows.has(id))throw Error('history_overlap');
+        if(rows.has(id)){
+          if(JSON.stringify(rows.get(id))!==JSON.stringify(v))throw Error('history_overlap');
+          continue;
+        }
         rows.set(id,v);
       }
+      if(part.length>=15&&offset&&rows.size<=previousSize)throw Error('history_overlap');
+      previousSize=rows.size;
       offset+=part.length;
       if(part.length<15&&result?.pageEnd!==false)return [...rows.values()];
     }
@@ -372,23 +377,38 @@
       if(block?.rows.length){add('diaryRecovered');return block}
     }
   }
-  async function one(patient,test){
+  async function one(patient,test,missing=null){
+    const need=name=>!missing||missing.includes('miss_'+name);
+    const allHistory=need('history');
     const c={patient},sq=w.SQNSMZ_PLANVIEW?.sq,prep=w.SQNSMZ_PREP;
     if(!sq?.clinicalPlanIn||!prep?.parsePrep)stop('PILOT');
     const items=[];
     let visits=[],ids=[];
     async function part(name,fn){
       show(name);
-      try{await fn()}catch(e){if(e.stop)throw e;add('miss_'+name)}
+      try{await fn()}catch(e){if(e.stop)throw e;add('miss_'+name);if(['history_owner','history_overlap','history_shape','history_limit','plan_model','plan_rows','prep_data'].includes(e.message))add(e.message)}
     }
-    await part('history',async()=>{
+    if(allHistory||need('visit')||need('journal'))await part('history',async()=>{
       visits=await history(patient,path=>get(path,x=>{page(x);return x}),
         '/admin/clientInfo/caseHistory/clientID/'+patient+config.suffix);
       for(const v of visits){
         add('visits');
-        const b=visitSnapshot(c,v);
+        if(allHistory||need('visit')){
+        let b=visitSnapshot(c,v);
+        if(!b&&config.method){
+          const id=visitIdentity(v);
+          try{
+            const detail=await get('/admin/visit/'+config.method+'/id/'+id);
+            for(const model of visitModels(detail,patient,id)){
+              const candidate=visitSnapshot(c,model);
+              if(candidate?.rows.length){b=candidate;break}
+            }
+          }catch(e){if(e.stop)throw e}
+        }
         if(b){items.push(b);stats.teethLinks+=b.rows.reduce((n,r)=>n+r.teeth.length,0)}
         else add('miss_visit');
+        }
+        if(!allHistory&&!need('journal'))continue;
         try{
           const j=await readDiary(c,v);
           if(j){items.push(j);stats.journals+=j.rows.length}
@@ -396,23 +416,23 @@
         }catch(e){if(e.stop)throw e;add('miss_journal')}
       }
     });
-    await part('list',async()=>{
+    if(need('plan')||need('list'))await part('list',async()=>{
       ids=await get('/admin/treatmentPlan/clientInfoJson/clientInfoID/'+patient,x=>list(x,patient));
       stats.carriers+=ids.length;
     });
     for(const id of ids)await part('plan',async()=>{
       const blocks=await get('/admin/treatmentPlan/getJson/id/'+id,json=>{
         const m=sq.clinicalPlanModel(json,id,patient,v=>Object.hasOwn(v,'comment')&&Object.hasOwn(v,'title'));
-        check(m&&!sq.clinicalPlanDeleted(m));
+        if(!m||sq.clinicalPlanDeleted(m))throw Error('plan_model');
         const result=[],system=!!prep.isSys(m);
         if(!system){
           const rows=sq.clinicalPlanIn(json,id,patient);
-          check(rows?.length);
+          if(!rows?.length)throw Error('plan_rows');
           result.push({patient,block:'plan',object:id,rows});
         }
         if(prep.MARK&&String(m.comment||'').includes(prep.MARK)){
           const recipe=prep.parsePrep(m);
-          check(recipe);
+          if(!recipe)throw Error('prep_data');
           result.push({patient,block:'prep',object:id,rows:[{title:system?'':String(m.title??''),system,active:!!+m.applied,recipe}]});
         }
         return result;
@@ -420,7 +440,7 @@
       for(const b of blocks){items.push(b);add(b.block)}
     });
     let formula=null;
-    if(config.method&&visits.length&&(test||config.formula)){
+    if(allHistory&&config.method&&visits.length&&(test||config.formula)){
       const id=visitIdentity(visits[0]);
       await part('formula',async()=>{
         const json=await get('/admin/visit/'+config.method+'/id/'+id);
@@ -431,12 +451,12 @@
       });
     }
     if(test)config.formula=!!formula;
-    if(formula){items.push(formula);add('formula')}else add('formulaPending');
+    if(formula){items.push(formula);add('formula')}else if(allHistory)add('formulaPending');
     if(test&&(!visits.length||!ids.length||Object.keys(stats).some(k=>k.startsWith('miss_')&&k!=='miss_formula'&&k!=='miss_journal')))stop('TEST_INCOMPLETE');
     show('write');
     for(const item of items)await send(item);
   }
-  async function run(test,file){
+  async function run(test,file,retry=false){
     if(busy)return;
     busy=true;cancel=false;
     stats={visits:0,carriers:0,journals:0,teethLinks:0,written:0,protected:0,done:0};
@@ -462,16 +482,18 @@
         }
         config=JSON.parse(GM_getValue(key,'null'));
         if(!config)stop('TEST_REQUIRED');
-        const ids=JSON.parse(await file.text()).map(String);
+        const original=retry?JSON.parse(GM_getValue(key+':progress','null')):null;
+        if(retry&&(!original?.gaps?.length||original.stats.done!==original.ids.length))stop('NO_COMPLETED_RUN');
+        const ids=retry?original.gaps.map(([i])=>original.ids[i]):JSON.parse(await file.text()).map(String);
         if(!ids.length||!ids.every(valid)||new Set(ids).size!==ids.length)stop('CATALOG');
-        const progress=key+':progress';
+        const progress=key+(retry?':retry03':':progress');
         const prev=JSON.parse(GM_getValue(progress,'null'));
         if(prev){
           if(JSON.stringify(ids)!==JSON.stringify(prev.ids))stop('CATALOG_CHANGED');
           stats=prev.stats;
         }
         stats.total=ids.length;
-        if(!window.confirm('Н7. Запустить перенос в ОМЕГУ? Осталось пациентов: '+(ids.length-stats.done)))stop('CANCELLED');
+        if(!window.confirm((retry?'Н7. Дочитать пропуски? Осталось пациентов: ':'Н7. Запустить перенос в ОМЕГУ? Осталось пациентов: ')+(ids.length-stats.done)))stop('CANCELLED');
         const gaps=prev?.gaps||[];
         let bad=0;
         while(stats.done<ids.length){
@@ -482,7 +504,7 @@
             if(!await OMEGA_LINK.verify())stop('SESSION');
             next=Date.now()+2000;
           }
-          await one(ids[stats.done],false);
+          await one(ids[stats.done],false,retry?original.gaps[stats.done][1]:null);
           const missed=Object.keys(stats).filter(k=>(k.startsWith('miss_')||k==='invalid')&&stats[k]>(before[k]||0));
           if(missed.length)gaps.push([stats.done,missed]);
           bad=missed.some(k=>['miss_history','miss_list','invalid'].includes(k))?bad+1:0;
@@ -498,6 +520,7 @@
   }
   w.N7={status:'WATCHING'};
   w.N7test=()=>{void run(true)};
+  w.N7retry=()=>{void run(false,null,true)};
   w.N7pause=()=>{cancel=true};
   w.N7start=()=>{
     const input=document.createElement('input');

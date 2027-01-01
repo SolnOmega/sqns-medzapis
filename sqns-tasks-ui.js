@@ -8,8 +8,8 @@ const SQNS_TASKS_UI = (() => {
     '#b34b12 #ffa575','#985080 #ef9cd4','#4163b3 #95afff','#697115 #c3cf76',
     '#576574 #abbccc','#147384 #69cddd','#88422e #e5a592','#4e598f #abaee6'];
   const css = `
-    :host{all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483003;color:#0f172a;font:14px/1.4 Arial,sans-serif}
-    *{box-sizing:border-box} [hidden]{display:none!important}
+    :host{all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483003;color:#0f172a;font:14px/1.4 Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+    *{box-sizing:border-box;font-family:Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif} [hidden]{display:none!important}
     section{position:absolute;inset:12px 12px 12px auto;width:min(560px,calc(100vw - 24px));background:#f8fafc;border-radius:20px;
       box-shadow:0 24px 64px #0f172a47;display:flex;flex-direction:column;overflow:hidden;transform:translateX(112%);visibility:hidden;
       transition:transform .3s cubic-bezier(.2,.8,.2,1),visibility 0s .3s}
@@ -22,10 +22,10 @@ const SQNS_TASKS_UI = (() => {
     strong{flex:1}nav{background:white;border-bottom:1px solid #dae2ef;justify-content:space-around;gap:0}
     nav button{border-radius:0;border-bottom:3px solid transparent;padding:13px 6px;font-size:15px;flex:1 0 auto}
     button.on{color:#3459b4;border-color:#5168d6}.line button.on{background:#e2ecff}
-    main{padding:16px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;flex:1}
-    .box,aside{display:block;width:100%;text-align:left;background:white;padding:10px 12px;border:1px solid #d6e0ed;border-left:4px solid var(--accent,#cad6e5);border-radius:13px;margin:10px 0}
+    main{padding:14px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;flex:1}
+    .box,aside{display:block;width:100%;text-align:left;background:white;padding:10px 12px;box-shadow:0 1px 2px rgba(15,23,42,.04);border:1px solid #e2e8f0;border-left:4px solid var(--accent,#cad6e5);border-radius:14px;margin:10px 0}
     small,p{display:block;color:#546782;font-size:13px;font-weight:400;margin:3px 0;white-space:pre-wrap}
-    h3{margin:14px 0 8px;font-size:15px}i{font:bold 14px Arial;padding:4px 8px;border-radius:9px;background:#d6f5e7;color:#08734d}
+    h3{margin:14px 0 8px;font-size:15px}i{font-size:14px;font-weight:700;font-style:normal;padding:4px 8px;border-radius:9px;background:#d6f5e7;color:#08734d}
     i+i{background:#ffedc3;color:#875307}i+i+i{background:#ffe0e4;color:#b72c42}
     .switch{gap:5px;background:#e8eef6;padding:4px;border-radius:13px}
     .switch button{flex:1 1 85px;min-height:40px;padding:7px 10px;font-size:15px;color:#475569}
@@ -34,28 +34,77 @@ const SQNS_TASKS_UI = (() => {
     .minor button{font-size:13px;min-height:32px;padding:5px 11px;border:1px solid #d5deeb;border-radius:18px;background:white;color:#475569;max-width:100%;overflow-wrap:anywhere}
     .minor button.on{background:#eef2ff;border-color:#a5b4fc;color:#4338ca}
     .box button,aside button{font-size:14px;padding:4px 0;text-align:left;overflow-wrap:anywhere;max-width:100%}
-    .box button.on{display:block;font-size:13px}
-    output{color:#983c23;padding:8px 16px}output:empty{display:none}
-    aside{pointer-events:auto;position:absolute;bottom:15px;right:16px;width:min(360px,100vw - 32px);box-shadow:0 8px 32px #13274c35;overflow-wrap:anywhere;--accent:#5168d6}
-    aside button:first-child{float:right}aside button:last-child{max-width:85%;text-align:left}
-    .task-view,.task-box,.task-form,.task-field,.task-history,.task-history-line,.u61-picker,.u61-results{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
-    .task-view{margin-bottom:14px}.task-view h2{margin:0;font-size:19px}
-    .task-box,.task-group,.u61-results{padding:12px;background:white;border:1px solid #d5dfed;border-radius:13px}
-    .task-box{border-left:4px solid var(--u6-light,#5168d6)}
-    .task-view small,.task-hint{color:#475569;font-size:13px}.task-view p{white-space:pre-wrap;margin:0}
-    .task-history-line{border-top:1px solid #dae2ef;padding-top:10px;gap:4px}
-    summary{cursor:pointer;font-weight:bold;color:#3459b4}details[open]>summary{margin-bottom:10px}
-    .task-form details[open]{display:grid;gap:10px}.task-field{gap:4px;font-weight:bold}
-    .task-view :is(input:not([type=checkbox]),textarea,select){min-width:0;width:100%;border:1px solid #b9c9de;border-radius:9px;padding:9px;font:inherit;font-weight:400;background:white;color:#0f172a}
-    .task-view textarea{min-height:76px;resize:vertical}.task-view input:read-only:not([type=checkbox]){background:#edf2fa}
-    .task-check,.task-actions,.task-tabs,.u6-bar,.task-due{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-    .task-actions>*,.task-due>label{flex:1 1 120px}.task-tabs{width:100%}
-    .task-view button{background:#e7eefb;color:#254687}.task-view button:hover{filter:brightness(.94)}
-    .task-view .primary,.task-tabs [aria-pressed=true]{background:#405bc0;color:white}
-    .task-view .danger,.task-error{color:#a62339;background:#ffe8ec}
-    .u6-bar button{font-size:13px;padding:6px 10px;border-bottom:2px solid var(--u6-light)}
-    .u6-bar [aria-pressed=true]{color:white;background:var(--u6-light,#405bc0)}
-    .u61-results{max-height:210px;overflow:auto;gap:4px}.u61-results button{text-align:left}.u61-results small{display:block}
+    .box button.on,output button.on{display:block;font-size:12.5px;color:#4f46e5;font-weight:600}
+    main>.line:not(.switch,.minor) button,main>button:not(.box){background:#f1f5f9;color:#334155;border-radius:12px;padding:8px 14px;font-size:13px}
+    main>.line:not(.switch,.minor) button.on{background:#eef2ff;color:#4338ca}
+    output{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:10px 14px 0;padding:7px 9px;border-radius:10px;font-size:12.5px;background:#fef3c7;color:#92400e}
+    output:empty{display:none}output button.on{padding:5px 9px;background:white;margin-left:auto}
+    section:has(main[inert]) output:not(:has(button)){background:#f1f5f9;color:#475569}
+    .empty{text-align:center;padding:26px 10px;color:#475569;font-size:13.5px}
+    .meta{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;color:#64748b;font-size:12px;font-weight:400}
+    .box>.meta:first-child{margin-bottom:4px}.meta time{margin-left:auto;white-space:nowrap;font-size:11.5px}
+    .meta .relation{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:10px;font-size:11.5px;font-weight:600;padding:2px 8px}
+    .meta .event{flex:1 1 124px}
+    .notice-title{display:block;width:100%;line-height:1.35}
+    .box button.notice-title:hover{color:#4338ca;background:transparent}
+    .box .meta button.on{padding:3px 6px}.box .meta button.on:hover{background:#eef2ff}
+    .obsolete{color:#64748b;background:#f1f5f9;padding:2px 7px;border-radius:10px;font-size:11.5px}
+    main>.line:first-child:not(.minor,.switch){margin-bottom:10px}
+    aside{pointer-events:auto;position:absolute;bottom:15px;right:16px;width:min(360px,100vw - 32px);box-shadow:0 10px 30px rgba(15,23,42,.25);overflow-wrap:anywhere;--accent:#6366f1;display:grid;grid-template-columns:minmax(0,1fr) 26px;gap:8px;align-items:start}
+    aside button:first-child{grid-column:2;grid-row:1;text-align:center;background:#f1f5f9;color:#64748b;border-radius:8px;width:26px;height:26px;padding:0;font-size:18px}
+    aside button:last-child{grid-column:1;grid-row:1;padding:0}
+    aside .notice-title{margin-top:4px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+    /* engine.js controls and patients.js rows, scoped to this closed shadow. */
+    .task-view,.task-box,.task-form,.task-field,.task-history,.task-history-line,.u61-picker{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+    .task-view{margin-bottom:14px}.task-view h2{margin:0;font-size:17px}
+    .task-box,.task-group,.task-form{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:12px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+    .task-box{border-left:4px solid var(--u6-light,#cbd5e1);gap:6px}
+    .task-view small,.task-hint{color:#475569;font-size:12.5px;margin:0}.task-view p{white-space:pre-wrap;margin:0}
+    .task-view small:empty,.task-hint:empty,.task-form:empty{display:none}
+    .task-history-line{border-top:1px solid #e2e8f0;padding-top:9px;gap:3px;font-size:13px}
+    summary{cursor:pointer;font-size:13px;font-weight:700;color:#334155}details[open]>summary{margin-bottom:8px}
+    .task-form details[open]{display:grid;gap:9px}.task-field{gap:4px;font-size:12px;color:#475569;font-weight:600}
+    .task-form .task-group{background:#f8fafc;padding:9px 10px;box-shadow:none}
+    .task-form .task-form{padding:0;border:0;box-shadow:none;background:transparent}
+    input:not([type=checkbox]),textarea,select{min-width:0;font-weight:400;width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:7px 9px;font-size:13px;background:#fff;color:#0f172a;outline:none}
+    select:focus,input:focus,textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.15)}
+    textarea{min-height:58px;resize:vertical;line-height:1.4}
+    input[type=checkbox]{accent-color:#0f766e}
+    .task-check,.task-actions,.u6-bar,.task-due,.card-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+    .task-check{font-size:13px;color:#334155;cursor:pointer}
+    .task-actions>*,.task-due>label,.card-actions>*{flex:1 1 120px}
+    .card-actions button{flex-basis:42%}
+    .task-tabs{width:100%;display:flex;flex-wrap:wrap;gap:4px;background:#f1f5f9;padding:3px;border-radius:10px}
+    .task-tabs button{flex:1;border:0;background:transparent;padding:6px 10px;border-radius:8px;font-size:12.5px;cursor:pointer;color:#334155;font-weight:600}
+    .task-tabs button[aria-pressed=true]{background:#fff;color:#4338ca;box-shadow:0 1px 3px rgba(15,23,42,.15)}
+    .task-view :where(button:not(.prow,.pmode,.task-tabs button,.u6-bar button)){border:0;border-radius:12px;padding:11px 16px;font-weight:700;font-size:13.5px;cursor:pointer}
+    .task-view :where(button:not(.primary,.prow,.pmode,.task-tabs button,.u6-bar button)){background:#f1f5f9;color:#334155} .task-view :where(button:not(.primary,.prow,.pmode,.task-tabs button,.u6-bar button)):hover{background:#e2e8f0}
+    .task-view .primary{background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff;box-shadow:0 6px 18px rgba(79,70,229,.3)}
+    .task-view .primary:hover{filter:brightness(.96)}
+    .task-view .danger,.task-view .danger:hover,.task-error{color:#be123c;background:#fff1f2}
+    .task-view .task-actions button,.task-view .card-actions button{padding:8px 12px;font-size:12.5px}
+    .u6-bar{margin:0;gap:6px}.u6-bar button{display:inline-flex;align-items:center;gap:6px}
+    .u6-bar button:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--u6-light,#64748b)}
+    .minor button[aria-pressed=true]{background:#eef2ff;border-color:#a5b4fc;color:#4338ca}
+    .pmode{border:0;background:#f1f5f9;color:#334155;border-radius:9px;padding:7px 10px;font-weight:700;font-size:12.5px;cursor:pointer;white-space:nowrap}
+    .plist{display:flex;flex-direction:column;gap:5px}
+    .prow{display:flex;flex-direction:column;gap:3px;width:100%;text-align:left;border:1.5px solid #e2e8f0;background:#fff;border-radius:12px;padding:8px 11px;cursor:pointer;color:#0f172a}
+    .prow:hover{border-color:#a5b4fc} .prow.sel{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.12)} .prow.cur{background:#f0fdfa}
+    .pnm{font-size:14px;font-weight:700;line-height:1.3} .pmt{font-size:12px;color:#475569;line-height:1.35} .pmt i{font-style:normal;color:#94a3b8}
+    .pcur{font-size:10.5px;font-weight:700;color:#0f766e;background:#ccfbf1;border-radius:10px;padding:1px 7px;vertical-align:middle}
+    .pnow{display:flex;align-items:center;gap:8px;background:#f0fdfa;border:1.5px solid #99f6e4;border-radius:12px;padding:6px 10px;margin:0 0 10px;font-size:12.5px;color:#134e4a}
+    .pnow .av{width:24px;height:24px;border-radius:50%;background:#0f766e;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}
+    .pnt{flex:1;min-width:0}
+    .u61-picker{gap:5px}.u61-picker input[type=search]{border:1.5px solid #cbd5e1;border-radius:13px;padding:9px 11px;font-size:14px}
+    .u61-picker input[type=search]:focus{border-color:#6366f1}
+    .u61-results{max-height:min(245px,35vh);overflow:auto;overscroll-behavior:contain;padding:3px}
+    .prow,.pnt{flex-direction:row;align-items:baseline;gap:5px 10px;flex-wrap:wrap}
+    .pnt{display:flex}.pnm{min-width:0;overflow-wrap:anywhere}.pmt{font-weight:400;white-space:nowrap}
+    .prow .pmt{margin-left:auto}.prow:focus-visible{outline:2px solid #6366f1}
+    .pnow{margin:0;flex-wrap:wrap}.pnow .pnt{flex-basis:170px}.pnow .pmode{color:#0f766e;background:#ccfbf1}
+    .pnow .pmode:hover,.pmode:hover{filter:brightness(.95)}
+    .task-view .pnow .av{font-size:13px}.task-view .task-hint{color:#64748b}
+    button.box:hover{background:#fff;border-top-color:#a5b4fc;border-right-color:#a5b4fc;border-bottom-color:#a5b4fc}
     @media(prefers-reduced-motion:reduce){section{transition:none}}
   `;
   const dockCSS=`
@@ -190,7 +239,7 @@ const SQNS_TASKS_UI = (() => {
     function catBar(id,choose,items){
       const choices=enabled();
       const bar=tabs(choices.map(x=>[x.id,x.name+(items?' · '+items.filter(t=>t.category===x.id).length:'')]),id,choose);
-      bar.className='u6-bar';bar.dataset.taskSwipe='true';
+      bar.className='minor u6-bar';bar.dataset.taskSwipe='true';
       choices.forEach((x,i)=>paintAccent(bar.children[i],x.color));
       requestAnimationFrame(()=>{const b=bar.querySelector?.('[aria-pressed=true]');if(b)bar.scrollLeft=Math.max(0,b.offsetLeft-bar.offsetLeft-10);});
       return bar;
@@ -198,20 +247,31 @@ const SQNS_TASKS_UI = (() => {
     function disclosure(label){
       const d=el('details','','task-group u61-fold');d.append(el('summary',label));return d;
     }
+    function linkedPatient(full,birth='',change=null){
+      const box=el('div','','pnow'),info=el('div','','pnt');
+      info.append(el('span',full,'pnm'));
+      if(birth)info.append(el('span',birth,'pmt'));
+      info.append(el('span','Карта привязана','pcur'));
+      box.append(el('span','✓','av'),info);
+      if(change)box.append(change);
+      return box;
+    }
     function clinicalForm(f,more,kind,t,date,dueType,toggle){
       const data=t?.details||{};
       let pid=t?.patient_id||null,visit=data.visit||null,calc=data.calc||null,serial=0,pending=false;
-      const required=clinical(kind),wrap=required?f:disclosure('Пациент'+(pid?' · '+data.patient:'')),results=el('div','','task-form');
+      const required=clinical(kind),wrap=required?f:disclosure('Пациент'),results=el('div','','task-form');
       if(!required){wrap.open=!!(pid||data.patient);f.append(wrap);}
       const person=input('search',data.patient||''),state=el('small','','task-hint');
       person.maxLength=240;person.required=required;person.readOnly=!!pid;
       const immutable=!!t?.patient_id&&formData.kind==='edit';
-      let timer,lookup=0;
+      let timer,lookup=0,birth='';
       const find=btn('Изменить пациента',()=>{
+        birth='';
         pid=null;
         if(visit){visit=null;controls.operation_date.readOnly=false;controls.operation_date.value='';invalidate();}
         person.readOnly=false;dirty=true;refresh();person.focus();person.select();
       });
+      find.className='pmode';
       function dismiss(){
         clearTimeout(timer);lookup++;results.replaceChildren();results.hidden=true;
         person.setAttribute('aria-expanded','false');
@@ -222,21 +282,25 @@ const SQNS_TASKS_UI = (() => {
           if(id!==lookup||!person.isConnected||pid||person.value.trim()!==q)return;
           if(!rows.length){state.textContent='Совпадений нет · сохранится без карты';return;}
           results.hidden=false;person.setAttribute('aria-expanded','true');
-          results.append(btn('Оставить без привязки',dismiss));
+          results.append(btn('Оставить без привязки',dismiss,'pmode'));
           for(const p of rows){
             const option=btn('',()=>{
-              pid=String(p.id);person.value=p.full;person.readOnly=true;dirty=true;refresh();
+              pid=String(p.id);birth=dob;person.value=p.full;person.readOnly=true;dirty=true;refresh();
             });
-            option.append(el('strong',p.full),el('small',[p.birth,p.cardNumber&&'№ '+p.cardNumber].filter(Boolean).join(' · ')));
+            const dob=String(p.birth||'').replace(/^(\d{4})-(\d{2})-(\d{2}).*/, '$3.$2.$1');
+            option.className='prow';
+            option.append(el('span',p.full,'pnm'));
+            if(dob)option.append(el('span',dob,'pmt'));
             results.append(option);
           }
         }catch{if(id===lookup)state.textContent='Поиск недоступен · можно сохранить без карты';}
       }
       person.autocomplete='off';person.setAttribute('aria-autocomplete','list');
-      results.className='u61-results';
+      results.className='plist u61-results';
       const picker=el('div','','u61-picker');
-      field(picker,required?'Пациент *':'Пациент',person);picker.append(results,state,find);wrap.append(picker);
-      picker.addEventListener('focusout',e=>{if(!picker.contains(e.relatedTarget))setTimeout(()=>{if(!picker.matches(':focus-within'))dismiss();},150);});
+      const label=field(picker,required?'Пациент *':'Пациент',person).parentElement;
+      const chosen=el('div');picker.append(results,state,chosen);wrap.append(picker);
+      picker.addEventListener('focusout',e=>{if(!picker.contains(e.relatedTarget))setTimeout(()=>{if(document.hasFocus()&&!picker.matches(':focus-within'))dismiss();},150);});
       person.addEventListener('keydown',e=>{if(e.key==='Escape'&&!results.hidden){e.stopPropagation();dismiss();}});
       const controls={},add=(key,label,type='text')=>{
         const a=input(type,data[key]||'');if(type==='text')a.maxLength=240;field(more,label,a);controls[key]=a;return a;
@@ -244,7 +308,9 @@ const SQNS_TASKS_UI = (() => {
       const visits=el('div','','task-form'),preview=el('small','','task-hint');
       function refresh(){
         dismiss();visits.replaceChildren();
-        state.textContent=pid?'Связано с картой':person.value?'Без привязки к карте':'';
+        label.hidden=!!pid;chosen.hidden=!pid;chosen.replaceChildren();
+        if(pid)chosen.append(linkedPatient(person.value,birth,immutable?null:find));
+        state.textContent=!pid&&person.value?'Без привязки к карте':'';
         find.hidden=immutable||!pid;
         if(kind!=='control'||!context.visits||!pid)return;
         if(visit){
@@ -331,7 +397,7 @@ const SQNS_TASKS_UI = (() => {
       if(t.at)details.append(el('small','Личное напоминание · '+timestamp(t.at)));
       const info=t.details||{};
       if(info.patient){
-        host.append(el('strong',info.patient+(t.patient_id?'':' · Без карты')));
+        host.append(t.patient_id?linkedPatient(info.patient):el('strong',info.patient+' · Без карты'));
         for(const [key,label] of Object.entries({study_date:'Исследование',area:'Область',procedure:'Вмешательство',operation_date:'Операция',purpose:'Цель'}))
           if(info[key])details.append(el('small',label+' · '+info[key]));
         if(info.calc)details.append(el('small','Расчёт от '+info.calc.base+' · '+info.calc.raw+' → '+info.calc.due));
@@ -340,21 +406,22 @@ const SQNS_TASKS_UI = (() => {
       const act=(op,comment='')=>mutate({op,id:t.id,rev:t.rev,comment});
       const comment=(op,label,required=false)=>{
         begin(label);const area=el('textarea');area.maxLength=2000;area.placeholder=required?'Причина (обязательно)':'Комментарий (необязательно)';
-        const box=panel(el('strong',t.title),el('small','Исполнитель · '+name(t.assignee)),area,btn(label,()=>{if(required&&!area.value.trim()){message('Укажите причину.');return;}void act(op,area.value);},'task-btn '+(op==='complete'?'primary':'danger')),btn('Назад',parent));
+        const box=panel(el('strong',t.title),el('small','Исполнитель · '+name(t.assignee)),area,row(btn(label,()=>{if(required&&!area.value.trim()){message('Укажите причину.');return;}void act(op,area.value);},'task-btn '+(op==='complete'?'primary':'danger')),btn('Назад',parent)));
         host.replaceChildren(box);markDirty(box);
       };
+      const actions=el('div','','card-actions');host.append(actions);
       if(t.state==='active'){
-        if(own)host.append(btn('Редактировать',()=>newForm(t,'edit')));
-        else host.append(btn('Перенести срок',()=>newForm(t,'due')));
+        if(own)actions.append(btn('Редактировать',()=>newForm(t,'edit')));
+        else actions.append(btn('Перенести срок',()=>newForm(t,'due')));
         if(t.mode==='task'){
-          host.append(btn('✓ Выполнено',()=>comment('complete','Отметить выполненной'),'task-btn primary'));
-          host.append(btn('Напомнить позже',()=>newForm(t,'snooze')));
-        }else host.append(btn('Отложить',()=>newForm(t,'snooze')));
-        if(own)host.append(btn('Отменить',()=>comment('cancel','Отменить задачу'),'task-btn danger'));
-        else host.append(btn('Отклонить',()=>comment('reject','Отклонить задачу',true),'task-btn danger'));
-      }else if(t.state==='done'&&own)host.append(btn('Вернуть в активные',()=>{if(confirm('Вернуть задачу в активные?'))act('reopen');},'task-btn primary'));
-      if(t.mode==='reminder'&&t.state==='fired')host.append(btn('Отложить',()=>newForm(t,'snooze'),'task-btn primary'));
-      if(own&&(!context.catalog||enabled().some(x=>x.id===t.category))&&(['cancelled','rejected'].includes(t.state)||t.state==='active'&&t.mode==='task'&&t.author!==t.assignee))host.append(btn('Создать копию',()=>newForm(t,'copy')));
+          actions.append(btn('✓ Выполнено',()=>comment('complete','Отметить выполненной'),'task-btn primary'));
+          actions.append(btn('Напомнить позже',()=>newForm(t,'snooze')));
+        }else actions.append(btn('Отложить',()=>newForm(t,'snooze')));
+        if(own)actions.append(btn('Отменить',()=>comment('cancel','Отменить задачу'),'task-btn danger'));
+        else actions.append(btn('Отклонить',()=>comment('reject','Отклонить задачу',true),'task-btn danger'));
+      }else if(t.state==='done'&&own)actions.append(btn('Вернуть в активные',()=>{if(confirm('Вернуть задачу в активные?'))act('reopen');},'task-btn primary'));
+      if(t.mode==='reminder'&&t.state==='fired')actions.append(btn('Отложить',()=>newForm(t,'snooze'),'task-btn primary'));
+      if(own&&(!context.catalog||enabled().some(x=>x.id===t.category))&&(['cancelled','rejected'].includes(t.state)||t.state==='active'&&t.mode==='task'&&t.author!==t.assignee))actions.append(btn('Создать копию',()=>newForm(t,'copy')));
     }
     function formView(){
       const {task:t,kind}=formData||{kind:'create'},create=kind==='create'||kind==='copy';
@@ -420,7 +487,7 @@ const SQNS_TASKS_UI = (() => {
       }
       if(!create)f.prepend(el('strong','Исполнитель · '+name(t.assignee)));
       f.append(dueLabel,dueWrap);toggle();if(fieldsHost&&(create||kind==='edit'))f.append(more);
-      const save=el('button',create?'Создать':kind==='snooze'?'Отложить':'Сохранить','task-btn primary');save.type='submit';f.append(save,btn('Отмена',parent));
+      const save=el('button',create?'Создать':kind==='snooze'?'Отложить':'Сохранить','task-btn primary');save.type='submit';f.append(row(save,btn('Отмена',parent)));
       markDirty(f);f.onsubmit=e=>{
         e.preventDefault();if(!e.isTrusted||!valid())return;
         const due=dueType.value==='none'?null:dueType.value==='date'?date.value:inputTime(date.value+'T'+time.value);
@@ -530,17 +597,26 @@ const SQNS_TASKS_UI = (() => {
   }
   function markRelation(container,copy,item){
     const {relation,participant}=item.details||{};
+    container.style.backgroundImage='';
     const spec=new Map([
       ['sent',['Вы поручили','#ede9fe','#5b21b6']],
       ['received',['Вам поручено','#dbeafe','#1e40af']],
       ['reminder',['Напоминание','#ccfbf1','#115e59']]
     ]).get(relation);
     if(!spec)return;
-    const badge=document.createElement('span');
-    badge.textContent=spec[0]+(participant?' · '+participant:'');
-    badge.style.cssText='display:block;width:fit-content;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;white-space:normal;padding:3px 8px;border-radius:9px;font:600 12px/1.35 Arial,sans-serif;margin:0 0 4px;background:'+spec[1]+';color:'+spec[2];
+    const badge=el('span',spec[0]+(participant?' · '+participant:''),'relation');
+    badge.title=badge.textContent;
+    badge.style.background=spec[1];badge.style.color=spec[2];
     copy.append(badge);
     if(relation==='sent')container.style.backgroundImage='linear-gradient(#8b5cf61a,#8b5cf61a)';
+  }
+  function noticeMeta(container,n){
+    const meta=el('span','','meta');
+    markRelation(container,meta,n);
+    const event=labels[n.kind]||labels.generic;
+    if(n.details?.title&&n.details.title!==event)meta.append(el('span',event,'event'));
+    if(n.at)meta.append(el('time',time(n.at)));
+    return meta;
   }
   function emit(items){
     if(!active()||!items.length)return;
@@ -552,9 +628,9 @@ const SQNS_TASKS_UI = (() => {
     const n=items.find(x=>!opened||!source||x.source_key!==source);
     if(!n)return;
     const open=btn('',()=>notice(n));
-    markRelation(open,open,n);
-    open.append(el('span',(labels[n.kind]||labels.generic)+' · '+(n.details?.title||'Открыть')));
-    banner.replaceChildren(btn('×',()=>banner.hidden=true),open);
+    open.append(noticeMeta(banner,n),el('span',n.details?.title||labels[n.kind]||labels.generic,'notice-title'));
+    const close=btn('×',()=>banner.hidden=true);close.title='Закрыть уведомление';
+    banner.replaceChildren(close,open);
     banner.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>banner.hidden=true,6000);
   }
   function parent(){
@@ -588,16 +664,20 @@ const SQNS_TASKS_UI = (() => {
         })));
       for(const n of data.items){
         const box=el('div','','box'),open=btn(n.details?.title||labels[n.kind]||labels.generic,()=>notice(n));
-        if(!n.seen)box.style.setProperty('--accent','#5168d6');
-        markRelation(box,box,n);
-        box.append(el('small',(labels[n.kind]||labels.generic)+' · '+time(n.at)),open);
+        if(!n.seen)box.style.setProperty('--accent','#6366f1');
+        open.className='notice-title';
+        box.append(noticeMeta(box,n),open);
         if(n.details?.description)box.append(el('p',n.details.description));
-        if(n.obsolete)box.append(el('small','Событие больше не актуально'));
-        if(!n.seen)box.append(btn('Прочитать',()=>notice(n,true),'on'));
+        if(n.obsolete||!n.seen){
+          const foot=el('div','','meta');
+          if(n.obsolete)foot.append(el('span','Неактуально','obsolete'));
+          if(!n.seen)foot.append(btn('Прочитать',()=>notice(n,true),'on'));
+          box.append(foot);
+        }
         body.append(box);
       }
       if(data.items.length===limit)body.append(btn('Ещё',()=>{limit+=50;refresh();}));
-      if(!data.items.length)body.append(el('p','Нет уведомлений'));
+      if(!data.items.length)body.append(el('p','Нет уведомлений','empty'));
     }else{
       let items=data.items;
       const cats=ctx.catalog.categories.filter(x=>x.enabled);
@@ -622,12 +702,14 @@ const SQNS_TASKS_UI = (() => {
         const x=cats.find(x=>x.id===t.category),rem=t.mode==='reminder';
         const b=btn('',()=>{offset=body.scrollTop;card=t.id;refresh(true);},'box');
         b.style.setProperty('--accent',palette[rem?ctx.catalog.reminder:x?.color]?.split(' ')[0]||'#cad6e5');
-        b.append(el('small',(rem?'Напоминание':x?.name||'Задача')+' · '+time(t.due)),el('strong',(t.important?'! ':'')+t.title));
+        const meta=el('span','','meta');
+        meta.append(el('span',rem?'Напоминание':x?.name||'Задача'),el('time',time(t.due)));
+        b.append(meta,el('strong',(t.important?'! ':'')+t.title,'notice-title'));
         if(t.details?.patient)b.append(el('p',t.details.patient));
         if(!t.opened&&!rem&&t.assignee===ctx.uid&&t.author!==ctx.uid)b.append(el('small','● Не просмотрено'));
         body.append(b);
       }
-      if(!items.length)body.append(el('p','Нет задач'));
+      if(!items.length)body.append(el('p','Нет задач','empty'));
     }
     body.scrollTop=offset||y;offset=0;
   }
@@ -635,7 +717,7 @@ const SQNS_TASKS_UI = (() => {
     if(busy)return;
     clearTimeout(clock);
     const s=++serial;
-    if(reset&&!editor&&!pendingWrite){body.replaceChildren(el('p','Загрузка…'));body.scrollTop=0;}
+    if(reset&&!editor&&!pendingWrite){body.replaceChildren(el('p','Загрузка…','empty'));body.scrollTop=0;}
     if(!keep&&!editor&&!pendingWrite)error.textContent='';
     try{
       if(!attach()){if(!current()||(!editor&&!pendingWrite))clear();else hide();return;}

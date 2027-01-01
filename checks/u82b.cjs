@@ -31,7 +31,7 @@ let latest=1,hidden=false,hold=false,pending=[],chats=0,sound=0;
 let outcome=0,agree=false;
 Object.assign(task,{author:'me',state:'active',at_rev:3,available:true,history:[{action:'edit',actor:'me',at:10}]});
 const ctx={crypto:require('node:crypto'),confirm:()=>agree,
-  unsafeWindow:{SQNSMZ_WORKSPACE:{findPatients:async()=>[{id:123,ln:'Иванов'}]}},
+  unsafeWindow:{SQNSMZ_WORKSPACE:{findPatients:async()=>[{id:123,ln:'Иванов',birth:'1990-07-12'},{id:124,ln:'Иванова'}]}},
   window:{addEventListener:on},document:{body:new N(),createElement:t=>new N(t),getElementById:()=>({shadowRoot:page}),
     hasFocus:()=>!hidden,get hidden(){return hidden;},addEventListener:on},
   location:{origin:'https://app2.sqns.ru',pathname:'/admin/'},SQNS_ASSISTANT_UI:{hide(){chats++;}},
@@ -85,7 +85,15 @@ const last=()=>calls.filter(c=>c.operation).at(-1);
   await click('✓ Выполнено');await click('Отметить выполненной');assert.equal(last().op,'complete');
   ui.parent();await step();await click('+ Создать');await click('Контроль');
   const q=find('input','search');q.value='Ива';q.oninput();await step();
-  await click('Иванов');await click('3 мес');await submit();
+  const rows=nodes().filter(n=>n.className==='prow');
+  assert.equal(rows.length,2);
+  assert.equal(rows[1].children.length,1); // no empty date row
+  await click('Иванов12.07.1990');
+  assert(q.parentElement.hidden);
+  assert.match(nodes().find(n=>n.className==='pnow').textContent,/Иванов12.07.1990Карта привязана/);
+  assert(!nodes().some(n=>n.className==='prow'));
+  await click('3 мес');await submit();
+  assert(!JSON.stringify(last()).includes('1990'));
   assert.equal(last().patient_id,'123');assert.equal(last().details.calc.n,3);
   ui.parent();await step();await click('+ Создать');await click('Общие');
   const only=nodes().find(n=>n.type==='checkbox'&&n.change);

@@ -8,6 +8,7 @@ class N {
   }
   set textContent(v){this.text=String(v);this.children=[];}
   get textContent(){return (this.text||'')+this.children.map(n=>n.textContent).join('');}
+  prepend(...nodes){this.children.unshift(...nodes);}
   append(...nodes){this.children.push(...nodes);}
   replaceChildren(...nodes){this.text='';this.children=nodes;}
   attachShadow(){return new N();}
@@ -36,7 +37,7 @@ const ctx={
     assert.equal(actor.employee,'2');assert.equal(instance,'a'.repeat(32));assert.equal(r.headers['X-Omega-Bridge'],'2');
     assert.match(r.url,/v1\/(tasks|notifications)$/);
     const data={context:{uid:'me',people:[],catalog:{categories:[{id:'general',name:'Общие',enabled:true}]}},
-      feed:{latest,unread:1,items:[{id:latest,token:'token',source_key:'key',details:{title:'Тест'}}]},
+      feed:{latest,unread:1,items:[{id:latest,token:'token',source_key:'key',at:1710000000,details:{title:'Тест',relation:'received',participant:'Врач'}}]},
       get:task,seen:task,open:{state:'open',action:'task',id:'t'},read:{ok:true},
       list:{today_counts:{completed:4,upcoming:2,overdue:1},items:[task]}}[c.op];
     assert(data);const send=()=>r.onload({status:200,responseText:JSON.stringify(data)});
@@ -54,6 +55,7 @@ const ui=ctx.ui,step=()=>new Promise(r=>setImmediate(r)),paint=()=>{while(frames
   click(bar.lastElementChild,false);assert(!ui.state().opened);
   click(bar.lastElementChild);await step();assert.match(ui.state().body.textContent,/Тест/);
   latest++;await ui.refresh();assert(!ui.state().banner.hidden);
+  for(const node of [ui.state().body,ui.state().banner])assert.match(node.textContent,/Вам поручено · Врач/);
   await ui.notice({id:2},true);await step();assert(calls.some(x=>x.op==='read'));
   await ui.notice({token:'token'});await step();assert.equal(ui.state().card,'t');
   hidden=true;paint();await step();assert(!calls.some(x=>x.op==='seen'));

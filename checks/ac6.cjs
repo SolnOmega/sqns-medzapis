@@ -12,7 +12,7 @@ ctx.GM_xmlhttpRequest=o=>{
   assert.equal(o.headers['X-Omega-Tasks'],'1');
   if(c.op==='task_decision'){
     posts.push(c);
-    return o.onload({status:200,responseText:JSON.stringify({status:'saved',id:'t'})});
+    return o.onload({status:200,responseText:JSON.stringify(c.accept?{status:'saved',id:'t'}:{status:'cancelled'})});
   }
   if(c.op)return gm(o);
   const stream=new ReadableStream({start(controller){
@@ -39,15 +39,23 @@ ctx.GM_xmlhttpRequest=o=>{
     function sendText(s){nodes.field.value=s;return SQNS_ASSISTANT_UI.sendMessage();}`);
   await execute("sendText('task')");
   screen.visit='43';
-  await execute("click('Создать')");
+  await execute("click('Создать задачу')");
   assert.equal(posts.length,0);
   assert.match(execute('nodes.thread.textContent'),/Вернитесь/);
   screen.visit='42';
-  await execute("click('Создать')");
+  await execute("click('Создать задачу')");
   assert.equal(posts.length,1);
   assert.equal(posts[0].view.visit,'42');
-  execute("click('Проверить')");
+  execute("click('Создано · Проверить')");
   assert.deepEqual(opened,['t']);
+  await execute("sendText('edit')");
+  await execute("click('Изменить')");
+  assert.equal(posts.at(-1).accept,false);
+  assert.match(execute('nodes.thread.textContent'),/Напишите, что изменить/);
+  await execute("sendText('cancel')");
+  await execute("click('Отменить')");
+  assert.equal(posts.at(-1).accept,false);
+  assert.match(execute('nodes.thread.textContent'),/Отменено/);
   await execute("sendText('feed')");
   assert.deepEqual(opened,['t',null]);
   assert.equal(ctx.mock.posts.at(-1).confirmed,true);

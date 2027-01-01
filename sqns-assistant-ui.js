@@ -130,6 +130,40 @@ const SQNS_ASSISTANT_UI = (() => {
   .reply .omega-rule{display:inline-block;width:100%;border-top:1px solid #e2e8f0;vertical-align:middle}
   .reply code,.reply .omega-code-line{font:0.91em/1.5 ui-monospace,Consolas,monospace;background:#eef2ff;border-radius:4px;padding:1px 3px}
   .cards{display:grid;gap:5px;width:100%}.cards:empty{display:none}
+  .omega-proposal{--bg2:#fff;--bg:#f8fafc;--tx:#0f172a;--tx2:#475569;--tx3:#64748b;--inb:#e2e8f0;--edge:#bdbbf7;--tint:#ecebfd;--soft:#f0effd;--tone:#4f46e5;--fill:#4f46e5;--ink:#fff;--face:var(--bg2);width:100%;max-width:100%;min-width:0;margin:6px 0;padding:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;background:var(--face);color:var(--tx);border:1px solid var(--edge);border-radius:17px;font-size:15px;line-height:1.35;overflow-wrap:anywhere;white-space:normal;text-align:left;container-type:inline-size}
+  .omega-proposal.signal{--edge:#a5cec9;--tint:#e4f2ef;--soft:#e9f5f3;--tone:#08766d;--fill:#08766d;--ink:#fff}
+  .omega-proposal .op-head,.omega-proposal .op-time,.omega-proposal .op-row,.omega-proposal button{display:flex;align-items:center;gap:8px;min-width:0}
+  .omega-proposal .op-head{font-size:14px;font-weight:650;color:var(--tone);flex-wrap:wrap}
+  .omega-proposal .op-head,.omega-proposal button,.omega-proposal .op-time{gap:0}
+  .op-icon{display:flex;margin-right:8px}.omega-proposal.done button .op-icon{margin:0 0 0 8px}
+  .omega-proposal svg{height:18px;width:18px;flex:none}
+  .omega-proposal .op-tag{margin-left:auto;background:var(--tint);border-radius:8px;padding:3px 8px;font-size:13px}
+  .omega-proposal .op-title{font-size:18px;font-weight:650;line-height:1.25}
+  .omega-proposal .op-desc{white-space:pre-wrap;color:var(--tx2)}
+  .omega-proposal .op-time{background:var(--soft);padding:10px 12px;border-radius:12px;gap:0;flex-wrap:wrap}
+  .omega-proposal .op-time b{margin-right:12px;font-size:29px;font-weight:700;letter-spacing:-.7px;font-variant-numeric:tabular-nums;color:var(--tone)}
+  .omega-proposal .op-time small{display:block;color:var(--tx2);font-size:13px}
+  .omega-proposal .op-list{display:grid;gap:7px;border-top:1px solid var(--inb);padding-top:10px}
+  .omega-proposal .op-row{align-items:flex-start;justify-content:space-between;gap:12px}
+  .omega-proposal .op-row span{color:var(--tx3);font-size:14px;flex:none}
+  .omega-proposal .op-row b{font-weight:550;text-align:right}
+  .omega-proposal .op-detail{color:var(--tx2);font-size:14px;padding:9px 11px;background:var(--soft);border-radius:10px}
+  .omega-proposal .op-detail b{display:block;margin-bottom:3px;color:var(--tx);font-weight:600}
+  .omega-proposal .op-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:2px}
+  .omega-proposal button{justify-content:center;cursor:pointer;min-height:44px;padding:7px 8px;border:1px solid var(--inb);border-radius:11px;background:var(--bg);color:var(--tx);font-size:14px;font-weight:550;line-height:1.25;white-space:normal;overflow-wrap:anywhere;touch-action:manipulation}
+  .omega-proposal button.op-main{grid-column:1/-1;background:var(--fill);color:var(--ink);border-color:transparent;font-size:16px;font-weight:650}
+  .omega-proposal button:active{filter:brightness(.91)}
+  .omega-proposal button:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
+  .omega-proposal .op-state{font-size:14px;color:var(--tx2);grid-column:1/-1}
+  .omega-proposal.done{gap:5px;padding:11px 13px}
+  .omega-proposal.done button{border:0;background:transparent;padding:0;justify-content:space-between;text-align:left;font-size:15px}
+  @container (max-width:240px){.omega-proposal .op-row{display:grid;gap:2px}.omega-proposal .op-row b{text-align:left}.omega-proposal .op-buttons button:not(.op-main) svg{display:none}}
+  .omega-proposal button{transition:filter .3s cubic-bezier(.2,.8,.2,1)}
+  .omega-proposal button:hover:not(:disabled){filter:brightness(.95)}
+  .omega-proposal button:active:not(:disabled){filter:brightness(.91)}
+  .omega-proposal button:disabled{opacity:.55;cursor:default}
+  .omega-proposal .op-state:empty{display:none}
+  .omega-proposal .op-row b{min-width:0}
   .choice{display:flex;align-items:flex-start;gap:10px;width:100%;padding:10px 11px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;min-height:50px}
   .choice-sign{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;background:#eef2ff;color:#4f46e5}
   .choice-sign svg{width:19px;height:19px}.choice-text{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.45}
@@ -376,31 +410,90 @@ const SQNS_ASSISTANT_UI = (() => {
       }
     }
   }
+  // AC6.1 · personal/site/sched.js voiceTaskLinks. Only fixed SVG uses HTML.
   function taskCards(turn,value){
+    const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+    const WDL = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+    const icons={
+      signal:'<path d="M3 14h14l-2-3V8a5 5 0 0 0-10 0v3l-2 3ZM8 17q2 2 4 0M10 2v1"/>',
+      task:'<rect x="3" y="3" width="14" height="14" rx="4"/><path d="m6.5 10 2.5 2.5 4.5-5"/>',
+      yes:'<path d="m3.5 10 4 4 9-9"/>',
+      edit:'<path d="m4 12 9-9q1-1 2 0l2 2q1 1 0 2l-9 9-5 1Z M11 5l4 4"/>',
+      no:'<path d="m5 5 10 10M15 5 5 15"/>',open:'<path d="m7 4 6 6-6 6"/>'
+    };
+    const date=value=>{
+      if(!value)return '';
+      const [ymd,at]=value.split(' '),[year,month,d]=ymd.split('-');
+      return +d+' '+MONTHS[+month-1]+' '+year+(at?' · '+at:'');
+    };
+
+    const icon=key=>{
+      const node=make('span','op-icon');
+      node.innerHTML=lineIcon(icons[key]);
+      return node;
+    };
     for(const card of value.task_cards||[]){
-      const box=make('div','choice-text'),note=make('span','card-title');
-      const controls=make('div','cards');
+      const signal=card.mode==='reminder', f=card.facts||{}, c=card.calculation;
+      const box=make('section','omega-proposal '+(signal?'signal':'task'));
+      const head=make('div','op-head'),note=make('div','op-state');
+      note.setAttribute('role','status');
+      head.append(icon(signal?'signal':'task'),card.kind||(signal?'Напоминание':'Задача'));
+      const tag=[card.important?'Важно':'',signal?'':card.category].filter(Boolean).join(' · ');
+      if(tag)head.append(make('span','op-tag',tag));
+      box.append(head);
+      const controls=make('div','op-buttons');
       const open=id=>{
-        const row=make('button','choice',card.label);
+        box.classList.toggle('done',true);
+        const title=card.title||card.label?.replace(/ · (\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?)$/,(_,due)=>' · '+date(due));
+        const label=[card.status,title,card.patient,date(card.due)].filter(Boolean).join(' · ');
+        const row=make('button','',label||card.label);
+        row.append(icon('open'));
         row.type='button';
         row.addEventListener('click',e=>{
           if(!e.isTrusted||!guarded(turn)||active)return;
           if(!SQNS_TASKS_UI.fromChat(id))note.textContent='Не удалось открыть задачу. Проверьте панель задач.';
         });
-        controls.replaceChildren(row);
+        note.textContent='';
+        box.textContent='';box.append(head,row,note);
       };
       if(card.id)open(card.id);
       else if(card.token){
-        box.append(make('strong','',card.label));
-        const calc=card.calculation;
-        for(const text of [[card.category,card.important?'Важно':'','Исполнитель — '+card.assignee,
-          card.manual?'Без связи с картой':''].filter(Boolean).join(' · '),card.description,
-          ...Object.values(card.facts||{}),card.services,calc&&[calc.base,calc.raw,calc.reason].filter(Boolean).join(' · ')]){
-          if(text)box.append(make('span','',text));
+        const [ymd,clock]=(card.due||'').split(' ');
+        if(signal&&clock){
+          const time=make('div','op-time'),day=make('div','',date(ymd));
+          day.append(make('small','',WDL[new Date(ymd+'T00:00:00Z').getUTCDay()]+' · МСК'));
+          time.append(make('b','',clock),day);box.append(time);
         }
+        box.append(make('div','op-title',card.title||card.label));
+        if(card.description)box.append(make('div','op-desc',card.description));
+        const list=make('div','op-list');
+        function row(key,text){
+          if(!text)return;
+          const line=make('div','op-row');
+          line.append(make('span','',key),make('b','',text));list.append(line);
+        }
+        if(card.patient)row('Пациент',card.patient+(card.manual?' · без карты':''));
+        if(!signal)row('Исполнитель',card.assignee);
+        row('Процедура',f.procedure);row('Цель',f.purpose);row('Область',f.area);
+        row('Исследование',date(f.study_date));
+        if(!signal)row('Срок',date(card.due)||'Без срока');
+        if(list.childElementCount)box.append(list);
+        if(c||f.operation_date){
+          const origin=card.services?'Визит':f.operation_date?'Операция':'От сегодня';
+          const period=c?c.n+' '+({days:'дн.',weeks:'нед.',months:'мес.',years:'г.'}[c.unit]||c.unit):'';
+          const detail=make('div','op-detail');
+          detail.append(make('b','',[origin,date(f.operation_date||c?.base)].filter(Boolean).join(' · ')),
+            [card.services,period].filter(Boolean).join(' · '));
+          if(c&&c.raw!==c.due)detail.append(make('div','','Перенос с '+date(c.raw)+' · '+c.reason));
+          box.append(detail);
+        }
+        box.append(controls);note.textContent=card.status||'';
         if(!card.status){
-          for(const accept of [true,false]){
-            const button=make('button','choice',accept?'Создать':'Отменить');
+          const action=signal?'Создать напоминание':card.delegated?'Поручить':'Создать задачу';
+          for(const [mode,label] of [['yes',action],['edit','Изменить'],['no','Отменить']]){
+            const accept=mode==='yes';
+            const button=make('button',accept?'op-main':'');
+            button.append(icon(mode),label);
             button.type='button';
             button.addEventListener('click',async e=>{
               if(!e.isTrusted||!guarded(turn)||active||button.disabled||confirmMode)return;
@@ -409,17 +502,17 @@ const SQNS_ASSISTANT_UI = (() => {
               try{
                 const r=await chat.decide(card,value.revision,accept,turn.context);
                 if(!guarded(turn))return;
-                if(r.status==='saved'&&r.id){open(r.id);note.textContent=card.delegated?'Поручено':'Создано';}
-                else if(r.status==='cancelled'){controls.replaceChildren();note.textContent='Отменено';}
+                if(r.status==='saved'&&r.id){card.status=card.delegated?'Поручено':'Создано';open(r.id);}
+                else if(r.status==='cancelled'){controls.replaceChildren(note);note.textContent=mode==='edit'?'Напишите, что изменить':'Отменено';if(mode==='edit')field.focus();}
                 else throw Error('unknown');
               }catch(err){
                 if(!guarded(turn))return;
                 if(accessError(err.message)){reset(false,true);return;}
                 if(err.message==='screen_changed')note.textContent='Вернитесь в исходную карту или визит. Черновик сохранён.';
                 else if(['http_409','http_400','stale'].includes(err.message)){
-                  controls.replaceChildren();note.textContent='Проверьте список задач. Черновик устарел.';
+                  controls.replaceChildren(note);note.textContent='Проверьте список задач. Черновик устарел.';
                 }else{
-                  for(const child of controls.children)child.disabled=child!==button;
+                  for(const child of controls.children)if(child!==note)child.disabled=child!==button;
                   button.textContent='Проверить результат';
                   note.textContent='Ответ не получен. Проверьте результат перед новым поручением.';
                 }
@@ -431,8 +524,8 @@ const SQNS_ASSISTANT_UI = (() => {
           }
         }
       }else continue;
-      if(card.status)note.textContent=card.status;
-      box.append(controls,note);turn.cards.append(box);
+      if(!card.id)controls.append(note);
+      turn.cards.append(box);
     }
   }
   function makeTurn(message) {

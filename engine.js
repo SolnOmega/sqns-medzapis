@@ -627,11 +627,30 @@
   .dock .di:focus-visible{outline:2px solid #315bbb;outline-offset:-2px}
   .dock[data-layout=side] .dock-items{display:contents}
   @media(prefers-reduced-motion:reduce){.dock .di,.dock[data-layout=launcher] .dock-items{transition:none}}
-  .di[data-dk=assistant][data-omega-state=busy] .ic{animation:omega-dock-pulse 1.1s ease-in-out infinite alternate}
-  .di[data-dk=assistant][data-omega-state=unread]::after{content:"";position:absolute;left:6px;top:6px;width:9px;height:9px;border-radius:50%;background:#e4bd70;border:2px solid #fff}
-  .dock[data-layout=header] .di[data-dk=assistant][data-omega-state=unread]::after{left:auto;right:4px;top:3px}
-  @keyframes omega-dock-pulse{from{opacity:.55}to{opacity:1}}
-  @media(prefers-reduced-motion:reduce){.di[data-dk=assistant][data-omega-state=busy] .ic{animation:none;color:#b45309}}
+  /* PWA assistant well: a permanent launch slot outside the clipped launcher list. */
+  .omega-slot{width:70px;height:64px;flex:none;display:grid;place-items:center;pointer-events:none;overflow:visible}
+  .omega-slot[hidden]{display:none!important}
+  .omega-launch{width:46px;height:46px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;pointer-events:auto;
+    overflow:visible;transform:translateX(var(--omega-shift,0px));transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+  .omega-launch:focus-visible{outline:2px solid #e4bd70;outline-offset:3px}
+  .omega-well{box-sizing:border-box;position:relative;isolation:isolate;width:46px;height:46px;display:grid;place-items:center;border:1px solid #e4bd70;border-radius:50%;
+    background:radial-gradient(circle at 30% 23%,#dab16e,#8c6141 58%,#503b58);color:#fff3dc;box-shadow:0 0 13px #d4a25740}
+  .omega-well svg{width:26px;height:26px}
+  .omega-launch:is([data-omega-dialog=true],[data-omega-state=busy]) .omega-well::before{
+    content:'';position:absolute;inset:-5px;border:2px solid #e4bd70;border-radius:50%;box-shadow:0 0 11px #ffd68f9e;animation:omega-dock-pulse 1.7s ease-in-out infinite alternate;pointer-events:none}
+  .omega-launch:is([data-omega-dialog=true],[data-omega-state=busy]) .omega-well::after{
+    content:'';position:absolute;inset:-6px;border:3px solid transparent;border-top-color:#fff1ce;border-right-color:#e4bd7055;border-radius:50%;animation:omega-dock-orbit 3.2s linear infinite;pointer-events:none}
+  .omega-launch[data-omega-state=busy] .omega-well::after{animation-duration:1s}
+  @keyframes omega-dock-pulse{from{opacity:.72;scale:1}to{opacity:1;scale:1.13}}
+  @keyframes omega-dock-orbit{to{transform:rotate(360deg)}}
+  .omega-indicator{position:absolute;right:-7px;top:-7px;width:11px;height:11px;border:2px solid #142331;border-radius:50%;background:#ffe5a0;box-shadow:0 0 6px #ffd68f;display:none;pointer-events:none}
+  .omega-launch:is([data-omega-unread=true],[data-omega-state=unread]) .omega-indicator{display:block}
+  .dock[data-layout=header].has-omega{flex-direction:row;align-items:flex-start}
+  .dock[data-layout=header].has-omega .dock-items{min-width:0;width:auto;flex:1 1 auto}
+  .dock[data-layout=header] .omega-slot{margin-top:-11px;margin-bottom:-11px}
+  @media(max-width:1500px){.dock[data-layout=header] .omega-slot{margin-top:-13px;margin-bottom:-13px}}
+  .dock[data-layout=launcher].has-omega.expanded .dock-items{max-height:calc(100dvh - 128px)}
+  @media(prefers-reduced-motion:reduce){.omega-launch{transition:none}.omega-launch .omega-well::before,.omega-launch .omega-well::after{animation:none!important}}
   .di .nd{position:absolute;left:6px;top:6px;width:9px;height:9px;border-radius:50%;background:#ef4444;border:2px solid #fff}
   .alrpin{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483000;display:none;gap:6px}
   .alrpin.show{display:flex}
@@ -806,7 +825,7 @@
     root = host.attachShadow({ mode: 'open' });
     globalThis.SQNSMZ_GENERAL?.track(root);
     root.innerHTML = '<style>' + CSS + ((globalThis.SQNSMZ_SVCVIEW || {}).css || '') + ((globalThis.SQNSMZ_PLANVIEW || {}).css || '') + ((globalThis.SQNSMZ_PRINT || {}).css || '') + ((globalThis.SQNSMZ_RECS || {}).css || '') + ((globalThis.SQNSMZ_FORMULA || {}).css || '') + ((globalThis.SQNSMZ_PREP || {}).css || '') + ((globalThis.SQNSMZ_PLANEXEC || {}).css || '') + (DOCS() ? DOCS().css : '') + (PATV() ? PATV().css : '') + (globalThis.SQNSMZ_GENERAL?.css || '') + (globalThis.SQNSMZ_PREFS?.css || '') + '</style>' +
-      '<div class="strip" id="strip"></div><div class="alrpin" id="alrpin"></div><div class="dock" id="dock" data-layout="side"><button class="di dock-launch" type="button" aria-expanded="false" aria-controls="dock-items"><span class="ic" aria-hidden="true">☰</span><span>Помощник</span></button><div class="dock-items" id="dock-items"></div></div><div class="dpop" id="dpop"></div>' +
+      '<div class="strip" id="strip"></div><div class="alrpin" id="alrpin"></div><div class="dock" id="dock" data-layout="side"><div class="omega-slot" id="omega-slot" hidden><button class="omega-launch" type="button" data-dk="assistant" aria-label="Омега" title="Омега" aria-expanded="false"><span class="omega-well"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9v2m3-4v6m4-10v14m4-10v6m3-4v2"/></svg><i class="omega-indicator" aria-hidden="true"></i></span></button></div><button class="di dock-launch" type="button" aria-expanded="false" aria-controls="dock-items"><span class="ic" aria-hidden="true">☰</span><span>Помощник</span></button><div class="dock-items" id="dock-items"></div></div><div class="dpop" id="dpop"></div>' +
       '<div class="wrap" id="wrap"><div class="shade" id="shade"></div><div class="panel" id="panel"></div></div>' +
       '<div class="toast" id="toast"></div><div class="lock" id="lock"></div>';
     wrap = root.getElementById('wrap');
@@ -905,8 +924,10 @@
         : '<button class="di doc pat none" data-dk="pat" title="Пациенты — поиск, открыть карточку (Alt+P)"><span class="av">?</span><span>Пациент не выбран</span><span class="cv">▾</span></button>'; }
     const layout = DOCS() && DOCS().dockLayout ? DOCS().dockLayout(cur && cur.doc && cur.doc.dockLayout) : 'side';
     if (layout !== dockLayout) { dockLayout = layout; expandDock(false); }
-    const assistant = location.origin === 'https://app2.sqns.ru' && /^\/admin(?:\/|$)/.test(location.pathname) ? it('assistant', 'Ω', 'Омега') : '';
-    const h = cur && cur.mode === 'login' ? doc : assistant + doc + pat + (globalThis.SQNSMZ_RECEPTION ? it('reception', '🕘', 'Приём') : '') + (SCHV() ? it('sched', '📅', 'Запись') : '') + (globalThis.SQNSMZ_TICKET ? it('ticket', '🎫', 'Талон') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
+    const assistant = location.origin === 'https://app2.sqns.ru' && /^\/admin(?:\/|$)/.test(location.pathname) && cur?.mode !== 'login';
+    root.getElementById('omega-slot').hidden = !assistant;
+    D.classList.toggle('has-omega', assistant);
+    const h = cur && cur.mode === 'login' ? doc : doc + pat + (globalThis.SQNSMZ_RECEPTION ? it('reception', '🕘', 'Приём') : '') + (SCHV() ? it('sched', '📅', 'Запись') : '') + (globalThis.SQNSMZ_TICKET ? it('ticket', '🎫', 'Талон') : '') + (PRIMV() && ok('prim') ? it('prim', '🩺', 'Первичный приём') + it('fview', '🦷', 'Зубная формула') : '') + (SVCV() ? it('svc', '🧾', 'Визит') : '') + it('diary', '📝', 'Медзапись', st.diary) + (ok('plan') ? it('plan', '📋', 'План') : '') + (ok('print') && PRINTV() ? it('print', '🖨️', 'Печать') : '') + (PHV() ? it('photo', '📷', 'Фото') : '') + (PREPV() && ok('prep') ? it('prep', '🗂️', 'Подготовка', false, '', prepN) : '');
     if (h !== DOCK_HTML) {
       const items = root.getElementById('dock-items');
       items.innerHTML = h;

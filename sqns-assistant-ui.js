@@ -173,13 +173,32 @@ const SQNS_ASSISTANT_UI = (() => {
     const a=OMEGA_LINK.actor(), c=OMEGA_LINK.config();
     return a && c ? JSON.stringify([a,c.instance,localStorage.getItem('sqnsmz.doctorTick')]) : '';
   };
-  const dock = () => document.getElementById('sqns-medzapis')?.shadowRoot?.querySelector('#dock-items [data-dk=assistant]');
+  // Stable launch slot in the main script; previous loader remains compatible during update.
+  const dock = () => document.getElementById('sqns-medzapis')?.shadowRoot?.querySelector('#omega-slot [data-dk=assistant], #dock-items [data-dk=assistant]');
   function dockState() {
     const node=dock();
     if (!node) return;
-    const value=active?'busy':unread?'unread':'';
+    const busy=!!active && active.phase!=='uncertain', dialogue=!!(chat || last);
+    const value=busy?'busy':unread?'unread':'';
     if(node.dataset.omegaState!==value) node.dataset.omegaState=value;
-    node.setAttribute('aria-expanded',String(opened));
+    if(node.dataset.omegaDialog!==String(dialogue)) node.dataset.omegaDialog=String(dialogue);
+    if(node.dataset.omegaUnread!==String(unread)) node.dataset.omegaUnread=String(unread);
+    const label=opened?'Свернуть диалог':unread?'Омега: новый ответ':dialogue?'Вернуться к диалогу':'Омега';
+    if(node.getAttribute('aria-label')!==label){node.setAttribute('aria-label',label);node.title=label;}
+    if(node.getAttribute('aria-expanded')!==String(opened))node.setAttribute('aria-expanded',String(opened));
+    // Keep the external button visible next to the open panel, without touching its content
+    // or reflowing the other dock items. On a narrow viewport keep the normal position.
+    const slot=node.parentElement;
+    if(slot?.id==='omega-slot'){
+      let shift=0;
+      if(opened && panel && !slot.hidden){
+        const rect=slot.getBoundingClientRect(), left=innerWidth-12-panel.offsetWidth;
+        const candidate=Math.min(0,left-4-rect.right);
+        if(rect.left+candidate>=0)shift=candidate;
+      }
+      const px=shift+'px';
+      if(node.style.getPropertyValue('--omega-shift')!==px)node.style.setProperty('--omega-shift',px);
+    }
   }
   function scrollState() {
     if (opened && thread.clientHeight) stick=thread.scrollHeight-thread.scrollTop-thread.clientHeight<32;
@@ -407,7 +426,7 @@ const SQNS_ASSISTANT_UI = (() => {
     scrollState();flush(last);opened=false;confirmMode='';confirmation.hidden=true;
     panel.classList.remove('open');panel.inert=true;sync();
     const d=dock(),launcher=d?.getRootNode().querySelector('.dock[data-layout=launcher]:not(.expanded) .dock-launch');
-    (launcher||d)?.focus({preventScroll:true});
+    (d?.classList.contains('omega-launch')?d:launcher||d)?.focus({preventScroll:true});
   }
   function reset(showPanel,invalid=false) {
     epoch++;const old=chat;chat=null;scope=identity();requiresReset=false;

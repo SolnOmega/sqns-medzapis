@@ -6,7 +6,12 @@ const SQNS_ASSISTANT = (() => {
   const need = (condition, code='protocol') => { if (!condition) throw Error(code); };
   const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
 
+  const bridge=data=>unsafeWindow.SQNSMZ_WORKSPACE.bridge(JSON.stringify(data));
+  function capture(){
+    try{return JSON.parse(bridge({op:'read'}));}catch{return null;}
+  }
   async function start() {
+    const workspace=!!capture();
     const link = OMEGA_LINK, instance = link.config()?.instance, actor = await link.verify();
     const tab = id(), url = link.base+'/api/server/v1/assistant/agent';
     let ending=false, closed = false, pending = null, last = null, revision = 0;
@@ -14,13 +19,14 @@ const SQNS_ASSISTANT = (() => {
       if (!actor || !instance || !link.valid(actor,instance)) closed = true;
       need(!closed,'changed_actor');
     }
-    async function send(command, stream) {
+    async function send(command, stream, verified=false) {
       check();
-      if (command.op !== 'start') {
+      if (!verified && command.op !== 'start') {
         need(await link.verify(),'no_access');
         check();
       }
       const headers = {'Content-Type':'application/json','X-Omega-Bridge':'2','X-Omega-Answer':'1'};
+      if(workspace)headers['X-Omega-Screen']='1';
       if (stream) Object.assign(headers,{Accept:'application/x-ndjson','X-Omega-Preview':'1','X-Omega-Text':'1'});
       const data = JSON.stringify({origin:location.origin,actor,instance,tab,command});
       need(new TextEncoder().encode(data).length <= 65536,'too_large');
@@ -80,6 +86,7 @@ const SQNS_ASSISTANT = (() => {
                   reader.releaseLock();
                   return;
                 }
+                if (event.kind==='navigate' && workspace)await navigate(stream.turn,event);
                 if (event.kind==='answer_delta') {
                   need(event.part===part++ && typeof event.text==='string');
                   stream.delta(event.text,batch);
@@ -103,6 +110,42 @@ const SQNS_ASSISTANT = (() => {
           onerror:()=>fail(),onabort:()=>fail(),ontimeout:()=>fail('timeout')});
       });
     }
+    async function navigate(turn,event) {
+      const key={...turn.key,token:event.token}, target=event.target;
+      let sent=false;
+      const live=()=>{
+        check();
+        need(!ending && pending===turn && !turn.stopping,'changed');
+        need(!document.hidden,'hidden');
+      };
+      try{
+        live();
+        need(event.action==='patient'||event.action==='visit' && target.visit && target.date,'target');
+        const old=turn.old, args={old,target:event.action==='visit'?
+          {id:target.id,visit:target.visit,date:target.date}:{id:target.id}};
+        need(old && old.employee===[actor.employee,actor.user,actor.org].join('/'),'changed');
+        need(bridge({op:'prepare',...args})==='ready','changed');
+        live();
+        const started=Date.now();
+        const ready=await send({...key,op:'screen_ready'});
+        live();
+        const ms=ready.remaining_ms-(Date.now()-started)-1500;
+        need(ready.ok && ms>0,'timeout');
+        await bridge({op:'run',...args,ms});
+        live();
+        need(await link.verify(),'no_access');
+        live();
+        const now=capture();
+        need(now?.card && now.patient===target.id && now.section!=='loading' &&
+          (event.action!=='visit'||now.visit===target.visit && now.date===target.date),'changed');
+        turn.old=now;
+        sent=true;
+        need((await send({...key,op:'screen_ack',confirmed:true,target},null,true)).ok);
+      }catch(e){
+        turn.problem=e.message;
+        if(!sent && !closed)await send({...key,op:'screen_ack',confirmed:false,target}).catch(()=>{});
+      }
+    }
     const init=await send({op:'start'});
     const task=init.task;
     need(typeof task==='string' && task && init.revision===0 && init.answer_protocol==='1');
@@ -114,7 +157,7 @@ const SQNS_ASSISTANT = (() => {
         revision=value.revision;
         pending=null;
         last=turn;
-        turn.result=value;
+        turn.result=turn.problem?{...value,screenProblem:turn.problem}:value;
       }
       return turn.result;
     }
@@ -134,13 +177,18 @@ const SQNS_ASSISTANT = (() => {
       }
       throw Error('pending');
     }
-    async function text(message,onText=()=>{},onEnd=()=>{}) {
+    async function text(message,onText=()=>{},onEnd=()=>{},selection=null,old=capture()) {
       check();
       need(!pending && !ending,'busy');
       need(typeof message==='string' && message.trim(),'empty');
-      const turn=pending={key:{task,revision,request:id()}};
+      const fields=selection?{selection,followup:true}:{text:message};
+      if(workspace){
+        const {section,patient,visit}=old||{section:'loading',patient:'',visit:''};
+        fields.view={section,patient,visit};
+      }
+      const turn=pending={old,key:{task,revision,request:id()}};
       try {
-        const value=await send({...turn.key,text:message},{
+        const value=await send({...turn.key,...fields},{turn,
           delta:(s,b)=>{ if (!ending && pending===turn && !turn.stopping) onText(s,b); },
           end:onEnd
         });
@@ -172,5 +220,5 @@ const SQNS_ASSISTANT = (() => {
         finally { closed=true; }
       }};
   }
-  return {start};
+  return {start,capture};
 })();

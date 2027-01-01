@@ -160,18 +160,28 @@
       else if (b.f !== s.form) { b.f = s.form; b.t = now; b.j = snap(s.form); }
       else if (now - b.t < 4000) b.j = snap(s.form); });   // после 4 с — ничего не считаем (лёгкий опрос)
   }
+  // Preserve evidence of typing while SQNS is still populating formCopy.
+  const typed = new WeakSet();
+  if (typeof document !== 'undefined') document.addEventListener?.('input',e=>{
+    if(!e.isTrusted)return;
+    for(let sc=scopeOf(e.target);sc;sc=sc.$parent)if(sc.form && sc.formCopy)typed.add(sc.form);
+  },true);
+  function earlyDirty(){
+    return formScopes().some(s=>typed.has(s.form) && !ng().equals(s.form,s.formCopy));
+  }
   function dirty() {
     try {
       return formScopes().some((s) => { const b = BASE.get(s); return b && b.f === s.form && now6(b) && !ng().equals(s.form, s.formCopy) && snap(s.form) !== b.j; });
     } catch (e) { return false; }
   }
   const now6 = (b) => Date.now() - b.t >= 4000;
-  async function closeCard() {
+  async function closeCard(guard) {
     const s = cardScope(); if (!s) return true;
     let c = s; while (c && !(own(c, 'close') && typeof c.close === 'function')) c = c.$parent;
     if (!c) return false;
-    run(c, () => c.close());
-    for (let i = 0; i < 30; i++) { await sleep(100); if (cardScope() !== s) return true; }
+    let halted=false;
+    run(c, () => {try{guard?.('close');}catch{halted=true;return;} c.close();});
+    for (let i = 0; i < 30; i++) { await sleep(100); if(halted)return false; if (cardScope() !== s) return true; }
     return false;
   }
   async function leaveCard(what) {
@@ -193,13 +203,15 @@
       if (!R.$$phase) R.$apply();
     } catch (e) { console.warn('[Медзапись] адрес списка пациентов', e); }
   }
-  async function openCard(id, API) {
+  async function openCard(id, API, guard) {
     const cur = current();
     if (cur && cur.src === 'card' && cur.id === String(id)) return true;
-    if (!(await leaveCard('Открыть другого пациента?'))) return false;
+    if (guard ? !(await closeCard(guard)) : !(await leaveCard('Открыть другого пациента?'))) return false;
+    guard?.('open');
     const s = topScope('editModel'); if (!s) { API.toast('Не удалось открыть карточку: SQNS не готов (обновите страницу)', 'bad'); return false; }
-    run(s, () => s.editModel('ClientInfo', +id));
-    for (let i = 0; i < 120; i++) { await sleep(100); const c = current(); if (c && c.src === 'card' && c.id === String(id)) { toList(); return true; } }
+    let halted=false;
+    run(s, () => {try{guard?.('open');}catch{halted=true;return;} s.editModel('ClientInfo', +id);});
+    for (let i = 0; i < 120; i++) { await sleep(100); if(halted)return false; guard?.('wait'); const c = current(); if (c && c.src === 'card' && c.id === String(id)) { toList(); return true; } }
     API.toast('Карточка не открылась за 12 с', 'warn'); return false;
   }
   const cap = (w) => w.split('-').map((x) => (x ? x[0].toUpperCase() + x.slice(1).toLowerCase() : x)).join('-');
@@ -404,5 +416,5 @@
     if (/^[\d\s()+-]+$/.test(q)) { const d = telDigits(q); return d.length < 3 ? [] : (await query({ telephoneWidthAdditional: d }, signal)).list; }
     return q.length < 2 ? [] : (await query({ nameLike: q }, signal)).list;
   }
-  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, find, surnamePage: name => query({nameLike:name}), dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, addNew, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
+  globalThis.SQNSMZ_PATIENTS = { css: CSS, current, ident, hasContext, find, earlyDirty, surnamePage: name => query({nameLike:name}), dirty: () => { track(); return dirty(); }, render, bind, enter, openCard, addNew, _test: { PS, lean, listUrls, dirty: () => dirty(), n: () => formScopes().length, base: () => formScopes().map((s) => { const b = BASE.get(s); return b ? [Date.now() - b.t, b.f === s.form] : null; }) } };
 })();

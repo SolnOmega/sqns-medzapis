@@ -133,6 +133,10 @@ const SQNS_ASSISTANT_UI = (() => {
   .choice{display:flex;align-items:flex-start;gap:10px;width:100%;padding:10px 11px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;min-height:50px}
   .choice-sign{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;background:#eef2ff;color:#4f46e5}
   .choice-sign svg{width:19px;height:19px}.choice-text{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.45}
+  .patient-choice{cursor:pointer;text-align:left;color:inherit;transition:background .3s cubic-bezier(.2,.8,.2,1)}
+  .patient-choice:hover,.patient-choice[aria-pressed=true]{background:#eff6ff;border-color:#93c5fd}
+  .patient-choice:disabled{opacity:.55;cursor:default}
+  .patient-choice .choice-text span{font-size:12px;color:#64748b}
   .choice-text span{display:block}.card-title{font-size:12px;font-weight:600;color:#64748b}
   .plain{background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:7px 10px;color:#334155;font-size:12px;font-weight:600}
   .plain:hover{background:#eef2ff}.copy{justify-self:end;display:flex;align-items:center;gap:6px}.copy svg{width:16px;height:16px}
@@ -282,8 +286,25 @@ const SQNS_ASSISTANT_UI = (() => {
     scrollChange(()=>{turn.notice.textContent=text;turn.notice.hidden=!text;});
   }
   function showCards(turn,cards) {
-    // AC1 permits draft only. Future interactive cards need their own executor.
+
     for(const card of Array.isArray(cards)?cards:[]) {
+      if(card?.source==='find_patients' && card.selectable && Array.isArray(card.rows)){
+        turn.cards.append(make('span','card-title',card.title||'Пациенты'));
+        for(const item of card.rows){
+          const row=make('button','choice patient-choice'), body=make('span','choice-text');
+          row.type='button';
+          const sign=make('span','choice-sign',String(item.index+1));
+          body.append(make('strong','',item.title));
+          body.append(make('span','',item.fields.map(f=>f.label+' '+f.value).join(' · ')));
+          row.dataset.ref=card.ref;row.dataset.index=String(item.index);
+          row.addEventListener('click',e=>{
+            if(!e.isTrusted || !guarded(turn) || active || row.disabled)return;
+            void sendMessage({ref:card.ref,index:item.index,id:item.id},item.title);
+          });
+          row.append(sign,body);turn.cards.append(row);
+        }
+        continue;
+      }
       if(card?.kind!=='draft' || card.selectable) continue;
       const title=make('span','card-title',String(card.title||'Черновик'));
       const row=make('div','choice'),sign=make('span','choice-sign'),body=make('span','choice-text');
@@ -329,6 +350,21 @@ const SQNS_ASSISTANT_UI = (() => {
     } else {
       receive(turn,answer.slice(turn.source.length));turn.ended=true;receive(turn,'');
       scrollChange(()=>showCards(turn,value?.cards));
+      for(const row of thread.querySelectorAll?.('.patient-choice')||[]){
+        const state=value.card_states?.[row.dataset.ref];
+        if(state){
+          row.disabled=!!state.changed;
+          row.setAttribute('aria-pressed',String(state.selected?.index===Number(row.dataset.index)));
+        }
+      }
+      if(value.navigation?.confirmed===false){
+        const reasons={declined:'Переход отменён.',hidden:'Переход отменён при смене вкладки.',
+          edited:'Появились новые изменения. Переход остановлен.',changed:'Рабочий экран изменился. Переход не подтверждён.',
+          busy:'SQNS занят. Дождитесь окончания операции.',missing:'Визит не найден в истории SQNS.'};
+        turnNotice(turn,reasons[value.screenProblem]||'Открытие не подтверждено. Проверьте экран SQNS.');
+      } else if(value.selection?.ok===false)turnNotice(turn,'Выбор устарел. Повторите поиск.');
+      else if(value.navigation?.confirmed && !answer)turnNotice(turn,'Переход выполнен.');
+      else if(value.selection?.ok && !answer)turnNotice(turn,'Пациент выбран.');
       if(value?.cancelled || value?.incomplete || value?.transport_error) {
         flush(turn);
         turnNotice(turn,value.cancelled?'Запрос остановлен':value.transport_error==='decision_in_answer'?
@@ -336,7 +372,10 @@ const SQNS_ASSISTANT_UI = (() => {
       } else if(turn.cancelling) flush(turn);
       else offerReveal(turn);
     }
-    active=null;if(!opened)unread=true;sync();
+    active=null;
+    if(value?.navigation?.confirmed && value.navigation.minimized && !value.cancelled)hide();
+    else if(!opened)unread=true;
+    sync();
   }
   function accessError(code) {return ['changed_actor','closed','no_access','http_401','http_403','end_401','end_403'].includes(code);}
   function failed(turn,error) {
@@ -375,13 +414,14 @@ const SQNS_ASSISTANT_UI = (() => {
       else {turn.cancelling=false;turn.phase='text';turnNotice(turn,'Отмена не подтверждена. Можно повторить остановку.');sync();}
     }
   }
-  async function sendMessage() {
-    if(active || requiresReset || confirmMode || !field.value.trim())return;
+  async function sendMessage(selection=null,title="") {
+    if(active || requiresReset || confirmMode || (!selection && !field.value.trim()))return;
     if(!identity()){setStatus('Омега доступна после входа в SQNS и подключения к локальному серверу.');return;}
     if(scope!==identity()){reset(true,true);scope=identity();}
-    const message=field.value.trim();if(!message)return;
+    const message=selection?title:field.value.trim();if(!message)return;
+    const context=SQNS_ASSISTANT.capture?.();
     void readSpeed();
-    flush(last);setStatus();field.value='';layoutInput();
+    flush(last);setStatus();if(!selection)field.value='';layoutInput();
     const turn=active=last=makeTurn(message);sync();
     try{
       if(!chat) {
@@ -392,7 +432,7 @@ const SQNS_ASSISTANT_UI = (() => {
       turn.phase='text';sync();
       const result=await chat.text(message,text=>{
         if(active===turn && !turn.cancelling && guarded(turn)) receive(turn,text);
-      });
+      },undefined,selection,context);
       complete(turn,result);
     }catch(e){
       if(!guarded(turn) || active!==turn)return;

@@ -1390,7 +1390,7 @@
     VBUSY = true; render();
     try {
       const a = document.querySelector('a[href="#caseHistory"]'); if (a && a.parentElement && !a.parentElement.classList.contains('ui-state-active')) { a.click(); await sleep(400); }
-      PAGE_QUIET = Date.now(); apply(ch, () => ch.clickSelectVisit(v));
+      selectHistoryVisit(ch,v);
       const ok = await waitSel(ch, (x) => x === v || (v.id && x && x.id === v.id), 30000);
       if (ok) { await sleep(600); VLIST = false; PAGE_QUIET = Date.now(); }
       else toast('Визит не открылся (возможно, SQNS ждёт ответа про несохранённые изменения)', 'warn');
@@ -2150,8 +2150,7 @@
     if (editor) return editor;
     if (!cardStillOpen(c) || typeof ch.clickSelectVisit !== 'function' ||
         clinicalNavigationBlocked(c)) return null;
-    PAGE_QUIET = Date.now();
-    apply(ch,()=>ch.clickSelectVisit(visit));
+    selectHistoryVisit(ch,visit);
     for (let i=0; i<40 && cardStillOpen(c); i++) {
       const loaded = selectedClinicalVisit(c,id);
       if (loaded) return loaded;
@@ -2936,6 +2935,7 @@
     if (n.clT) PK.clT = n.clT;
     if (n.vis) { PK.vis = n.vis; PK.form = n.form; }
     if (ch) onPageChange(ch);
+    globalThis.SQNSMZ_WORKSPACE?.refresh();
     return ch;
   }
   // всё, что относилось к прошлому визиту / пациенту, — с нуля; открытая панель перечитывается
@@ -3007,6 +3007,50 @@
       renderAlertPin();
     } catch (e) { console.error('[Медзапись] ошибка запуска', e); }
   };
+  // AC4 uses the same SQNS controllers, identifiers and draft checks as the visit panel.
+  const workspaceDay=v=>dmyS(vDate(v)).split('.').reverse().join('-');
+  const workspaceSelection=ch=>visitIdentity(ch?.selectedVisit) || clinicalId(ch?.selectedVisitID);
+  function workspaceScreen(){
+    const current=PATV().current(), card=current?.src==='card'||!!current?.isNew;
+    const patient=clinicalId(current?.id)||'', ch=chScope(), k=pageKey();
+    const editor=document.querySelector('[ng-controller="VisitFormController"]');
+    const visible=!!editor?.getClientRects().length;
+    const selected=workspaceSelection(ch);
+    if(current?.isNew)return {section:'new_patient',patient:'',visit:'',card};
+    if(!patient || [k.clV,k.clT,ownerId(ch?.caseHistory),ownerId(ch?.selectedVisit)].some(x=>x && x!==patient)
+        || visible && (!k.form || ch && k.vis!=='new' && selected!==k.vis)){
+      return {section:patient || visible || clinicalTabLink('#caseHistory')?'loading':'none',patient:'',visit:'',card};
+    }
+    const visit=visible && clinicalId(k.vis) || '';
+    const section=visit?'visit':visible && k.vis==='new'?'new_visit':'patient';
+    return {section,patient,visit,card,date:visit?workspaceDay(vDate(k.form)?k.form:ch?.selectedVisit):''};
+  }
+  function selectHistoryVisit(ch,v){
+    PAGE_QUIET=Date.now();
+    apply(ch,()=>ch.clickSelectVisit(v));
+  }
+  if(globalThis.SQNSMZ_createWorkspace && PATV()){
+    globalThis.SQNSMZ_WORKSPACE=globalThis.SQNSMZ_createWorkspace({
+      patients:PATV(),screen:workspaceScreen,
+      busy:()=>diarySaving || VBUSY || !!clinicalCard?.manual || !!chScope()?.saving,
+      dirty:()=>!!(HEDIT || S && (Object.keys(S.edits||{}).length || S.blocks.some(b=>Object.keys(b.touched||{}).length))
+        || clinicalNavigationBlocked({ch:chScope()}) || PATV().earlyDirty()
+        || [...document.querySelectorAll('form.ng-dirty,[ng-form].ng-dirty')].some(form=>form.getClientRects().length)),
+      editor:e=>!!e.target.closest?.('form,[ng-form],[ng-controller="VisitFormController"],#sqns-medzapis'),
+      history(){
+        const a=clinicalTabLink('#caseHistory');
+        if(a && !a.parentElement?.classList.contains('ui-state-active'))a.click();
+      },
+      historyReady(patient){
+        const ch=chScope();
+        if(ch && !ch.$$destroyed && Array.isArray(ch.caseHistory?.visits)
+            && (ch.caseHistory.visits.length || ch.pageEnd===true)
+            && (!ownerId(ch.caseHistory) || ownerId(ch.caseHistory)===patient))return ch;
+      },
+      rows:ch=>visitsAll(ch).map(raw=>({raw,id:visitIdentity(raw),owner:ownerId(raw),date:workspaceDay(raw)})),
+      selected:workspaceSelection,more:ch=>apply(ch,()=>ch.clickLoadMore()),select:selectHistoryVisit
+    });
+  }
   start();
   setInterval(start, 2000);
 })();

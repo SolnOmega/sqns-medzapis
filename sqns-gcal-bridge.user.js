@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.6.27
+// @version      1.6.28
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -20,14 +20,14 @@
 // @grant        GM_deleteValue
 // @connect      app.omega-stom.ru
 // @connect      *
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/d33de6f857008366e8054b89cb1c2fc68077942f/sqns-link.js?v=1.6.27
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/40398a30220c3423b71cc9dc1d1578a369e6dd45/sqns-assistant.js?v=1.6.27
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/4b820baeda9edbf0ad0f9418c07d8d82a5ccc1e2/gcal-server.js?v=1.6.27
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/4b820baeda9edbf0ad0f9418c07d8d82a5ccc1e2/omega-logo.js?v=1.6.27
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/8c4f7b2ad1142d2d133342190be8662075e1377b/sqns-assistant-ui.js?v=1.6.27
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/d33de6f857008366e8054b89cb1c2fc68077942f/sqns-tasks-ui.js?v=1.6.27
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/d33de6f857008366e8054b89cb1c2fc68077942f/sqns-link.js?v=1.6.28
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/40398a30220c3423b71cc9dc1d1578a369e6dd45/sqns-assistant.js?v=1.6.28
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/4b820baeda9edbf0ad0f9418c07d8d82a5ccc1e2/gcal-server.js?v=1.6.28
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/4b820baeda9edbf0ad0f9418c07d8d82a5ccc1e2/omega-logo.js?v=1.6.28
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/8c4f7b2ad1142d2d133342190be8662075e1377b/sqns-assistant-ui.js?v=1.6.28
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/1747923841a2068772c3b0b6cd43e9483d7d35d2/sqns-tasks-ui.js?v=1.6.28
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.27
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.28
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js
@@ -36,7 +36,7 @@
 
 (function () {
   'use strict';
-  const V = '1.6.27';
+  const V = '1.6.28';
   const server = SQNS_GCAL_SERVER;
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;

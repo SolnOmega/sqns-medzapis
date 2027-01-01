@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OMEGA N7 · разовый перенос
 // @namespace    sqns-medzapis
-// @version      0.3
+// @version      0.4
 // @match        https://app2.sqns.ru/admin*
 // @noframes
 // @grant        unsafeWindow
@@ -133,7 +133,7 @@
       if (!it) return;
       if (it.type && it.type!=='service') continue;
       if (!it.name || (it.teeth!=null && !Array.isArray(it.teeth))) return;
-      const teeth=(it.teeth||[]).map(t=>String(t).replace('.',''));
+      const teeth=(it.teeth||[]).map(t=>String(t).trim().replace(/^([1-8])\.([1-8])$/,'$1$2'));
       if (teeth.some(t=>!/^([1-8])([1-8])$/.test(t))) return;
       const name=String(it.name).trim();
       const code=String(it.code || it.service?.code || (/^\S*\d\S*\s/.test(name)?name.split(/\s/)[0]:''));
@@ -208,26 +208,42 @@
     const base='/admin/clientInfo/caseHistory/clientID/'+patient;
     // Начальный путь задаётся по штатному чтению. Дальше offset по числу полученных строк.
     if(firstPath!==base&&!firstPath.startsWith(base+'/'))throw Error('history_path');
-    const rows=new Map();let previousSize=0;
+    const rows=new Map();let previousSize=0;const conflicts=new Map();
     for(let offset=0,n=0;n<200;n++){
       const result=await get(offset?base+'/offset/'+offset:firstPath);
       const part=page(result);
-      if(!part.length){check(result?.pageEnd!==false);return [...rows.values()]}
+      if(!part.length){if(result?.pageEnd===false)add('miss_pagination');break}
       for(const v of part){
         const id=String(v?.id??v?.visitID);
         if(!valid(id)||owner(v)!==String(patient))throw Error('history_owner');
         if(rows.has(id)){
-          if(JSON.stringify(rows.get(id))!==JSON.stringify(v))throw Error('history_overlap');
+          add('overlap');
+          const old=rows.get(id),c={patient};
+          const fields=x=>[visitSnapshot(c,x),journalItemsOf(c,x),x.date,x.startDate,x.employeeID];
+          if(JSON.stringify(fields(old))!==JSON.stringify(fields(v)))conflicts.set(id,[...(conflicts.get(id)||[old]),v]);
           continue;
         }
         rows.set(id,v);
       }
-      if(part.length>=15&&offset&&rows.size<=previousSize)throw Error('history_overlap');
+      if(offset&&rows.size<=previousSize){
+        if(part.length>=15&&result?.pageEnd!==true)add('miss_pagination');
+        break;
+      }
       previousSize=rows.size;
       offset+=part.length;
-      if(part.length<15&&result?.pageEnd!==false)return [...rows.values()];
+      if(result?.pageEnd===true||(part.length<15&&result?.pageEnd!==false))break;
+      if(n===199)add('miss_pagination');
     }
-    throw Error('history_limit');
+    for(const [id,versions] of conflicts){
+      let detail;
+      try{
+        const data=await get('/admin/visit/'+config.method+'/id/'+id);
+        detail=visitModels(data,patient,id).find(x=>Array.isArray(x.visitItems)&&Array.isArray(x.journals)&&versions.every(v=>(!v.visitItems?.length||x.visitItems.length)&&(!v.journals?.length||x.journals.length)));
+      }catch(e){if(e.stop)throw e}
+      if(detail){rows.set(id,detail);add('resolvedOverlap')}
+      else{rows.delete(id);add('miss_overlap')}
+    }
+    return [...rows.values()];
   }
   // Одна общая формула. Для данных из формы визита проверяем обе связи.
   function commonFormula(patient,model,visit=null){
@@ -389,7 +405,7 @@
       try{await fn()}catch(e){if(e.stop)throw e;add('miss_'+name);if(['history_owner','history_overlap','history_shape','history_limit','plan_model','plan_rows','prep_data'].includes(e.message))add(e.message)}
     }
     if(allHistory||need('visit')||need('journal'))await part('history',async()=>{
-      visits=await history(patient,path=>get(path,x=>{page(x);return x}),
+      visits=await history(patient,path=>get(path,x=>{if(path.includes('/caseHistory/'))page(x);return x}),
         '/admin/clientInfo/caseHistory/clientID/'+patient+config.suffix);
       for(const v of visits){
         add('visits');
@@ -406,7 +422,10 @@
           }catch(e){if(e.stop)throw e}
         }
         if(b){items.push(b);stats.teethLinks+=b.rows.reduce((n,r)=>n+r.teeth.length,0)}
-        else add('miss_visit');
+        else {
+          add('miss_visit');
+          add(!Array.isArray(v.visitItems)?'noVisitItems':v.visitItems.some(it=>it?.teeth!=null&&(!Array.isArray(it.teeth)||it.teeth.some(t=>!/^([1-8])\.?([1-8])$/.test(String(t).trim()))))?'invalidTeeth':'invalidService');
+        }
         }
         if(!allHistory&&!need('journal'))continue;
         try{
@@ -425,9 +444,16 @@
         const m=sq.clinicalPlanModel(json,id,patient,v=>Object.hasOwn(v,'comment')&&Object.hasOwn(v,'title'));
         if(!m||sq.clinicalPlanDeleted(m))throw Error('plan_model');
         const result=[],system=!!prep.isSys(m);
-        if(!system){
-          const rows=sq.clinicalPlanIn(json,id,patient);
-          if(!rows?.length)throw Error('plan_rows');
+        const memory=String(m.comment||'').includes('[sqnsmz-mem:v1]');
+        if(memory)add('memoryCarrier');
+        if(!system&&!memory){
+          let rows=sq.clinicalPlanIn(json,id,patient);
+          if(!rows?.length&&Array.isArray(m.treatmentPlanItems)&&!m.treatmentPlanItems.length&&m.treatmentPlanStages==null)
+            rows=sq.clinicalPlanIn({...m,treatmentPlanStages:[]},id,patient);
+          if(!rows?.length){
+            add('miss_plan');
+            add(!Array.isArray(m.treatmentPlanItems)?'noPlanItems':!Array.isArray(m.treatmentPlanStages)?'noStages':'invalidPlanRows');
+          }else
           result.push({patient,block:'plan',object:id,rows});
         }
         if(prep.MARK&&String(m.comment||'').includes(prep.MARK)){
@@ -482,11 +508,11 @@
         }
         config=JSON.parse(GM_getValue(key,'null'));
         if(!config)stop('TEST_REQUIRED');
-        const original=retry?JSON.parse(GM_getValue(key+':progress','null')):null;
+        const original=retry?JSON.parse(GM_getValue(key+':retry03','null')):null;
         if(retry&&(!original?.gaps?.length||original.stats.done!==original.ids.length))stop('NO_COMPLETED_RUN');
         const ids=retry?original.gaps.map(([i])=>original.ids[i]):JSON.parse(await file.text()).map(String);
         if(!ids.length||!ids.every(valid)||new Set(ids).size!==ids.length)stop('CATALOG');
-        const progress=key+(retry?':retry03':':progress');
+        const progress=key+(retry?':retry04':':progress');
         const prev=JSON.parse(GM_getValue(progress,'null'));
         if(prev){
           if(JSON.stringify(ids)!==JSON.stringify(prev.ids))stop('CATALOG_CHANGED');

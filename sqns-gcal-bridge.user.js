@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SQNS Медзапись — Google Календарь
 // @namespace    sqns-medzapis
-// @version      1.6.23
+// @version      1.6.24
 // @description  Google Calendar API для записи через SQNS и ручное подключение через Apps Script.
 // @match        https://app2.sqns.ru/*
 // @match        https://*.sqns.ru/*
@@ -20,13 +20,14 @@
 // @grant        GM_deleteValue
 // @connect      app.omega-stom.ru
 // @connect      *
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/2370582f912c2ab5f16757a7e801a3a9b098a3de/sqns-link.js?v=1.6.23
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/40398a30220c3423b71cc9dc1d1578a369e6dd45/sqns-assistant.js?v=1.6.23
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/4b820baeda9edbf0ad0f9418c07d8d82a5ccc1e2/gcal-server.js?v=1.6.23
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/4b820baeda9edbf0ad0f9418c07d8d82a5ccc1e2/omega-logo.js?v=1.6.23
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/40398a30220c3423b71cc9dc1d1578a369e6dd45/sqns-assistant-ui.js?v=1.6.23
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/8c4f7b2ad1142d2d133342190be8662075e1377b/sqns-link.js?v=1.6.24
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/40398a30220c3423b71cc9dc1d1578a369e6dd45/sqns-assistant.js?v=1.6.24
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/4b820baeda9edbf0ad0f9418c07d8d82a5ccc1e2/gcal-server.js?v=1.6.24
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/4b820baeda9edbf0ad0f9418c07d8d82a5ccc1e2/omega-logo.js?v=1.6.24
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/8c4f7b2ad1142d2d133342190be8662075e1377b/sqns-assistant-ui.js?v=1.6.24
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/8c4f7b2ad1142d2d133342190be8662075e1377b/sqns-tasks-ui.js?v=1.6.24
 // @connect      www.googleapis.com
-// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.23
+// @require      https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/9e681e2856a3e38cad85b03453647d5ed2329e66/gcal-direct.js?v=1.6.24
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/SolnOmega/sqns-medzapis/shared-memory-stage5-pilot/sqns-gcal-bridge.user.js
@@ -35,11 +36,12 @@
 
 (function () {
   'use strict';
-  const V = '1.6.23';
+  const V = '1.6.24';
   const server = SQNS_GCAL_SERVER;
   const direct = SQNS_GCAL_DIRECT;
   if (direct.authPage) return;
   SQNS_ASSISTANT_UI.init();
+  SQNS_TASKS_UI.init();
   // Страница шлёт window.postMessage({sqnsgc:'q', id, op, ...}); мост отвечает {sqnsgc:'a', id, ok, data, error, code}.
   // Операции страницы: hello, settings, reconnect, calendars, list, create, update, remove, config, setConfig, boot. Ключ странице не виден.
   const OPS = { calendars: 1, list: 1, create: 1, move: 1, update: 1, remove: 1, config: 1, setConfig: 1, boot: 1 };

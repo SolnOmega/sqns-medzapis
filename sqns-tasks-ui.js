@@ -138,6 +138,24 @@ const SQNS_TASKS_UI = (() => {
   const soundKey=()=> 'omega.u82.mute.'+instance+'.'+actor.org+'.'+actor.employee;
   // U8.2-Б. Adapted from personal/site/tasks.js (U5/U6). One view per draw.
   let editor=null, generation=0, pendingWrite=null;
+  let patientTab='',patientKey='',returnCard=false;
+  const workspace=()=>unsafeWindow.SQNSMZ_WORKSPACE;
+  function sameScreen(old){
+    try{return current()&&workspace().verifyContext(old);}catch{return false;}
+  }
+  function patientHere(){
+    try{
+      const w=workspace(),old=w.getContext(),p=w.cardPatient(old);
+      if(p?.full&&old.employee===[actor.employee,actor.user,actor.org].join('/'))return {...p,old};
+    }catch{}
+    return null;
+  }
+  async function navigate(id,visit,date){
+    const w=workspace(),old=w.getContext();
+    const target=visit?await w.openVisit(id,visit,date,old):await w.openPatient(id,old);
+    if(!sameScreen(target)||!target.card||target.patient!==id||visit&&(target.visit!==visit||target.date!==date))throw Error();
+    return target;
+  }
   function discard(){
     if(pendingWrite?.sending)return false;
     if((pendingWrite||editor?.dirty())&&!confirm(pendingWrite?'Результат неизвестен. Сбросить и проверить список?':'Сбросить заполненную форму?'))return false;
@@ -145,6 +163,11 @@ const SQNS_TASKS_UI = (() => {
   }
   async function sendWrite(job){
     if(job!==pendingWrite||job.sending||!current())return;
+    if(job.origin&&!sameScreen(job.origin)){
+      error.textContent='Карта изменилась. Проверьте результат в списке перед повтором.';
+      error.append(btn('К списку',()=>{if(discard()){card='';refresh(true);}}));
+      return;
+    }
     job.sending=true;body.inert=true;error.textContent='Сохранение…';
     try{
       const r=await OMEGA_LINK.post('/api/server/v1/tasks',{command:job.command},instance,12000,actor);
@@ -163,6 +186,7 @@ const SQNS_TASKS_UI = (() => {
       }
       pendingWrite=editor=null;body.inert=false;error.replaceChildren();
       if(job.command.op==='create'){
+        patientTab='';
         tab='tasks';day=null;cat=job.command.category;filter=job.mine?'mine':'sent';offset=0;
       }
       card=r.task?.id||job.command.id||'';source='';
@@ -184,14 +208,14 @@ const SQNS_TASKS_UI = (() => {
       nav.hidden=true;back.hidden=false;title.textContent=label;
       body.replaceChildren(host);host.replaceChildren();body.scrollTop=0;message('');
     }
-    function newForm(t,kind){
+    function newForm(t,kind,seed=null){
       begin(({create:'Создать',edit:'Редактирование',copy:'Создать копию',due:'Перенести срок',snooze:'Отложить'})[kind]);
-      formData={task:t,kind};dirty=kind==='copy';formView();
+      formData={task:t,kind,seed};dirty=kind==='copy';formView();
     }
     function mutate(data){
       if(!valid()||pendingWrite||busy||!opened)return;
       serial++;schedule();
-      pendingWrite={command:{...data,operation:crypto.randomUUID()},mine:data.assignee===context.uid};
+      pendingWrite={origin:editor?.origin,command:{...data,operation:crypto.randomUUID()},mine:data.assignee===context.uid};
       void sendWrite(pendingWrite);
     }
     const api=async command=>{
@@ -258,17 +282,19 @@ const SQNS_TASKS_UI = (() => {
     }
     function clinicalForm(f,more,kind,t,date,dueType,toggle){
       const data=t?.details||{};
-      let pid=t?.patient_id||null,visit=data.visit||null,calc=data.calc||null,serial=0,pending=false;
+      const seed=formData.seed;
+      let bound=seed?.old,visitDay=data.visit_date||data.operation_date||'',pageId=0;
+      let pid=t?.patient_id||seed?.id||null,visit=data.visit||null,calc=data.calc||null,serial=0,pending=false;
       const required=clinical(kind),wrap=required?f:disclosure('Пациент'),results=el('div','','task-form');
       if(!required){wrap.open=!!(pid||data.patient);f.append(wrap);}
-      const person=input('search',data.patient||''),state=el('small','','task-hint');
+      const person=input('search',data.patient||seed?.full||''),state=el('small','','task-hint');
       person.maxLength=240;person.required=required;person.readOnly=!!pid;
       const immutable=!!t?.patient_id&&formData.kind==='edit';
       let timer,lookup=0,birth='';
       const find=btn('Изменить пациента',()=>{
         birth='';
-        pid=null;
-        if(visit){visit=null;controls.operation_date.readOnly=false;controls.operation_date.value='';invalidate();}
+        pid=null;bound=null;formData.seed=null;
+        if(visit)choose(null);
         person.readOnly=false;dirty=true;refresh();person.focus();person.select();
       });
       find.className='pmode';
@@ -306,18 +332,65 @@ const SQNS_TASKS_UI = (() => {
         const a=input(type,data[key]||'');if(type==='text')a.maxLength=240;field(more,label,a);controls[key]=a;return a;
       };
       const visits=el('div','','task-form'),preview=el('small','','task-hint');
+      const proposal=el('div');
+      if(!t)f.append(proposal);
+      function choose(v,old){
+        if(v&&(!sameScreen(old)||old.patient!==pid)){message('Карта изменилась. Выберите визит заново.');refresh();return;}
+        visit=v?.id||null;visitDay=v?.date||'';
+        if(v)bound=old;
+        const op=controls.operation_date;
+        if(op){op.readOnly=!!visit;op.value=visitDay;op.dispatchEvent(new Event('change'));}
+        dirty=true;refresh();
+      }
+      async function page(more=false){
+        const id=++pageId;
+        try{
+          let old=patientHere()?.old;
+          if(old?.patient!==pid)old=await navigate(pid);
+          if(!valid()||id!==pageId||!person.isConnected)return;
+          patientKey=old.revision;
+          const result=await workspace().visitPage(old,more);
+          if(!valid()||id!==pageId||!person.isConnected||!sameScreen(old))return;
+          const list=el('div','','plist u61-results');
+          for(const v of result.items){
+            const option=btn('',()=>choose(v,old),'prow');
+            option.append(el('span',time(v.date),'pnm'),el('span',[v.doctor,v.service].filter(Boolean).join(' · ')||'№ '+v.id,'pnt'));
+            list.append(option);
+          }
+          if(result.more)list.append(btn('Ещё',()=>page(true),'pmode'));
+          if(!result.items.length&&!result.more)list.append(el('small','Нет доступных визитов'));
+          visits.replaceChildren(list,btn('Свернуть',refresh,'pmode'));
+          list.scrollTop=more?list.scrollHeight:0;
+        }catch{if(valid()&&id===pageId){refresh();message('Не удалось получить историю. Проверьте открытую карту и повторите выбор.');}}
+      }
       function refresh(){
+        pageId++;proposal.replaceChildren();proposal.hidden=true;
+        const here=patientHere();
+        if(!t&&!pid&&here&&!person.value){
+          proposal.hidden=false;
+          proposal.append(btn('Использовать открытого пациента · '+here.name,()=>{
+            if(!sameScreen(here.old)){refresh();message('Карта изменилась. Проверьте пациента.');return;}
+            formData.seed=here;bound=here.old;pid=here.id;person.value=here.full;person.readOnly=true;
+            if(!required)wrap.open=true;
+            dirty=true;refresh();
+          },'pmode'));
+        }
         dismiss();visits.replaceChildren();
         label.hidden=!!pid;chosen.hidden=!pid;chosen.replaceChildren();
         if(pid)chosen.append(linkedPatient(person.value,birth,immutable?null:find));
         state.textContent=!pid&&person.value?'Без привязки к карте':'';
         find.hidden=immutable||!pid;
-        if(kind!=='control'||!context.visits||!pid)return;
+        visits.hidden=!context.visits||!pid||t?.mode==='reminder'||visits.dataset.reminder==='yes';
+        if(visits.hidden)return;
         if(visit){
-          visits.append(el('small','Визит · '+controls.operation_date.value));
-          if(!immutable||!data.visit)visits.append(btn('Убрать визит',()=>{visit=null;controls.operation_date.readOnly=false;controls.operation_date.value='';refresh();invalidate();dirty=true;}));
+          visits.append(row(el('small','Визит · '+time(visitDay)),...(!immutable||!data.visit?[btn('Убрать визит',()=>choose(null),'pmode')]:[])));
           return;
         }
+        const same=here?.id===pid,old=here?.old;
+        const actions=row();
+        if(same&&old.visit&&old.date)actions.append(btn('Текущий визит · '+time(old.date),()=>choose({id:old.visit,date:old.date},old),'pmode'));
+        actions.append(btn(same?'Выбрать визит':'Открыть карту для выбора визита',()=>page(),'pmode'));
+        visits.append(actions);
       }
       person.oninput=()=>{
         refresh();const q=person.value.trim(),id=lookup;
@@ -329,7 +402,7 @@ const SQNS_TASKS_UI = (() => {
       if(kind==='ct'){add('study_date','Дата исследования','date');add('area','Область');add('purpose','Цель просмотра');}
       if(kind==='control'){
         const op=add('operation_date','Дата операции','date');op.readOnly=!!visit;op.onchange=invalidate;
-        more.append(visits);add('procedure','Вмешательство');
+        add('procedure','Вмешательство');
         const purpose=add('purpose','Цель контроля');
         more.append(row(...['Связаться','На КТ','На приём'].map((label,i)=>btn(label,()=>{
           purpose.value=['Связаться с пациентом','Пригласить на КТ','Пригласить на приём'][i];dirty=true;
@@ -357,16 +430,31 @@ const SQNS_TASKS_UI = (() => {
         date.oninput=()=>{serial++;pending=false;calc=null;preview.textContent='Точная дата без переноса';};
         if(calc)preview.textContent='От '+calc.base+' · '+calc.raw+' → '+calc.due;
       }
-      refresh();
-      return ()=>{
+      wrap.append(visits);
+      const read=mode=>{
+        if(bound&&!sameScreen(bound)){
+          const now=patientHere();
+          if(now?.id!==pid||!confirm('Контекст изменился. Оставить пациента '+person.value+(visit?' и визит '+time(visitDay):'')+'?')){
+            message('Откройте исходную карту или измените пациента. Черновик сохранён.');refresh();return null;
+          }
+          if(!sameScreen(now.old))return null;
+          bound=now.old;
+        }
         if(pending||required&&!person.value.trim()){message(pending?'Дождитесь расчёта.':'Укажите пациента.');return null;}
         const details={};
         if(person.value.trim())details.patient=person.value.trim();
         for(const [k,a] of Object.entries(controls))if(a.value.trim())details[k]=a.value.trim();
-        if(visit)details.visit=visit;
+        if(visit&&mode!=='reminder'){
+          details.visit=visit;
+          if(kind!=='control')details.visit_date=visitDay;
+        }
         if(calc&&date.value===calc.due)details.calc=calc;
+        editor.origin=bound;
         return {patient_id:pid,details};
       };
+      read.mode=m=>{visits.dataset.reminder=m==='reminder'?'yes':'no';refresh();};
+      read.refresh=refresh;
+      refresh();return read;
     }
     function history(t){
       const d=el('details','','task-group'),list=el('div','','task-history');d.append(el('summary','История'),list);
@@ -398,6 +486,20 @@ const SQNS_TASKS_UI = (() => {
       const info=t.details||{};
       if(info.patient){
         host.append(t.patient_id?linkedPatient(info.patient):el('strong',info.patient+' · Без карты'));
+        if(t.patient_id){
+          async function go(visit){
+            if(busy||!valid())return;
+            busy=true;serial++;message('Открываю…');
+            try{
+              await navigate(t.patient_id,visit,info.visit_date||info.operation_date);
+              if(valid()&&card===t.id){message('');returnCard=true;hide();}
+            }catch{message('Переход не подтверждён. Карточка сохранена.');}
+            finally{busy=false;schedule();}
+          }
+          const actions=row(btn('Открыть карту',()=>go()));
+          if(info.visit)actions.append(btn('Открыть визит · '+time(info.visit_date||info.operation_date),()=>go(info.visit)));
+          host.append(actions);
+        }
         for(const [key,label] of Object.entries({study_date:'Исследование',area:'Область',procedure:'Вмешательство',operation_date:'Операция',purpose:'Цель'}))
           if(info[key])details.append(el('small',label+' · '+info[key]));
         if(info.calc)details.append(el('small','Расчёт от '+info.calc.base+' · '+info.calc.raw+' → '+info.calc.due));
@@ -462,9 +564,9 @@ const SQNS_TASKS_UI = (() => {
       }else if(create||kind==='edit'){
         if(create&&enabled().length>1)f.append(catBar(category,k=>{
           if(k===category||dirty&&!confirm('Сменить категорию и очистить форму?'))return;
-          formData={kind:'create',category:k};dirty=false;message('');host.replaceChildren();formView();
+          formData={kind:'create',category:k,seed:formData.seed};dirty=false;message('');host.replaceChildren();formView();
         }));
-        if(context.patients)readClinical=clinicalForm(f,more,category,t,date,dueType,toggle);
+        if(context.patients){readClinical=clinicalForm(f,more,category,t,date,dueType,toggle);editor.update=readClinical.refresh;}
         else if(special){host.append(el('p','Нет доступа к пациентам.'));return;}
         field(fieldsHost||f,special?'Название (автоматически)':'Название *',title);field(fieldsHost||f,'Описание',description);
         if(create){
@@ -476,11 +578,11 @@ const SQNS_TASKS_UI = (() => {
           const switchMode=()=>{
             if(onlyBox.checked&&mode==='task'){taskDue=dueType.value;taskAssignee=assignee.value;mode='reminder';}
             else if(!onlyBox.checked&&mode==='reminder'){mode='task';dueType.value=taskDue;assignee.value=taskAssignee;}
-            hint.hidden=mode!=='reminder';
+            hint.hidden=mode!=='reminder';readClinical?.mode(mode);
             toggle();dirty=true;
           };
           onlyBox.addEventListener('change',switchMode);
-          hint.hidden=mode!=='reminder';
+          hint.hidden=mode!=='reminder';readClinical?.mode(mode);
         }
 
         (fieldsHost||f).append(importance);
@@ -494,7 +596,7 @@ const SQNS_TASKS_UI = (() => {
         if(dueType.value!=='none'&&(!date.value||dueType.value==='time'&&!Number.isFinite(due))){message('Укажите дату и время.');return;}
         if((mode==='reminder'||kind==='snooze')&&!(due>Date.now()/1000)){message('Выберите будущий момент.');return;}
         if(control&&due==null){message('Нужен срок контроля.');return;}
-        const extra=readClinical?readClinical():{};
+        const extra=readClinical?readClinical(mode):{};
         if(!extra)return;
         const taskTitle=title.value.trim()||(category==='ct'?'Посмотреть КТ':category==='control'?'Контроль'+(extra.details?.procedure?' · '+extra.details.procedure:''):'');
         let data;
@@ -512,7 +614,14 @@ const SQNS_TASKS_UI = (() => {
       host.append(f);
     }
     if(task)renderCard(task);
-    else host.append(btn('+ Создать',()=>newForm(null,'create'),'task-btn primary'));
+    else{
+      const create=seed=>{
+        if(seed&&!sameScreen(seed.old)){refresh(true);return;}
+        newForm(null,'create',seed);
+      };
+      if(!patientTab)host.append(btn('+ Создать',()=>create(null),'task-btn primary'));
+      return create;
+    }
     }
   function badges(){
     if(!dock)return;
@@ -542,7 +651,7 @@ const SQNS_TASKS_UI = (() => {
     banner.hidden=true;clearTimeout(noticeTimer);schedule();
   }
   function clear(){
-    generation++;editor=pendingWrite=null;body.inert=false;title.textContent="";hide();actor=null;instance=null;counts=total=latest=undefined;card=source=cat='';day=null;
+    patientTab=patientKey='';returnCard=false;generation++;editor=pendingWrite=null;body.inert=false;title.textContent="";hide();actor=null;instance=null;counts=total=latest=undefined;card=source=cat='';day=null;
     tab='today';filter='mine';unread=busy=false;limit=50;offset=0;
     body.replaceChildren();nav.replaceChildren();banner.replaceChildren();error.textContent='';badges();
   }
@@ -555,7 +664,7 @@ const SQNS_TASKS_UI = (() => {
     opened=true;panel.inert=false;panel.classList.add('open');
     if((editor||pendingWrite)&&next===tab){refresh();return;}
     if(next!==tab&&!discard())return;
-    if(next!==tab){card=source='';day=null;offset=0;limit=50;}
+    if(next!==tab){patientTab='';card=source='';day=null;offset=0;limit=50;}
     tab=next;refresh(true);
   }
   function schedule(){
@@ -637,15 +746,16 @@ const SQNS_TASKS_UI = (() => {
     if(busy){hide();return;}
     if(editor||pendingWrite){if(discard())refresh(true);return;}
     if(card){card=source='';refresh(true);}
+    else if(patientTab){patientTab='';refresh(true);}
     else if(day){day=null;refresh(true);}
     else hide();
   }
-  function draw(ctx,data){
+  function draw(ctx,data,here,linked){
     const y=body.scrollTop;
     title.textContent=card?'Карточка задачи':tab==='feed'?'Уведомления':'Задачи';
-    back.hidden=!(day||card);nav.hidden=!!card;
+    back.hidden=!(day||card||patientTab);nav.hidden=!!card;
     nav.replaceChildren(...['today','tasks','feed'].map((k,i)=>btn(['Сегодня','Задачи','Уведомления'+(total?' · '+num(total):'')][i],()=>{
-      day=null;show(k);
+      day=null;patientTab='';show(k);
     },tab===k?'on':'')));
     const expanded=card&&source===data.source_key&&body.querySelector('.task-history')?.parentElement.open;
     body.replaceChildren();source='';
@@ -681,7 +791,20 @@ const SQNS_TASKS_UI = (() => {
     }else{
       let items=data.items;
       const cats=ctx.catalog.categories.filter(x=>x.enabled);
-      if(tab==='tasks'){
+      let add;
+      if(here){
+        const box=el('div','','pnow');box.style.marginBottom='10px';
+        const name=el('span',here.name,'pnm');name.title=here.full;name.style.flex='1';
+        const open=btn('Активные · '+linked.items.length,()=>{patientTab='mine';refresh(true);},'pmode');
+        box.append(name,open,btn('+ По карте',()=>add(here),'pmode'));
+        body.append(box);
+      }
+      if(patientTab){
+        const selector=line(...['mine','history'].map((k,i)=>btn(['Активные','История'][i],()=>{
+          patientTab=k;refresh(true);
+        },patientTab===k?'on':'')));
+        selector.classList.add('switch');body.append(selector);
+      }else if(tab==='tasks'){
         const selector=line(...['mine','sent','history'].map((k,i)=>btn(['Мои','Поручил','История'][i],()=>{
           filter=k;offset=0;refresh(true);
         },filter===k?'on':'')));
@@ -694,10 +817,10 @@ const SQNS_TASKS_UI = (() => {
       }else if(day){
         items=items.filter(t=>day.ids.includes(t.id));body.append(el('h3','Сводка за '+time(day.day)));
       }else body.append(line(el('strong','Сегодня'),...[counts.completed,counts.upcoming,counts.overdue].map(n=>el('i',num(n)))));
-      if(!day)taskView(ctx,null);
+      if(!day)add=taskView(ctx,null);
       let group='';
       for(const t of items){
-        const g=t.overdue?'Просрочено':tab==='today'?'Предстоит':filter==='history'?'История':t.due?'Со сроком':'Без срока';
+        const g=patientTab?'':t.overdue?'Просрочено':tab==='today'?'Предстоит':filter==='history'?'История':t.due?'Со сроком':'Без срока';
         if(group!==g){group=g;body.append(el('h3',g));}
         const x=cats.find(x=>x.id===t.category),rem=t.mode==='reminder';
         const b=btn('',()=>{offset=body.scrollTop;card=t.id;refresh(true);},'box');
@@ -705,7 +828,7 @@ const SQNS_TASKS_UI = (() => {
         const meta=el('span','','meta');
         meta.append(el('span',rem?'Напоминание':x?.name||'Задача'),el('time',time(t.due)));
         b.append(meta,el('strong',(t.important?'! ':'')+t.title,'notice-title'));
-        if(t.details?.patient)b.append(el('p',t.details.patient));
+        if(!patientTab&&t.details?.patient)b.append(el('p',t.details.patient));
         if(!t.opened&&!rem&&t.assignee===ctx.uid&&t.author!==ctx.uid)b.append(el('small','● Не просмотрено'));
         body.append(b);
       }
@@ -747,7 +870,15 @@ const SQNS_TASKS_UI = (() => {
           }
         }else if(day||tab==='tasks')data=await query({op:'list',tab:day?'mine':filter});
         if(s!==serial||!current())return;
-        draw(ctx,data);
+        const here=!card&&!day&&tab!=='feed'&&ctx.patients?patientHere():null;
+        let linked;
+        if(here){
+          patientKey=here.old.revision;
+          linked=await query({op:'list',tab:'mine',patient:here.id});
+          if(patientTab)data=patientTab==='mine'?linked:await query({op:'list',tab:'history',patient:here.id});
+          if(!sameScreen(here.old)||s!==serial)return;
+        }else if(!card)patientTab='';
+        draw(ctx,data,here,linked);
         if(card&&!data.locked&&!data.opened&&data.assignee===ctx.uid){
           requestAnimationFrame(()=>requestAnimationFrame(()=>{
             if(s===serial&&current()&&active()&&opened&&panel.isConnected&&panel.getClientRects().length)
@@ -767,7 +898,7 @@ const SQNS_TASKS_UI = (() => {
     panel=el('section');panel.inert=true;title=el('strong');nav=el('nav');body=el('main');error=el('output');
     banner=el('aside');banner.hidden=true;
     const header=el('header');back=btn('←',parent);
-    header.append(back,title,btn('−',hide),btn('×',()=>{if(!discard())return;hide();card=source='';day=null;tab='today';body.replaceChildren();}));
+    header.append(back,title,btn('−',hide),btn('×',()=>{if(!discard())return;hide();patientTab='';returnCard=false;card=source='';day=null;tab='today';body.replaceChildren();}));
     panel.append(header,nav,error,body);root.append(el('style',css),panel,banner);document.body.append(host);
     window.addEventListener('click',e=>{
       if(!e.isTrusted)return;
@@ -777,7 +908,7 @@ const SQNS_TASKS_UI = (() => {
         const feed=path.includes(dock.lastElementChild);
         if(!current()){refresh();return;}
         if(opened&&feed===(tab==='feed'))hide();
-        else show(feed?'feed':tab==='feed'?'today':tab);
+        else{const restore=returnCard&&card;returnCard=false;show(restore?tab:feed?'feed':tab==='feed'?'today':tab);}
       }else if(opened&&path.some(n=>n?.dataset?.dk||n?.classList?.contains('dock-launch')))hide();
     },true);
     window.addEventListener('keydown',e=>{
@@ -786,6 +917,14 @@ const SQNS_TASKS_UI = (() => {
     const check=()=>{
       if(actor&&!current()){clear();return;}
       if(opened&&page()?.getElementById('wrap')?.classList.contains('open'))hide();
+      if(opened&&current()&&!busy&&!pendingWrite){
+        const key=patientHere()?.old.revision||'';
+        if(key!==patientKey){
+          patientKey=key;
+          if(editor)editor.update?.();
+          else if(!card&&!day&&tab!=='feed'){body.replaceChildren();refresh();}
+        }
+      }
       const slot=page()?.getElementById('omega-slot');
       if(!dock?.isConnected&&slot&&!slot.hidden&&!actor)refresh();
       else if(actor&&!attach()&&!editor&&!pendingWrite)clear();

@@ -45,7 +45,7 @@ const ctx={crypto:require('node:crypto'),confirm:()=>agree,
       if(!outcome)return r.ontimeout();
       return r.onload({status:outcome,responseText:JSON.stringify(outcome===409?{current:{rev:8}}:{task})});
     }
-    const data={calculate:{...c.spec,due:'2030-05-01',raw:'2030-05-01'},context:{uid:'me',patients:true,assign:true,people:[{id:'b',name:'Другой',available:true}],catalog:{quick:[3],shift:'auto',categories:['general','ct','control','custom'].map((id,i)=>({id,name:['Общие','КТ','Контроль','Своя'][i],enabled:true,color:i}))}},
+    const data={calculate:{...c.spec,due:'2030-05-01',raw:'2030-05-01'},context:{uid:'me',patients:true,visits:true,assign:true,people:[{id:'b',name:'Другой',available:true}],catalog:{quick:[3],shift:'auto',categories:['general','ct','control','custom'].map((id,i)=>({id,name:['Общие','КТ','Контроль','Своя'][i],enabled:true,color:i}))}},
       feed:{latest,unread:1,items:[{id:latest,token:'token',source_key:'key',details:{title:'Тест'}}]},
       get:task,seen:task,open:{state:'open',action:'task',id:'t'},read:{ok:true},
       list:{today_counts:{completed:4,upcoming:2,overdue:1},items:[task]}}[c.op];
@@ -68,6 +68,38 @@ const submit=async()=>{find('form').onsubmit({isTrusted:true,preventDefault(){}}
 const last=()=>calls.filter(c=>c.operation).at(-1);
 (async()=>{
   ui.init();await step();ui.show('today');await step();
+  if(process.argv.includes('--visits')){
+    // U8.2-В. Exercise the real workspace over a synthetic SQNS visit history.
+    vm.runInNewContext(fs.readFileSync('sqns-workspace.js','utf8'),ctx);
+    let patient='123',visit='9';
+    const ch={caseHistory:{visits:[{id:'9',date:'2026-12-28'}]},pageEnd:false,clickLoadMore:true};
+    const w=ctx.unsafeWindow.SQNSMZ_WORKSPACE=ctx.SQNSMZ_createWorkspace({
+      patients:{current:()=>({id:patient,full:'Иванов Иван Иванович',name:'Иванов И. И.'})},
+      screen:()=>({card:true,section:'visit',patient,visit,date:visit==='9'?'2026-12-28':'2026-11-02'}),
+      dirty:()=>false,busy:()=>false,editor:()=>false,history(){},historyReady:()=>ch,rows:c=>c.caseHistory.visits,
+      selected:()=>visit,select:(c,v)=>visit=v.id,visitLabel:()=>({doctor:'Петров П. А.',service:'Консультация'}),
+      more(){ch.pageEnd=true;ch.caseHistory.visits.push({id:'8',date:'2026-11-02',raw:{id:'8'}});}
+    });
+    await ui.refresh();await click('Активные · 1');await click('История');
+    assert(calls.some(c=>c.patient==='123'&&c.tab==='history'));
+    await click('+ По карте');
+    find('input','text').value='Осмотр';
+    await click('Выбрать визит');await click('Ещё');
+    nodes().find(n=>n.tag==='button'&&n.textContent.startsWith('02.11.2026')).onclick({isTrusted:true});
+    patient='456';await submit();assert(!last());assert.equal(find('input','text').value,'Осмотр');
+    patient='123';agree=true;outcome=200;
+    Object.assign(task,{patient_id:patient,details:{patient:'Иванов',visit:'8',visit_date:'2026-11-02'}});
+    await submit();assert.equal(last().details.visit,'8');assert.equal(last().details.visit_date,'2026-11-02');
+    assert.equal(last().due,null);
+    await click('Открыть визит · 02.11.2026');
+    assert.equal(visit,'8');assert(!ui.state().opened);assert.equal(ui.state().card,'t');
+    ui.show('tasks');await step();assert.equal(ui.state().card,'t');
+    ui.parent();await step();await click('+ Создать');await click('Использовать открытого пациента · Иванов И. И.');
+    await click('Текущий визит · 02.11.2026');
+    assert.match(ui.state().body.textContent,/Визит · 02.11.2026/);
+    console.log('U8.2-В PASS');
+    return;
+  }
   await click('+ Создать');
   const title=find('input','text');title.value='Черновик';find('form').input();
   await ui.refresh();ui.hide();ui.show('today');await step();ui.parent();

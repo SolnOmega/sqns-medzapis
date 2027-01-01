@@ -142,6 +142,36 @@ globalThis.SQNSMZ_createWorkspace = function createWorkspace(api) {
   return Object.freeze({getContext,verifyContext,bridge,refresh:snapshot,
     subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     findPatients:(q,signal)=>patients.find(q,signal),
+    cardPatient(old){
+      const p=patients.current();
+      if(!verifyContext(old)||!old.card||!validId(old.patient)||String(p?.id)!==old.patient)return null;
+      return {id:old.patient,full:p.full||p.name,name:p.name||p.full};
+    },
+    async visitPage(old,more=false){
+      check(old);
+      if(!old.card||!validId(old.patient))fail('changed');
+      const ready=()=>api.historyReady(old.patient);
+      let ch=ready();
+      if(!ch){
+        if(api.dirty()&&!window.confirm('Открыть историю визитов? Несохранённые изменения могут пропасть.'))fail('declined');
+        check(old);
+        api.history();
+      }
+      const count=ch?.caseHistory.visits.length;
+      const loading=more&&ch&&ch.pageEnd===false&&ch.clickLoadMore;
+      if(loading)api.more(ch);
+      for(let i=0;i<100;i++){
+        check(old);
+        const current=ready();
+        if(current&&(!loading||current===ch&&(current.caseHistory.visits.length>count||current.pageEnd===true))){
+          const items=api.rows(current).filter(v=>validId(v.id)&&v.date&&(!v.owner||v.owner===old.patient))
+            .map(v=>({id:v.id,date:v.date,...api.visitLabel(v.raw)}));
+          return {items,more:current.pageEnd===false&&!!current.clickLoadMore};
+        }
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      fail('timeout');
+    },
     getVisits(old=getContext()){
       if(!verifyContext(old))fail('changed');
       const ch=api.historyReady(old.patient);

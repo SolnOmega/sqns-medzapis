@@ -3047,6 +3047,8 @@
             && (ch.caseHistory.visits.length || ch.pageEnd===true)
             && (!ownerId(ch.caseHistory) || ownerId(ch.caseHistory)===patient))return ch;
       },
+      visitLabel:v=>({doctor:DOCS()?.who?.(v.employeeID)?.name||v.employee?.initialsName||VEMP[v.employeeID]?.name||'',
+        service:vSvc(v)[0]?.name||''}),
       rows:ch=>visitsAll(ch).map(raw=>({raw,id:visitIdentity(raw),owner:ownerId(raw),date:workspaceDay(raw)})),
       selected:workspaceSelection,more:ch=>apply(ch,()=>ch.clickLoadMore()),select:selectHistoryVisit
     });

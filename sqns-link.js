@@ -74,6 +74,10 @@ const OMEGA_LINK = (() => {
           if(!r.status || r.status>=500) return fail();
           try {
             const j=JSON.parse(r.responseText);
+            // U8.1 returns the resource itself, including on list/get.
+            if(r.status===200 && (path==='/api/server/v1/tasks'||path==='/api/server/v1/notifications') &&
+               j && typeof j==='object' && !Array.isArray(j) && !j.error && j.ok!==false)
+              return resolve({...j,ok:true});
             resolve(r.status===200 && j?.ok===true ? j : { ...j,ok:false,code:j?.code || 'response' });
           } catch {resolve({code:'response'});}
         },onabort:fail,onerror:fail,ontimeout:fail});

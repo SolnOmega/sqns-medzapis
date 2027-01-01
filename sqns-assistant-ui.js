@@ -547,5 +547,5 @@ const SQNS_ASSISTANT_UI = (() => {
       dockState();
     },500);
   }
-  return {init};
+  return {init,hide};
 })();

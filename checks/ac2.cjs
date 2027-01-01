@@ -40,7 +40,12 @@ function GM_xmlhttpRequest(o){
     if(mode!=='loss')controller.enqueue(enc.encode(frame(3,'end',{status:200,value:receipts.get(c.request)})));
     controller.close();
   }});
-  o.onloadstart({status:200,response:stream});
+  if (count%2) o.onloadstart({status:0,response:stream});
+  else {
+    o.onloadstart({status:0});
+    o.onreadystatechange({status:200,response:stream});
+  }
+  o.onload({status:200});
 }
 (async()=>{
   const a=await client.start(),b=await client.start();

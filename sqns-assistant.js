@@ -48,8 +48,13 @@ const SQNS_ASSISTANT = (() => {
         }
         async function read(r) {
           try {
+            if (done || reading) return;
+            check();
+            need(!r.finalUrl || r.finalUrl===url,'redirect');
+            if (r.status) accept(r);
+            // GM can hand off the reader before HTTP headers are available.
+            if (typeof r.response?.getReader!=='function') return;
             reading=true;
-            accept(r);
             const reader=r.response.getReader(), decoder=new TextDecoder('utf-8',{fatal:true});
             let buffer='', seq=0, part=0, batch=0;
             while (!done) {
@@ -58,7 +63,9 @@ const SQNS_ASSISTANT = (() => {
               check();
               need(!chunk.done,'truncated');
               batch++;
-              buffer+=decoder.decode(chunk.value,{stream:true});
+              const bytes=chunk.value;
+              buffer+=typeof bytes==='string'?bytes:decoder.decode(
+                Array.isArray(bytes)?Uint8Array.from(bytes):bytes,{stream:true});
               need(buffer.length<=2097152);
               let pos;
               while ((pos=buffer.indexOf('\n'))>=0) {
@@ -82,9 +89,14 @@ const SQNS_ASSISTANT = (() => {
           } catch (e) { fail(e instanceof SyntaxError?'protocol':e.message); }
         }
         handle=GM_xmlhttpRequest({url,method:'POST',anonymous:true,redirect:'error',headers,data,
-          ...(stream?{responseType:'stream',onloadstart:read}:{}),
+          ...(stream?{responseType:'stream',fetch:true,onloadstart:read,onreadystatechange:read}:{}),
           onload(r) {
-            if (stream) { if (!reading) fail('no_stream'); return; }
+            if (stream) {
+              try { accept(r); } catch(e) { fail(e.message); return; }
+              if (!reading) read(r);
+              if (!reading) fail('no_stream');
+              return;
+            }
             try { accept(r); finish(JSON.parse(r.responseText)); }
             catch(e) { fail(e instanceof SyntaxError?'protocol':e.message); }
           },
@@ -141,7 +153,8 @@ const SQNS_ASSISTANT = (() => {
           throw e;
         }
         // Never repeat a text POST. A failed receipt leaves the turn recoverable.
-        return {...await query(turn),recovered:true};
+        const reason=/^(http_\d+|end_\d+|probe_loss|redirect|protocol|truncated|timeout|offline|no_stream)$/.test(e.message)?e.message:e.name;
+        return {...await query(turn),recovered:true,recoveryReason:reason};
       }
     }
     return {text,receipt:()=>query(pending || last),
@@ -175,18 +188,20 @@ if (location.origin==='https://app2.sqns.ru' && /^\/admin(?:\/|$)/.test(location
       let first=0, end=0, prefix='', t=performance.now();
       const elapsed=()=>Math.round(performance.now()-t);
       const a=await chat.text('Запомни кодовое слово «Маяк». Напиши 8 предложений о море.',(s,b)=>{
-        if (!first && s.trim()) { first=b; log('FIRST',elapsed(),s); }
+        if (!first && s.trim()) { first=b; log('FIRST',elapsed(),b); }
         prefix+=s;
       },b=>{ end=b; log('END',elapsed()); });
-      log('STREAM',!!first && end>first && prefix===a.text && !a.incomplete && !a.transport_error);
+      const live=!!first && end>first && prefix===a.text && !a.incomplete && !a.transport_error;
+      log('STREAM',live,'batches',first,end,'match',prefix===a.text,'fallback',a.recoveryReason || 'none');
+      if (!live) return;
       const b=await chat.text('Какое было кодовое слово? Ответь одним словом.',()=>{},()=>{
         // Lose only the final frame locally, then recover by receipt.
         throw Error('probe_loss');
       });
-      log('CONTEXT',/маяк/i.test(b.text),'RECEIPT',!!b.recovered && b.revision===a.revision+1);
+      log('CONTEXT',/маяк/i.test(b.text),'RECEIPT',b.recoveryReason==='probe_loss' && b.revision===a.revision+1);
       let stop;
       const c=await chat.text('Напиши длинный рассказ о море из 40 предложений.',()=>{
-        if (!stop) stop=chat.cancel().catch(()=>null);
+        if (!stop) stop=chat.cancel().catch(e=>{log('STOP_ERROR',e.message);return null;});
       });
       const stopped=await stop;
       log('CANCEL',!!stopped?.cancelled && !!c.cancelled && !!(await chat.receipt()).cancelled);

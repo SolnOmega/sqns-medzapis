@@ -271,7 +271,14 @@ const SQNS_ASSISTANT = (() => {
         return {...await query(turn),recovered:true,recoveryReason:reason};
       }
     }
-    return {text,async decide(card,rev,accept,origin){
+    return {text, async voiceTicket(){
+        need(!ending && !pending,'busy');
+        const result=await send({op:'voice_ticket',task});
+        check();
+        need(!ending && !pending && /^[a-f0-9]{64}$/.test(result.ticket) &&
+          /^[a-f0-9]{64}$/.test(result.csrf) && typeof result.model==='string');
+        return {...result,tab,current:()=>!closed && !ending && link.valid(actor,instance)};
+      },async decide(card,rev,accept,origin){
         need(await link.verify(),'no_access');
         check();
         need(schedule&&!pending&&!ending&&revision===rev,'stale');

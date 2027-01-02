@@ -627,7 +627,7 @@
       values = {
         ttsEnabled: sec?.effective?.ttsEnabled===true,
         ttsVoiceOnly: sec?.effective?.ttsVoiceOnly!==false,
-        ttsVoice: sec?.effective?.ttsVoice || 'F5',
+        ttsVoice: sec?.effective?.ttsVoice || 'F1',
         ttsSpeed: sec?.effective?.ttsSpeed ?? 1.45,
         voiceAutoSend: sec?.effective?.voiceAutoSend === true,
         voiceEngine: sec?.effective?.voiceEngine || 'none',
@@ -1102,7 +1102,7 @@
           ...(Object.hasOwn(state.sections?.assistant?.effective || {}, 'voiceAutoSend') ? {voiceAutoSend:v.voiceAutoSend} : {}),
           ...(Object.hasOwn(state.sections?.assistant?.effective || {}, 'answerDisplaySpeed') ? {answerDisplaySpeed: v.answerDisplaySpeed} : {}),
           ...(Object.hasOwn(state.sections?.assistant?.effective || {},'ttsVoiceOnly') ?
-            {ttsEnabled:v.ttsEnabled,ttsVoiceOnly:v.ttsVoiceOnly,ttsVoice:v.ttsVoice,ttsSpeed:v.ttsSpeed}:{}),
+            {ttsEnabled:v.ttsEnabled,ttsVoiceOnly:v.ttsVoiceOnly,...(v.ttsVoice!==state.sections.assistant.effective.ttsVoice ? {ttsVoice:v.ttsVoice} : {}),ttsSpeed:v.ttsSpeed}:{}),
           style: v.style || null,
         });
         btn.disabled = false;

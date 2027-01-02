@@ -36,25 +36,34 @@ const SQNS_ASSISTANT = (() => {
       if(workspace)headers['X-Omega-Screen']='1';
       if(schedule)headers['X-Omega-Schedule']=headers['X-Omega-Tasks']='1';
       return new Promise((resolve,reject)=>{
-        let handle,reader;
-        function fail(){
-          reject(Error('audio'));
+        let handle,reader,failure='';
+        function fail(code){
+          if(failure)return;
+          failure=code;
+          reject(Error(code));
           reader?.cancel().catch(()=>{});
         }
         function read(r){
-          if(signal.aborted || reader)return;
-          if((r.finalUrl && r.finalUrl!==url) || (r.status && r.status!==200))return fail();
-          if(!r.response?.getReader)return;
-          reader=r.response.getReader();
-          resolve({async read(){check();const part=await reader.read();check();return part;},
-            cancel:()=>reader.cancel()});
+          if(signal.aborted || failure)return;
+          if(r.finalUrl && r.finalUrl!==url)return fail('redirect');
+          if(r.status && r.status!==200)return fail('http_'+r.status);
+          if(reader || !r.response?.getReader)return;
+          try{reader=r.response.getReader();}catch{return fail('no_stream');}
+          resolve({async read(){
+            check();
+            let part;
+            try{part=await reader.read();}catch{throw Error(failure||'read');}
+            if(failure)throw Error(failure);
+            check();return part;
+          },failure:()=>failure,cancel:()=>reader.cancel()});
         }
-        if(signal.aborted)return fail();
+        if(signal.aborted)return fail('abort');
         handle=GM_xmlhttpRequest({url,method:'POST',anonymous:true,redirect:'error',headers,
           data:JSON.stringify({origin:location.origin,actor,instance,tab,command}),
           responseType:'stream',fetch:true,onloadstart:read,onreadystatechange:read,
-          onload:r=>{read(r);if(!reader)fail();},onabort:fail,onerror:fail,ontimeout:fail});
-        signal.addEventListener('abort',()=>{fail();handle?.abort();},{once:true});
+          onload:r=>{read(r);if(!reader)fail('no_stream');},
+          onabort:()=>fail('abort'),onerror:()=>fail('network'),ontimeout:()=>fail('timeout')});
+        signal.addEventListener('abort',()=>{fail('abort');handle?.abort();},{once:true});
       });
     }
     async function send(command, stream, verified=false) {

@@ -154,9 +154,12 @@ const SQNS_TTS = (() => {
             const result = await reader.read();
             if (result.done) throw Error('eof');
             draining = false;
-            chunk = Array.isArray(result.value) ? Uint8Array.from(result.value) :
-              result.value instanceof ArrayBuffer ? new Uint8Array(result.value) : result.value;
-            if (!(chunk instanceof Uint8Array)) throw Error('binary');
+            // GM may wrap buffers in another JS realm. Preserve offset and length.
+            const v=result.value;
+            if(ArrayBuffer.isView(v))chunk=new Uint8Array(v.buffer,v.byteOffset,v.byteLength);
+            else if(Array.isArray(v))chunk=Uint8Array.from(v);
+            else if(Object.prototype.toString.call(v)==='[object ArrayBuffer]')chunk=new Uint8Array(v);
+            else throw Error(typeof v==='string'?'string':'binary');
           }
           if (!alive()) throw Error();
           const n = Math.min(chunk.length,size-i);
@@ -256,7 +259,11 @@ const SQNS_TTS = (() => {
       if (alive()) {
         t.stats.result = draining ? 'incomplete' : error.message==='revoked' ? 'revoked' : 'error';
         stop(t);
-        notify('Ответ доступен текстом');
+        const code=reader?.failure?.() || error?.message;
+        const reason=/^(http_[1-5][0-9]{2}|redirect|network|timeout|no_stream|read|binary|string|frame|eof|revoked|ct|pcm|changed_actor)$/.test(code)
+          ? code : 'player';
+        t.stats.reason=reason;
+        notify('Ответ доступен текстом · T3 '+reason+' / '+seq);
       }
     } finally {
       releasePrimer();

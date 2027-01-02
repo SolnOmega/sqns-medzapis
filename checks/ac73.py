@@ -25,11 +25,18 @@ with sync_playwright() as pw:
    if(c.op==='start')json({task:'test',revision:0,answer_protocol:'1'});
    else if(c.op==='audio_replay')json({id:'replay'});
    else if(c.op==='audio'){
+     if(window.refused){
+       r.onloadstart({status:0,response:new ReadableStream()});
+       r.onreadystatechange({status:409});return;
+     }
      const buf=new Uint8Array(96032),v=new DataView(buf.buffer);
      v.setUint32(0,c.body.revision);v.setUint32(8,24000);v.setUint32(12,96000);
      v.setUint32(96016,c.body.revision);v.setUint32(96020,1);
      r.onloadstart({status:0,response:new ReadableStream({start(s){
-       s.enqueue(Array.from(buf.slice(0,7)));s.enqueue(buf.slice(7));s.close();
+       s.enqueue(Array.from(buf.slice(0,7)));
+       const w=document.body.appendChild(document.createElement('iframe')).contentWindow;
+       s.enqueue(new w.Uint8Array(buf.buffer,7,9));
+       s.enqueue(buf.slice(16).buffer);s.close();
      }})});
    }else if(c.op)json({ok:true});
    else{
@@ -68,5 +75,8 @@ with sync_playwright() as pw:
  ev('all=true');f.fill('Ещё');f.press('Enter');p.wait_for_function('tt.playing')
  t.click();p.wait_for_function('ended===3');assert not ev('tt.armed')
  t.click();p.wait_for_function('tt.playing');assert ev("calls.includes('audio_replay')")
+ t.click();ev('refused=true');t.click()
+ p.wait_for_function("tt.status.includes('http_409')",timeout=2000)
+ snap('error')
  assert not errors,errors
  print('AC73 PASS',ev('calls'))

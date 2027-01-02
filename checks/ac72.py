@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-s=(Path(__file__).resolve().parents[1]/'sqns-assistant-ui.js').read_text()
+s=(Path(__file__).resolve().parents[1]/'sqns-tts.js').read_text()+'\n'+(Path(__file__).resolve().parents[1]/'sqns-assistant-ui.js').read_text()
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME'))
  p=b.new_page(viewport={'width':620,'height':520})

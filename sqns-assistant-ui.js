@@ -107,6 +107,14 @@ const SQNS_ASSISTANT_UI = (() => {
     box-shadow:0 24px 64px rgba(15,23,42,.28);display:flex;flex-direction:column;overflow:hidden;transform:translateX(110%);
     visibility:hidden;transition:transform .3s cubic-bezier(.2,.8,.2,1),visibility 0s .3s;color:#0f172a;pointer-events:none}
   .panel.open{transform:none;visibility:visible;pointer-events:auto;transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+  .hd [data-a=tts-toggle]{display:grid;place-items:center;width:40px;height:40px;border-radius:13px;touch-action:none;
+    color:#fff;background:#ffffff2e;border:1.5px solid #ffffff40;flex:none;
+    transition:background-color 310ms,border-color 310ms,color 310ms,transform 310ms cubic-bezier(.22,.72,.24,1)}
+  .hd [data-a=tts-toggle] svg{width:25px;height:25px}
+  .hd [data-a=tts-toggle]:active{transform:scale(.94)}
+  .hd [data-a=tts-toggle].armed{color:#e4bd70;border-color:#e4bd70;background:#e4bd701a}
+  .hd [data-a=tts-toggle].audible{background:#e4bd70;color:#142331;animation:omega-answer-ready 1.8s ease-in-out infinite}
+  @media(prefers-reduced-motion:reduce){.hd [data-a=tts-toggle]{animation:none;transition:none;transform:none}}
   .hd{padding:16px 18px;background:linear-gradient(135deg,#0ea5a3,#6366f1);color:#fff;display:flex;align-items:center;gap:8px;flex:none}
   .brand{display:flex;align-items:center;gap:9px;flex:1;min-width:0}.brand img{width:34px;height:34px;border-radius:9px;flex:none}.brand strong{font-size:17px;font-weight:700}
   button{font:inherit;cursor:pointer}button:disabled{opacity:.45;cursor:default}
@@ -304,6 +312,7 @@ const SQNS_ASSISTANT_UI = (() => {
     const pending=!!active, stoppable=pending && active.phase==='text' && !active.cancelling;
     send.classList.toggle('stoppable',pending && ['text','cancel'].includes(active.phase));
     const recording=!!VOICE.session;
+    root.querySelector('[data-a=tts-toggle]').disabled=recording || !!confirmMode || requiresReset;
     thread.inert=recording;
     root.querySelector('.mic').disabled=!!confirmMode || requiresReset || (!recording && pending && !stoppable);
     send.disabled=recording || !!confirmMode || (pending?!stoppable:requiresReset || !field.value.trim());
@@ -590,6 +599,8 @@ const SQNS_ASSISTANT_UI = (() => {
       requiresReset=true;
       turnNotice(turn,'Результат не подтверждён: полученный текст не совпадает с квитанцией. Начните новый диалог.');
     } else {
+      if(answer && !value.cancelled && !value.incomplete && !value.transport_error && !value.recovered)
+        audioReply={task:value.task,request:value.request,revision:value.revision};
       receive(turn,answer.slice(turn.source.length));turn.ended=true;receive(turn,'');
       scrollChange(()=>{showCards(turn,value?.cards,value?.card_states);taskCards(turn,value);});
       for(const row of thread.querySelectorAll?.('.patient-choice')||[]){
@@ -651,7 +662,7 @@ const SQNS_ASSISTANT_UI = (() => {
   }
   async function cancelTurn(turn) {
     if(!guarded(turn) || active!==turn || turn.phase!=='text' || turn.cancelling)return;
-    turn.cancelling=true;turn.phase='cancel';flush(turn);turnNotice(turn,'Останавливаю запрос…');sync();
+    SQNS_TTS.stop();turn.cancelling=true;turn.phase='cancel';flush(turn);turnNotice(turn,'Останавливаю запрос…');sync();
     try{complete(turn,await chat.cancel());}
     catch(e){
       if(!guarded(turn) || active!==turn)return;
@@ -665,7 +676,10 @@ const SQNS_ASSISTANT_UI = (() => {
     if(scope!==identity()){reset(true,true);scope=identity();}
     const message=selection?title:field.value.trim();if(!message)return;
     const context=SQNS_ASSISTANT.capture?.();
-    void readSpeed();
+    const spoken=!selection && dictated;
+    if(!selection)dictated=false;
+    SQNS_TTS.stop();audioReply=null;
+    const prefs=readSpeed();
     flush(last);setStatus();if(!selection)field.value='';layoutInput();
     const turn=active=last=makeTurn(message);turn.context=context;sync();
     try{
@@ -674,28 +688,37 @@ const SQNS_ASSISTANT_UI = (() => {
         if(!guarded(turn) || active!==turn){void fresh.end().catch(()=>{});return;}
         chat=fresh;
       }
+      await prefs;
+      if(active!==turn || !guarded(turn))return;
       turn.phase='text';sync();
+      if(spoken || !voiceOnly)turn.audio=SQNS_TTS.begin(chat.audio);
       const result=await chat.text(message,text=>{
         if(active===turn && !turn.cancelling && guarded(turn)) receive(turn,text);
-      },undefined,selection,context);
+      },undefined,selection,context,turn.audio);
       complete(turn,result);
     }catch(e){
       if(!guarded(turn) || active!==turn)return;
       if(turn.cancelling && !accessError(e.message))turn.textError=e;
       else failed(turn,e);
-    }
+    }finally{SQNS_TTS.finish(turn.audio);}
   }
   async function readSpeed() {
     const key=identity(),generation=epoch,a=OMEGA_LINK.actor();
     if(!a || !key)return;
     const apply=res=>{
-      if(epoch===generation && identity()===key && res?.ok)
-        rate=validRate(res.sections?.assistant?.effective?.answerDisplaySpeed);
+      if(epoch!==generation || identity()!==key || !res?.ok)return;
+      const eff=res.sections?.assistant?.effective;
+      rate=validRate(eff?.answerDisplaySpeed);
+      voiceOnly=eff?.ttsVoiceOnly!==false;
+      if(dialogueSound===null && typeof eff?.ttsEnabled==='boolean'){
+        dialogueSound=eff.ttsEnabled;
+        if(dialogueSound && !document.hidden)void SQNS_TTS.enable();
+      }
     };
     try{
       const cached=await SQNS_GCAL_SERVER.userPreferences({op:'prefsPeek',employeeId:a.employee});
-      apply(cached);
-      if(!cached?.ok)apply(await SQNS_GCAL_SERVER.userPreferences({op:'prefsGet',employeeId:a.employee}));
+      if(cached?.ok)await apply(cached);
+      else void SQNS_GCAL_SERVER.userPreferences({op:'prefsGet',employeeId:a.employee}).then(apply).catch(()=>{});
     }catch{}
   }
   function show() {
@@ -714,6 +737,7 @@ const SQNS_ASSISTANT_UI = (() => {
     (d?.classList.contains('omega-launch')?d:launcher||d)?.focus({preventScroll:true});
   }
   function reset(showPanel,invalid=false) {
+    SQNS_TTS.disable();audioReply=dialogueSound=null;dictated=false;voiceOnly=true;
     abortVoice();epoch++;const old=chat;chat=null;scope=identity();requiresReset=false;
     if(last)stopClock(last);
     active=last=null;unread=false;stick=true;rate=125;confirmMode='';
@@ -928,6 +952,7 @@ const SQNS_ASSISTANT_UI = (() => {
     endVoiceCue(s);
     if(s.context)setTimeout(()=>s.context.close().catch(()=>{}),Math.max(0,(s.endCueAt||0)-performance.now()));
     field._voiceAssembly=null;
+    if(text)dictated=true;
     field.value=text?[s.draft.trimEnd(),text].filter(Boolean).join(' '):s.draft;
     field.readOnly=false;
     setStatus(message);layoutInput();refreshVoice();sync();
@@ -943,7 +968,7 @@ const SQNS_ASSISTANT_UI = (() => {
   async function startVoice(locked){
     if(VOICE.session || !opened || requiresReset || confirmMode || document.hidden || (active && active.phase!=='text'))return;
     if(!identity() || identity()!==scope){reset(true,true);setStatus('Проверьте вход в SQNS.');return;}
-    globalThis.OmegaTTS?.stop?.();
+    SQNS_TTS.stop();
     const s=VOICE.session={locked,parts:[],partial:'',draft:field.value,origin:voiceContext(),auto:false};
     const current=()=>VOICE.session===s && opened && identity()===scope && !document.hidden;
     function observe(){
@@ -1059,12 +1084,58 @@ const SQNS_ASSISTANT_UI = (() => {
     for(const name of ['pointerup','pointercancel','lostpointercapture'])mic.addEventListener(name,release);
     window.addEventListener('blur',()=>{if(VOICE.press)abortVoice();});
   }
+  let dictated=false,voiceOnly=true,dialogueSound=null,audioReply=null;
+  function refreshTTS(){
+    const tts = SQNS_TTS, toggle = root?.querySelector('[data-a=tts-toggle]');
+    if (!toggle || !tts) return;
+    const pending = tts.busy && !tts.playing;
+    toggle.classList.toggle('audible',!!tts.playing);
+    toggle.classList.toggle('armed',!!(tts.armed || tts.busy));
+    toggle.setAttribute('aria-pressed',String(!!tts.armed));
+    toggle.setAttribute('aria-busy',String(!!pending));
+    const label = tts.busy ? (pending ? 'Отменить подготовку звука' : 'Остановить озвучку') :
+      tts.armed ? 'Автоозвучка включена. Удерживайте для выключения' :
+      'Озвучить ответ. Удерживайте для автоозвучки';
+    toggle.title=label;
+    toggle.setAttribute('aria-label',label+'. Синтезированный голос ИИ');
+  }
+
+
+  function bindTTS(){
+    const tts=SQNS_TTS,button=root.querySelector('[data-a=tts-toggle]');
+    let timer,held=false;
+    function soundAction(hold){
+      if(!opened || document.hidden || !scope || identity()!==scope || VOICE.session || confirmMode)return;
+      if((tts.busy && !hold) || tts.armed){
+        if(!tts.busy && !hold)return;
+        dialogueSound=false;tts.disable();return;
+      }
+      if(tts.busy)tts.stop();
+      if(!hold && audioReply && chat && !active)return void tts.replay(audioReply,chat.audio);
+      dialogueSound=true;void tts.enable();
+    }
+    button.addEventListener('pointerdown',e=>{
+      if(!e.isTrusted || !e.isPrimary || e.button!==0)return;
+      held=false;button.setPointerCapture(e.pointerId);
+      timer=setTimeout(()=>{held=true;soundAction(true);},450);
+    });
+    for(const name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>clearTimeout(timer));
+    button.addEventListener('contextmenu',e=>e.preventDefault());
+    button.addEventListener('click',e=>{if(e.isTrusted && (!held || !e.detail))soundAction(false);});
+    window.addEventListener('omega-tts-state',()=>{
+      refreshTTS();
+      if(tts.status && tts.status!=='Озвучка…')setStatus(tts.status);
+    });
+    window.addEventListener('omega-sound-notice',()=>setStatus('Синтезированный голос ИИ. Ответ могут услышать окружающие.'));
+    refreshTTS();
+  }
   function mount() {
     if(host){if(!host.isConnected)document.body.append(host);return;}
     host=document.createElement('div');host.id='sqns-omega-assistant';
     root=host.attachShadow({mode:'closed'});
     root.innerHTML='<style>'+CSS+'</style><section class="panel" role="region" aria-label="Диалог с Омегой" inert>'+
       '<header class="hd"><div class="brand"><img alt="" draggable="false"><strong>ОМЕГА</strong></div>'+
+      voiceIcon('tts-toggle','Озвучка','<path d="M3 8h3l4-4v12l-4-4H3zM13 7q3 3 0 6m2-8q5 5 0 10"/>')+
       button('new','Новый диалог','new')+button('hide','Свернуть диалог','hide')+button('end','Завершить диалог','end')+'</header>'+
       '<div class="thread-wrap"><div class="thread" role="log" aria-label="Переписка" aria-live="polite"></div>'+
       button('bottom','К последнему сообщению','bottom','hidden').replace('icon bottom','icon jump')+'</div>'+
@@ -1075,9 +1146,9 @@ const SQNS_ASSISTANT_UI = (() => {
     root.querySelector('.brand img').src=SQNS_OMEGA_LOGO;
     panel=root.querySelector('.panel');thread=root.querySelector('.thread');field=root.querySelector('textarea');send=root.querySelector('.send');
     jump=root.querySelector('.jump');confirmation=root.querySelector('.confirm');globalNotice=root.querySelector('.global');
-    bindVoice();refreshVoice();root.addEventListener('click',action);
+    bindTTS();bindVoice();refreshVoice();root.addEventListener('click',action);
     root.addEventListener('keydown',e=>e.stopPropagation());
-    field.addEventListener('input',()=>{layoutInput();sync();});
+    field.addEventListener('input',()=>{if(!field.value.trim())dictated=false;layoutInput();sync();});
     field.addEventListener('keydown',e=>{
       if(e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.isComposing){e.preventDefault();if(!active && !confirmMode)void sendMessage();}
     });

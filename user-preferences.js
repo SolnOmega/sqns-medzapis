@@ -625,6 +625,10 @@
     } else if (section === 'assistant') {
       const sec = state.sections?.assistant;
       values = {
+        ttsEnabled: sec?.effective?.ttsEnabled===true,
+        ttsVoiceOnly: sec?.effective?.ttsVoiceOnly!==false,
+        ttsVoice: sec?.effective?.ttsVoice || 'F5',
+        ttsSpeed: sec?.effective?.ttsSpeed ?? 1.45,
         voiceAutoSend: sec?.effective?.voiceAutoSend === true,
         voiceEngine: sec?.effective?.voiceEngine || 'none',
         answerDisplaySpeed: Number.isInteger(sec?.effective?.answerDisplaySpeed) && sec.effective.answerDisplaySpeed >= 15 && sec.effective.answerDisplaySpeed <= 125 && sec.effective.answerDisplaySpeed % 5 === 0 ? sec.effective.answerDisplaySpeed : 125,
@@ -647,6 +651,10 @@
   }
 
   const CSS = `
+  [data-pref-form="assistant"] .dp-auto{margin:8px 0}
+  [data-pref-form="assistant"] .dp-auto input{flex:none}
+  [data-pref-form="assistant"] select[data-tts]{margin-top:6px}
+  [data-pref-form="assistant"] label.dp-l{display:block}
   .dp-pref-badge{margin-left:auto;font-size:10px;font-weight:800;letter-spacing:.02em;text-transform:none;border-radius:999px;padding:2px 8px;white-space:nowrap}
   .dp-pref-badge.ok{background:#dcfce7;color:#166534}
   .dp-pref-badge.warn{background:#fef3c7;color:#92400e}
@@ -845,6 +853,14 @@
         '<label class="dp-l" for="sqnsmz-pref-voice" style="display:block">Голосовой ввод</label>' +
         '<select id="sqnsmz-pref-voice" data-pref-voice>' + engines.map((e) => '<option value="' + esc(e.id) + '"' + (v.voiceEngine === e.id ? ' selected' : '') + '>' + esc(e.label) + '</option>').join('') + '</select>' +
         (Object.hasOwn(sec?.effective || {}, 'voiceAutoSend') ? '<label class="dp-auto"><input type="checkbox" data-pref-auto-send' + (v.voiceAutoSend ? ' checked' : '') + '>Автоматически отправлять после диктовки</label>' : '') +
+        (Object.hasOwn(sec?.effective || {}, 'ttsVoiceOnly') ?
+        '<label class="dp-auto"><input type="checkbox" role="switch" data-tts="ttsEnabled"'+(v.ttsEnabled?' checked':'')+'>Озвучивать ответы по умолчанию</label>'+
+        '<div class="dp-hint">Для новых диалогов на ПК. Синтезированный голос ИИ могут услышать окружающие.</div>'+
+        '<select data-tts="ttsVoiceOnly" aria-label="Какие ответы озвучивать"><option value="voice"'+(v.ttsVoiceOnly?' selected':'')+'>Только на голосовые поручения</option><option value="all"'+(!v.ttsVoiceOnly?' selected':'')+'>Все ответы</option></select>'+
+        '<select data-tts="ttsVoice" aria-label="Голос озвучки">'+
+        ['F1','F2','F3','F4','F5'].map(k=>'<option value="'+k+'"'+(v.ttsVoice===k?' selected':'')+'>'+({F1:'Анна',F2:'София',F3:'Мария',F4:'Елена',F5:'Алиса'})[k]+'</option>').join('')+'</select>'+
+        '<label class="dp-l">Скорость озвучки · <output data-tts-label>'+String(v.ttsSpeed).replace('.',',')+'×</output>'+
+        '<input type="range" min="0.8" max="1.6" step="0.05" data-tts="ttsSpeed" aria-label="Скорость озвучки" style="width:100%;margin:0;accent-color:#6366f1;height:34px" value="'+v.ttsSpeed+'"></label>':'')+
         (Object.hasOwn(sec?.effective || {}, 'answerDisplaySpeed') ? '<label class="dp-l" for="sqnsmz-pref-answer-speed" style="display:block">Скорость отображения ответа</label>' +
         '<input id="sqnsmz-pref-answer-speed" type="range" min="15" max="125" step="5" data-pref-answer-speed value="' + v.answerDisplaySpeed + '" style="width:100%;accent-color:#6366f1">' +
         '<div class="dp-hint" data-pref-answer-label>' + (v.answerDisplaySpeed === 125 ? 'Без ограничения' : v.answerDisplaySpeed + ' симв./с') + '</div>' : '') +
@@ -1066,6 +1082,12 @@
 
     if (section === 'assistant' && sectionVisible('assistant')) {
       const v = ensureDraft('assistant', doc, helpers);
+      for(const control of P.querySelectorAll('[data-tts]'))control.addEventListener('input',()=>{
+        const key=control.dataset.tts;
+        v[key]=key==='ttsEnabled'?control.checked:key==='ttsVoiceOnly'?control.value==='voice':
+          key==='ttsSpeed'?Number(control.value):control.value;
+        if(key==='ttsSpeed')P.querySelector('[data-tts-label]').textContent=String(v.ttsSpeed).replace('.',',')+'×';
+      });
       P.querySelector('[data-pref-auto-send]')?.addEventListener('change', e => { v.voiceAutoSend = e.target.checked; });
       P.querySelector('[data-pref-voice]')?.addEventListener('change', (e) => { v.voiceEngine = e.target.value; });
       P.querySelector('[data-pref-style]')?.addEventListener('change', (e) => { v.style = e.target.value || null; });
@@ -1079,6 +1101,8 @@
           ...(v.voiceEngine === 'server' ? {voiceEngine: v.voiceEngine} : {}),
           ...(Object.hasOwn(state.sections?.assistant?.effective || {}, 'voiceAutoSend') ? {voiceAutoSend:v.voiceAutoSend} : {}),
           ...(Object.hasOwn(state.sections?.assistant?.effective || {}, 'answerDisplaySpeed') ? {answerDisplaySpeed: v.answerDisplaySpeed} : {}),
+          ...(Object.hasOwn(state.sections?.assistant?.effective || {},'ttsVoiceOnly') ?
+            {ttsEnabled:v.ttsEnabled,ttsVoiceOnly:v.ttsVoiceOnly,ttsVoice:v.ttsVoice,ttsSpeed:v.ttsSpeed}:{}),
           style: v.style || null,
         });
         btn.disabled = false;

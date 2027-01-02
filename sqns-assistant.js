@@ -25,6 +25,38 @@ const SQNS_ASSISTANT = (() => {
       if (!actor || !instance || !link.valid(actor,instance)) closed = true;
       need(!closed,'changed_actor');
     }
+    // Same local endpoint and actor as the text stream. GM can deliver the
+    // reader before the HTTP status. T3 validates every binary frame.
+    async function audio(op,key,id,signal){
+      check();
+      const body={tab,task,request:key.request,revision:key.revision,id};
+      const command={op,task,body};
+      if(op!=='audio')return send(command,null,true);
+      const headers={'Content-Type':'application/json','X-Omega-Bridge':'2','X-Omega-Answer':'1'};
+      if(workspace)headers['X-Omega-Screen']='1';
+      if(schedule)headers['X-Omega-Schedule']=headers['X-Omega-Tasks']='1';
+      return new Promise((resolve,reject)=>{
+        let handle,reader;
+        function fail(){
+          reject(Error('audio'));
+          reader?.cancel().catch(()=>{});
+        }
+        function read(r){
+          if(signal.aborted || reader)return;
+          if((r.finalUrl && r.finalUrl!==url) || (r.status && r.status!==200))return fail();
+          if(!r.response?.getReader)return;
+          reader=r.response.getReader();
+          resolve({async read(){check();const part=await reader.read();check();return part;},
+            cancel:()=>reader.cancel()});
+        }
+        if(signal.aborted)return fail();
+        handle=GM_xmlhttpRequest({url,method:'POST',anonymous:true,redirect:'error',headers,
+          data:JSON.stringify({origin:location.origin,actor,instance,tab,command}),
+          responseType:'stream',fetch:true,onloadstart:read,onreadystatechange:read,
+          onload:r=>{read(r);if(!reader)fail();},onabort:fail,onerror:fail,ontimeout:fail});
+        signal.addEventListener('abort',()=>{fail();handle?.abort();},{once:true});
+      });
+    }
     async function send(command, stream, verified=false) {
       check();
       if (!verified && command.op !== 'start') {
@@ -35,6 +67,7 @@ const SQNS_ASSISTANT = (() => {
       if(schedule)headers['X-Omega-Tasks']='1';
       if(schedule)headers['X-Omega-Schedule']='1';
       if(workspace)headers['X-Omega-Screen']='1';
+      if(stream?.audio)Object.assign(headers,{'X-Omega-Audio':'3','X-Omega-TTS':tab,'X-Omega-TTS-Mode':'dialogue'});
       if (stream) Object.assign(headers,{Accept:'application/x-ndjson','X-Omega-Preview':'1','X-Omega-Text':'1'});
       const data = JSON.stringify({origin:location.origin,actor,instance,tab,command});
       need(new TextEncoder().encode(data).length <= 65536,'too_large');
@@ -87,6 +120,7 @@ const SQNS_ASSISTANT = (() => {
                 buffer=buffer.slice(pos+1);
                 check();
                 need(['task','request','revision'].every(k=>event[k]===command[k]) && event.seq===++seq);
+                if(event.kind==='answer_start' && stream.audio)SQNS_TTS.stream(stream.audio,stream.turn.key);
                 if (event.kind==='end') {
                   need(event.status===200,'end_'+event.status);
                   stream.end(batch);
@@ -224,7 +258,7 @@ const SQNS_ASSISTANT = (() => {
       }
       throw Error('pending');
     }
-    async function text(message,onText=()=>{},onEnd=()=>{},selection=null,old=capture()) {
+    async function text(message,onText=()=>{},onEnd=()=>{},selection=null,old=capture(),audio=null) {
       check();
       need(!pending && !ending,'busy');
       need(typeof message==='string' && message.trim(),'empty');
@@ -254,7 +288,7 @@ const SQNS_ASSISTANT = (() => {
       }
       const turn=pending={old,key:{task,revision,request:id()}};
       try {
-        const value=await send({...turn.key,...fields},{turn,
+        const value=await send({...turn.key,...fields},{turn,audio,
           delta:(s,b)=>{ if (!ending && pending===turn && !turn.stopping) onText(s,b); },
           end:onEnd
         });
@@ -271,7 +305,7 @@ const SQNS_ASSISTANT = (() => {
         return {...await query(turn),recovered:true,recoveryReason:reason};
       }
     }
-    return {text, async voiceTicket(){
+    return {text,audio, async voiceTicket(){
         need(!ending && !pending,'busy');
         const result=await send({op:'voice_ticket',task});
         check();

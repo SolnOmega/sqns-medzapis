@@ -561,6 +561,10 @@ const SQNS_GCAL_SERVER = (() => {
       takeIds('startupCalendarIds'); takeIds('lastCalendarIds');
     } else if (section === 'assistant') {
       takeStr('voiceEngine'); takeBool('voiceAutoSend'); takeStr('style');
+      takeBool('ttsEnabled'); takeBool('ttsVoiceOnly'); takeStr('ttsVoice');
+      const rate=raw.ttsSpeed;
+      if(rate===null || typeof rate==='number' && rate>=0.8 && rate<=1.6 && Math.round(rate*20)/20===rate)
+        out.ttsSpeed=rate;
       const speed = raw.answerDisplaySpeed;
       if (speed === null || Number.isInteger(speed) && speed >= 15 && speed <= 125 && speed % 5 === 0)
         out.answerDisplaySpeed = speed;

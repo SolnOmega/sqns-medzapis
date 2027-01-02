@@ -374,30 +374,5 @@ registerProcessor('omega-voice-capture', OmegaVoiceCapture);
     }};
   }
 
-  async function probe(){
-    if(active || !confirm('Проверка микрофона ОМЕГИ. После разрешения доступа произнесите «Омега, проверка связи, один два три». Запись длится 6 секунд. Команда не будет выполнена.')) return;
-    let chat,updates=0,live=0,recording=false,timeout,stop;
-    let result;
-    try {
-      chat=await SQNS_ASSISTANT.start();
-      result=await new Promise((resolve,reject)=>{
-        const rec=record(chat,{
-          ready(){recording=true;stop=setTimeout(()=>{recording=false;rec.finish();},6000);},
-          text(a){updates++;if(recording && a.hasText) live++;},
-          final(text){resolve(text.trim()?'FINAL':'EMPTY');},
-          error(code){resolve('ERROR '+(/^[a-zA-Z0-9_-]{1,40}$/.test(code)?code:'unknown'));},
-          cancel(){resolve('CANCEL');}
-        });
-        timeout=setTimeout(()=>rec.cancel(),90000);
-      });
-    } catch(e){result='ERROR '+(/^http_\d+$/.test(e.message)?e.message:e.name);}
-    finally {
-      clearTimeout(timeout); clearTimeout(stop);
-      if(chat) await chat.end().catch(()=>{});
-    }
-    const report='AC71 '+result+' updates='+updates+' live='+live;
-    GM_setClipboard(report,'text');
-    alert(report+'\nРезультат скопирован.');
-  }
-  return {record,probe};
+  return {record};
 })();

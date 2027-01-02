@@ -560,7 +560,7 @@ const SQNS_GCAL_SERVER = (() => {
       takeStr('skin'); takeStr('nonWorkingOverlay'); takeStr('startupMode');
       takeIds('startupCalendarIds'); takeIds('lastCalendarIds');
     } else if (section === 'assistant') {
-      takeStr('voiceEngine'); takeStr('style');
+      takeStr('voiceEngine'); takeBool('voiceAutoSend'); takeStr('style');
       const speed = raw.answerDisplaySpeed;
       if (speed === null || Number.isInteger(speed) && speed >= 15 && speed <= 125 && speed % 5 === 0)
         out.answerDisplaySpeed = speed;

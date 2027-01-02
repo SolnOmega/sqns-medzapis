@@ -177,7 +177,7 @@ const SQNS_ASSISTANT_UI = (() => {
   .jump{position:absolute;right:13px;bottom:9px;box-shadow:0 3px 14px #06101a38;z-index:1}
   .jump.ready{background:#e4bd70;border-color:#e4bd70;color:#142331;animation:omega-answer-ready 1.8s ease-in-out infinite}
   @keyframes omega-answer-ready{0%,100%{box-shadow:0 3px 14px #06101a38,0 0 0 1px #e4bd7055}50%{box-shadow:0 3px 14px #06101a38,0 0 0 5px #e4bd7033,0 0 14px #e4bd7055}}
-  .composer{flex:none;padding:10px 12px 12px;background:#fff;border-top:1px solid #e2e8f0}.actions{display:flex;align-items:flex-end;gap:7px}
+  .composer{flex:none;padding:10px 12px 12px;background:#fff;border-top:1px solid #e2e8f0}.actions{display:flex;align-items:flex-end;gap:9px}
   textarea{flex:1;min-width:0;display:block;width:100%;min-height:42px;max-height:min(132px,24dvh);font-size:14px;line-height:21px;padding:9px 11px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;resize:none;overflow:auto;outline:none}
   textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.15)}
   .actions .icon{width:42px;height:42px}.send{background:linear-gradient(135deg,#0ea5a3,#6366f1);border:0;color:#fff}
@@ -187,6 +187,43 @@ const SQNS_ASSISTANT_UI = (() => {
   .confirm-box strong{font-size:17px}.confirm-box p{font-size:14px;line-height:1.45;color:#334155;margin:10px 0 16px}
   .confirm-actions{display:flex;justify-content:flex-end;gap:8px}.confirm-actions .yes{background:linear-gradient(135deg,#0ea5a3,#6366f1);border:0;color:#fff}
   @media(prefers-reduced-motion:reduce){.panel,.panel.open,.send svg>*{transition:none}.progress i,.jump.ready{animation:none}}
+  .actions [data-a=voice] .nav-well,.actions [data-a=voice][aria-pressed=true] .nav-well{width:var(--nav-disc);height:var(--nav-disc);border:1px solid #e4bd70;border-radius:50%;background:radial-gradient(circle at 30% 23%,#dab16e,#8c6141 58%,#503b58);color:#fff3dc;box-shadow:0 0 13px #d4a25740;transition:transform 310ms cubic-bezier(.22,.72,.24,1)}
+  .actions .voice-held .nav-well,.actions .recording .nav-well,.actions .voice-locked .nav-well{transform:translateY(var(--voice-rise,0px)) scale(1.55)}
+  .actions .voice-held .nav-well{box-shadow:0 0 0 3px #ffd68f55,0 0 23px #ffd68f80}
+  .actions .recording .nav-well{animation:voice-glow 880ms ease-in-out infinite alternate}
+  @keyframes voice-glow{from{box-shadow:0 0 0 2px #ffd68f88,0 0 12px #ffcf7e85}to{box-shadow:0 0 0 5px #ffd68f45,0 0 30px #dfa58c,0 0 17px #e6a8efb0 inset}}
+  .voice-live{position:absolute;inset:auto 8px calc(var(--mobile-bar-height) + 6px);z-index:34;border:1px solid var(--inb);border-radius:16px;background:var(--bg3);color:var(--tx);box-shadow:0 6px 32px #06101aaa;padding:12px}
+  .voice-live{z-index:35;pointer-events:none;bottom:calc(var(--mobile-bar-height) + 8px);display:flex;flex-direction:column}.voice-live small{display:block;color:var(--gold);margin-bottom:3px;flex:1}.voice-live span{overflow-wrap:anywhere}
+  .voice-live-head{display:flex;align-items:center;flex:none}.voice-live-scroll{min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;overflow-anchor:none}.voice-live.locked .voice-live-scroll{pointer-events:auto}
+  .voice-live .voice-hypothesis-tail{animation:voice-hypothesis-in 110ms cubic-bezier(.22,.72,.24,1) both}
+  @keyframes voice-hypothesis-in{from{opacity:.76}to{opacity:1}}
+  @media(prefers-reduced-motion:reduce){.voice-live .voice-hypothesis-tail{animation:none}}
+  .voice-live.raised{bottom:calc(var(--mobile-bar-height) + 52px)}
+  .voice-live button{pointer-events:auto;flex:none;margin-left:10px}
+  .voice-live button[hidden]{display:none}
+  .voice-live .voice-hint{clear:both;display:block;margin:6px 0 0;color:var(--tx3);font-size:11px}
+  .voice-live .voice-hint[hidden]{display:none}
+  @media(prefers-reduced-motion:reduce){.actions .recording .nav-well{animation:none}.actions [data-a=voice] .nav-well{transition:none}}
+  .voice-icon{display:grid;place-items:center;flex:none;width:38px;height:38px;border:1px solid var(--inb);background:var(--bg2);color:var(--tx2);border-radius:12px;cursor:pointer;padding:0}
+.voice-live [data-a=voice-cancel-record]{width:30px;height:30px;margin-left:6px}
+  .voice-live{max-height:min(35dvh,200px);overflow:hidden}
+  .actions [data-a=voice] .nav-well{position:relative;transform:translateX(var(--voice-shift,0px));isolation:isolate}
+  .actions [data-a=voice].voice-side .nav-well{transition:none}
+  .actions [data-a=voice].voice-held .nav-well,.actions [data-a=voice].recording .nav-well,.actions [data-a=voice].voice-locked .nav-well{transform:translateY(var(--voice-rise,0px)) scale(1.55)}
+  .voice-gesture{position:absolute;bottom:calc(var(--mobile-bar-height) + 26px);left:50%;transform:translateX(-50%);z-index:37;white-space:nowrap;pointer-events:none;border:1px solid var(--chrome-border);border-radius:20px;background:var(--chrome-bg);color:var(--chrome-muted);font-size:12px;padding:8px 14px;box-shadow:0 4px 14px #06101a55}
+  .voice-gesture.ready{color:var(--chrome-gold);border-color:var(--chrome-gold)}
+
+  .composer{position:relative;--bg3:#fff;--bg2:#f8fafc;--inb:#cbd5e1;--tx:#0f172a;--tx2:#334155;--tx3:#475569;--gold:#4338ca;--chrome-gold:#4338ca;--chrome-bg:#fff;--chrome-border:#cbd5e1;--chrome-muted:#475569;--mobile-bar-height:100%;--nav-disc:38px}
+  .actions .mic{background:transparent;border:none;touch-action:none;user-select:none;position:relative;z-index:36}
+  .mic .nav-well{display:grid;place-items:center}
+  .mic.voice-locked .nav-well{pointer-events:auto}
+  .actions [data-a=voice] .nav-well{background:linear-gradient(135deg,#0ea5a3,#6366f1);border-color:#6366f1;color:white}
+  .actions .mic.voice-side .nav-well{transform:translate(clamp(-76px,var(--voice-shift,0px),52px),-42px)}
+  .voice-live,.voice-gesture{box-shadow:0 6px 24px #0f172a29}
+  .voice-live [data-a=voice-done]{font-size:13px;padding:6px 10px;max-width:48%;white-space:normal}
+  .voice-live small{min-width:0;overflow-wrap:anywhere}
+  .voice-live .voice-icon{padding:0}
+  .voice-live[hidden],.voice-gesture[hidden]{display:none}
   `;
   const lineIcon = shape => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+shape+'</svg>';
   const icons = {
@@ -266,10 +303,13 @@ const SQNS_ASSISTANT_UI = (() => {
     if(!root) return;
     const pending=!!active, stoppable=pending && active.phase==='text' && !active.cancelling;
     send.classList.toggle('stoppable',pending && ['text','cancel'].includes(active.phase));
-    send.disabled=!!confirmMode || (pending?!stoppable:requiresReset || !field.value.trim());
+    const recording=!!VOICE.session;
+    thread.inert=recording;
+    root.querySelector('.mic').disabled=!!confirmMode || requiresReset || (!recording && pending && !stoppable);
+    send.disabled=recording || !!confirmMode || (pending?!stoppable:requiresReset || !field.value.trim());
     const label=send.classList.contains('stoppable')?'Остановить запрос':'Отправить';
     send.title=label; send.setAttribute('aria-label',label);
-    for(const action of ['new','end']) root.querySelector('[data-action='+action+']').disabled=!!confirmMode || pending && active.phase!=='uncertain';
+    for(const action of ['new','end']) root.querySelector('[data-action='+action+']').disabled=recording || !!confirmMode || pending && active.phase!=='uncertain';
     dockState(); syncJump();
   }
   function guarded(turn) {
@@ -543,7 +583,7 @@ const SQNS_ASSISTANT_UI = (() => {
   }
   function complete(turn,value) {
     if(!guarded(turn) || active!==turn || turn.settled) return;
-    turn.settled=true;turn.recover.hidden=true;turn.progress.hidden=true;
+    turn.confirmed=true;turn.settled=true;turn.recover.hidden=true;turn.progress.hidden=true;
     const answer=value?.text ?? '';
     if(typeof answer!=='string' || !answer.startsWith(turn.source)){
       turn.ended=true;flush(turn);
@@ -620,7 +660,7 @@ const SQNS_ASSISTANT_UI = (() => {
     }
   }
   async function sendMessage(selection=null,title="") {
-    if(active || requiresReset || confirmMode || (!selection && !field.value.trim()))return;
+    if(VOICE.session || active || requiresReset || confirmMode || (!selection && !field.value.trim()))return;
     if(!identity()){setStatus('Омега доступна после входа в SQNS и подключения к локальному серверу.');return;}
     if(scope!==identity()){reset(true,true);scope=identity();}
     const message=selection?title:field.value.trim();if(!message)return;
@@ -668,13 +708,13 @@ const SQNS_ASSISTANT_UI = (() => {
   }
   function hide() {
     if(!opened)return;
-    scrollState();flush(last);opened=false;confirmMode='';confirmation.hidden=true;
+    abortVoice();scrollState();flush(last);opened=false;confirmMode='';confirmation.hidden=true;
     panel.classList.remove('open');panel.inert=true;sync();
     const d=dock(),launcher=d?.getRootNode().querySelector('.dock[data-layout=launcher]:not(.expanded) .dock-launch');
     (d?.classList.contains('omega-launch')?d:launcher||d)?.focus({preventScroll:true});
   }
   function reset(showPanel,invalid=false) {
-    epoch++;const old=chat;chat=null;scope=identity();requiresReset=false;
+    abortVoice();epoch++;const old=chat;chat=null;scope=identity();requiresReset=false;
     if(last)stopClock(last);
     active=last=null;unread=false;stick=true;rate=125;confirmMode='';
     if(root){
@@ -685,7 +725,7 @@ const SQNS_ASSISTANT_UI = (() => {
     if(old && !invalid)void old.end().catch(()=>{});
   }
   function ask(mode) {
-    if(active && active.phase!=='uncertain')return;
+    if(VOICE.session || active && active.phase!=='uncertain')return;
     if(!chat && !thread.childElementCount && !field.value.trim()){reset(mode==='new');return;}
     confirmMode=mode;confirmation.hidden=false;
     root.querySelector('.confirm-title').textContent=mode==='new'?'Начать новый диалог?':'Завершить диалог?';
@@ -704,6 +744,321 @@ const SQNS_ASSISTANT_UI = (() => {
     }
     if(key==='send'){if(active)void cancelTurn(active);else void sendMessage();}
   }
+  function voiceIcon(action, label, shape, hidden = false) {
+    return '<button type="button" class="voice-icon" data-a="' + action + '" aria-label="' + label +
+      '" title="' + label + '"' + (hidden ? ' hidden' : '') + '>' + voiceSVG(shape) + '</button>';
+  }
+  function voiceSVG(shape, cls = '') {
+    return '<svg class="' + cls + '" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + shape + '</svg>';
+  }
+  function voiceMarkup(){
+    return '<div class="voice-live" hidden><div class="voice-live-head"><small></small><button class="b bs plain" data-a="voice-done" hidden>Остановить</button>' + voiceIcon('voice-cancel-record','Отменить диктовку','<path d="M5 5l10 10M15 5L5 15"/>',true) + '</div>' +
+      '<div class="voice-live-scroll"><span></span></div><i class="voice-hint" hidden>↑ Зафиксировать · ← Отменить · → В черновик</i></div>' +
+      '<div class="voice-gesture" hidden></div>';
+  }
+  function voiceText(session) {
+    return session.assembly ? session.assembly.text() : [...session.parts, session.partial].filter(Boolean).join(' ');
+  }
+
+  // The actual hypothesis is available immediately. Only the changed suffix
+  // gets a short opacity transition; no queued characters or delayed results.
+  function updateVoiceLiveText(node, text, session = null) {
+    if (!node) return false;
+    const key = session ? (session.hypothesisVisualKey ||= Symbol()) : null;
+    const previous = key && node._voiceHypothesisKey === key ? node.textContent : '';
+    node._voiceHypothesisKey = key;
+    if (node.textContent === text) return false;
+    if (!session || !text || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      node.textContent = text;
+      return true;
+    }
+    let common = 0;
+    while (common < previous.length && common < text.length && previous[common] === text[common]) common++;
+    if (common === text.length) {
+      node.textContent = text;
+      return true;
+    }
+    // When the model changes part of a word, fade that entire changed word.
+    while (common > 0 && !/\s/.test(text[common - 1]) &&
+      !/\s/.test(text[common] || ' ') && !/\s/.test(previous[common] || ' ')) common--;
+    const tail = document.createElement('span');
+    tail.className = 'voice-hypothesis-tail';
+    tail.textContent = text.slice(common);
+    node.replaceChildren(document.createTextNode(text.slice(0, common)), tail);
+    return true;
+  }
+
+  // Stable nodes are appended once; only the hypothesis tail is replaced.
+  function updateVoiceV2(node, field, session, status) {
+    const value = session.assembly;
+    let changed = false;
+    if (node) {
+      if (node._voiceAssembly !== value) {
+        node._voiceAssembly = value;
+        node._voiceParts = 0;
+        node._voiceTail = document.createElement('span');
+        node.replaceChildren(node._voiceTail);
+        changed = true;
+      }
+      while (node._voiceParts < value.parts.length) {
+        node.insertBefore(document.createTextNode(value.parts[node._voiceParts++]),node._voiceTail);
+        changed = true;
+      }
+      changed = updateVoiceLiveText(node._voiceTail,value.hasText ? value.tail : status,session) || changed;
+    }
+    if (field) {
+      if (field._voiceAssembly !== value) {
+        field._voiceAssembly = value; field._voiceParts = 0; field._voiceOffset = 0; field._voiceTail = '';
+        field.value = '';
+      }
+      const added = value.parts.slice(field._voiceParts).join('');
+      const oldTail = field._voiceTail;
+      if (added || oldTail !== value.tail) {
+        field.setRangeText(added+value.tail,field._voiceOffset,field._voiceOffset+oldTail.length,'end');
+        field._voiceOffset += added.length; field._voiceParts = value.parts.length;
+        field._voiceTail = value.tail;
+        layoutInput();
+      }
+    }
+    return changed;
+  }
+
+  // Follow new text until the reader scrolls away from the bottom. Keep the
+  // position across panel repaints, independently from the conversation thread.
+  function voiceLiveScrollState(scroll) {
+    const session = VOICE.session;
+    if (!session || scroll._voiceScrollSession !== session) return;
+    const state = session.liveScroll;
+    if (!state) return;
+    state.top = scroll.scrollTop;
+    state.stick = scroll.scrollHeight - scroll.clientHeight - state.top <= 12;
+  }
+  function renderVoiceLive(live, session, status, layout = false) {
+    const scroll = live.querySelector('.voice-live-scroll');
+    const node = scroll.querySelector('span');
+    const state = session ? (session.liveScroll ||= {stick:true,top:0}) : null;
+    const fresh = scroll._voiceScrollSession !== session;
+    scroll._voiceScrollSession = session;
+    let changed;
+    if (session?.assembly) changed = updateVoiceV2(node,null,session,status);
+    else {
+      const text = session && voiceText(session);
+      node._voiceAssembly = null;
+      changed = updateVoiceLiveText(node,text || status,text ? session : null);
+    }
+    if (state && (changed || fresh || layout)) {
+      if (state.stick) scroll.scrollTop = scroll.scrollHeight;
+      else if (fresh) scroll.scrollTop = state.top;
+    }
+  }
+  function voiceCue(context, start) {
+    try {
+      if (!context || context.state !== 'running') return 0;
+      const now = context.currentTime, duration = .10;
+      const oscillator = context.createOscillator(), gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(start ? 660 : 880, now);
+      oscillator.frequency.exponentialRampToValueAtTime(start ? 880 : 550, now + duration);
+      gain.gain.setValueAtTime(.001, now);
+      gain.gain.exponentialRampToValueAtTime(.075, now + .012);
+      gain.gain.exponentialRampToValueAtTime(.001, now + duration);
+      oscillator.connect(gain); gain.connect(context.destination);
+      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+      oscillator.start(now); oscillator.stop(now + duration + .005);
+      return 110;
+    } catch { return 0; }
+  }
+  function endVoiceCue(session) {
+    if (!session.listening || session.endCueAt) return;
+    session.endCueAt = performance.now() + voiceCue(session.context, false);
+  }
+  // AC7.2. One session owns the original draft, including during async startup.
+  const VOICE={session:null,press:null};
+  function voiceContext(){
+    const c=SQNS_ASSISTANT.capture?.();
+    return !c || c.busy || c.section==='loading' ? null :
+      JSON.stringify([c.employee,c.patient,c.visit,c.card,c.hidden,c.revision,c.calendar?.revision]);
+  }
+  async function autoAllowed(op){
+    const a=OMEGA_LINK.actor();
+    try{
+      const res=await SQNS_GCAL_SERVER.userPreferences({op,employeeId:a.employee});
+      return res?.ok && (op!=='prefsGet' || !res.cached) && !res.conflicts?.assistant && !res.pendingSections?.includes('assistant') &&
+        res.sections?.assistant?.effective?.voiceAutoSend===true;
+    }catch{return false;}
+  }
+  function refreshVoice(){
+    const session=VOICE.session,press=VOICE.press,held=!!press?.held,locked=!!session?.locked;
+    const live=root.querySelector('.voice-live'),button=root.querySelector('.mic');
+    const listening=session?.listening && !session.stopping;
+    const status=session?.stopping?'Завершаю распознавание…':listening?'Слушаю…':
+      active?'Останавливаю запрос…':'Подключаю микрофон…';
+    live.hidden=!session;
+    const rise=locked?40:press?.rise||0;
+    live.classList.toggle('raised',rise>0);
+    live.classList.toggle('locked',locked);
+    if(session){
+      live.querySelector('small').textContent=listening?(locked?'● Запись зафиксирована':'● Запись'):'Ассистент';
+      const done=live.querySelector('[data-a=voice-done]');
+      done.hidden=!locked || session.stopping;
+      done.textContent=session.auto&&!session.changed?'Остановить и выполнить':'Остановить';
+      live.querySelector('[data-a=voice-cancel-record]').hidden=!locked&&!session.stopping;
+      live.querySelector('.voice-hint').hidden=!(held&&!locked);
+      renderVoiceLive(live,session,status,true);
+    }
+    button.style.setProperty('--voice-rise',-rise+'px');
+    button.style.setProperty('--voice-shift',(press?.side?press.shift:0)+'px');
+    button.classList.toggle('voice-side',!!press?.side);
+    button.classList.toggle('voice-held',held&&!press?.side);
+    button.classList.toggle('voice-locked',locked);
+    button.classList.toggle('recording',!!listening);
+    button.title=locked?'Завершить диктовку':'Диктовать';
+    button.setAttribute('aria-label',button.title);
+    const gesture=root.querySelector('.voice-gesture');
+    gesture.hidden=!press?.side || !(press.cancelRecord||press.saveRecord||press.ending);
+    gesture.classList.toggle('ready',!!press?.ready);
+    if(press?.side)gesture.textContent=(press.ready&&!press.saveRecord?'Отпустите · ':'')+
+      (press.cancelRecord?'Отменить диктовку':press.saveRecord?'Оставить черновик':'Завершить диалог');
+  }
+  function finishVoice(s,text='',message='',allow=false){
+    if(!s || VOICE.session!==s)return;
+    VOICE.session=null;
+    clearInterval(s.watch);
+    s.rec?.cancel();
+    endVoiceCue(s);
+    if(s.context)setTimeout(()=>s.context.close().catch(()=>{}),Math.max(0,(s.endCueAt||0)-performance.now()));
+    field._voiceAssembly=null;
+    field.value=text?[s.draft.trimEnd(),text].filter(Boolean).join(' '):s.draft;
+    field.readOnly=false;
+    setStatus(message);layoutInput();refreshVoice();sync();
+    if(allow && opened && !document.hidden && identity()===scope)void sendMessage();
+  }
+  function stopVoice(manual=false){
+    const s=VOICE.session;
+    if(!s || s.stopping)return;
+    if(!s.listening){finishVoice(s,'','Запись ещё не началась. Дождитесь сигнала.');return;}
+    s.stopping=true;s.manual=manual;
+    endVoiceCue(s);refreshVoice();s.rec.finish();
+  }
+  async function startVoice(locked){
+    if(VOICE.session || !opened || requiresReset || confirmMode || document.hidden || (active && active.phase!=='text'))return;
+    if(!identity() || identity()!==scope){reset(true,true);setStatus('Проверьте вход в SQNS.');return;}
+    globalThis.OmegaTTS?.stop?.();
+    const s=VOICE.session={locked,parts:[],partial:'',draft:field.value,origin:voiceContext(),auto:false};
+    const current=()=>VOICE.session===s && opened && identity()===scope && !document.hidden;
+    function observe(){
+      if(!current()){finishVoice(s);return;}
+      if(!s.changed && (!s.origin || voiceContext()!==s.origin)){s.changed=true;refreshVoice();}
+    }
+    s.watch=setInterval(observe,200);
+    field.readOnly=true;setStatus();refreshVoice();sync();
+    try{
+      s.context=new AudioContext();void s.context.resume().catch(()=>{});
+      const pref=autoAllowed('prefsGet');
+      if(active){
+        const previous=active;
+        await cancelTurn(previous);
+        if(!current())return;
+        if(!previous.confirmed || active || requiresReset){finishVoice(s,'','Остановка ответа не подтверждена.');return;}
+      }
+      flush(last);
+      if(!chat){
+        const fresh=await SQNS_ASSISTANT.start();
+        if(!current()){void fresh.end().catch(()=>{});return;}
+        chat=fresh;
+      }
+      s.auto=await pref && !s.draft.trim();
+      if(!current())return;
+      s.rec=SQNS_VOICE.record(chat,{
+        ready(){if(current()){s.listening=true;voiceCue(s.context,true);refreshVoice();}},
+        text(assembly){
+          if(!current() || !assembly)return;
+          s.assembly=assembly;
+          updateVoiceV2(null,field,s,'');
+          renderVoiceLive(root.querySelector('.voice-live'),s,'Слушаю…');
+        },
+        async final(value,auto){
+          if(!current()){finishVoice(s);return;}
+          endVoiceCue(s);
+          const text=value.trim();
+          if(!text){finishVoice(s,'','Не расслышал речь. Попробуйте ещё раз.');return;}
+          const send=s.stopping && !s.manual && auto && s.auto && await autoAllowed('prefsPeek');
+          if(!current()){finishVoice(s);return;}
+          observe();
+          finishVoice(s,text,s.changed?'Карта или визит изменились. Проверьте черновик.':
+            !s.stopping?'Достигнут лимит записи. Проверьте черновик.':
+            !send?'Проверьте черновик.':'',send&&!s.changed);
+        },
+        cancel(){finishVoice(s);},
+        error(code){finishVoice(s,'',code==='NotAllowedError'?'Разрешите доступ к микрофону в браузере.':
+          code==='NotFoundError'?'Микрофон не найден.':'Диктовка прервана. Проверьте микрофон и подключение.');}
+      });
+    }catch(e){finishVoice(s,'',accessError(e.message)?'Нет доступа к Омеге.':'Не удалось начать диктовку. Проверьте подключение и микрофон.');}
+  }
+  function abortVoice(){
+    clearTimeout(VOICE.press?.timer);VOICE.press=null;
+    if(VOICE.session)finishVoice(VOICE.session);
+    else if(root)refreshVoice();
+  }
+  function bindVoice(){
+    const mic=root.querySelector('.mic');
+    mic.addEventListener('contextmenu',e=>e.preventDefault());
+    root.querySelector('.voice-live-scroll').addEventListener('scroll',e=>voiceLiveScrollState(e.target));
+    root.addEventListener('click',e=>{
+      if(!e.isTrusted)return;
+      const a=e.target.closest('button')?.dataset.a;
+      if(a==='voice-cancel-record')abortVoice();
+      if(a==='voice-done')stopVoice();
+      if(a==='voice' && e.detail===0 && !mic.disabled)VOICE.session?stopVoice():void startVoice(true);
+    });
+    mic.addEventListener('pointerdown',e=>{
+      if(!e.isTrusted || !e.isPrimary || e.button!==0 || mic.disabled || VOICE.press)return;
+      e.preventDefault();
+      if(VOICE.session){stopVoice();return;}
+      mic.setPointerCapture(e.pointerId);
+      const p=VOICE.press={id:e.pointerId,x:e.clientX,y:e.clientY,rise:0,held:false};
+      p.timer=setTimeout(()=>hold(p),290);
+    });
+    function hold(p){
+      if(VOICE.press!==p || p.held || p.side)return;
+      clearTimeout(p.timer);p.held=true;void startVoice(false);
+    }
+    mic.addEventListener('pointermove',event=>{
+      const press=VOICE.press;
+      if(!press || press.id!==event.pointerId || VOICE.session?.locked)return;
+      const travel=press.y-event.clientY,dx=event.clientX-press.x;
+      if(!press.held && (press.side || Math.abs(dx)>=12 && Math.abs(dx)>Math.abs(travel)*1.25)){
+        clearTimeout(press.timer);press.side=true;press.shift=Math.max(0,Math.min(76,dx));
+        press.ending=dx>0 && !active && !!(chat || last || field.value.trim());
+        press.ready=dx>=52 && press.ending;refreshVoice();return;
+      }
+      if(!press.held && travel>=18)hold(press);
+      if(!press.held)return;
+      if(press.saveRecord || !press.cancelRecord && dx>=52 && dx>Math.abs(travel)*1.25){
+        if(!press.saveRecord){press.saveRecord=press.side=press.ready=true;stopVoice(true);}
+        press.shift=Math.min(76,Math.max(0,dx));press.rise=0;
+      }else if(press.cancelRecord || dx<=-52 && -dx>Math.abs(travel)*1.25){
+        press.cancelRecord=press.side=press.ready=true;
+        finishVoice(VOICE.session);press.shift=Math.max(-76,Math.min(0,dx));press.rise=0;
+      }else{
+        press.rise=Math.max(0,Math.min(40,travel/1.4));
+        if(VOICE.session && travel>=56)VOICE.session.locked=true;
+      }
+      refreshVoice();
+    });
+    function release(e){
+      const p=VOICE.press;
+      if(!p || p.id!==e.pointerId)return;
+      clearTimeout(p.timer);VOICE.press=null;
+      if(e.type!=='pointerup'){if(!p.saveRecord)abortVoice();}
+      else if(p.side){if(p.ready && p.ending)ask('end');}
+      else if(!p.held)void startVoice(true);
+      else if(!VOICE.session?.locked)stopVoice();
+      refreshVoice();
+    }
+    for(const name of ['pointerup','pointercancel','lostpointercapture'])mic.addEventListener(name,release);
+    window.addEventListener('blur',()=>{if(VOICE.press)abortVoice();});
+  }
   function mount() {
     if(host){if(!host.isConnected)document.body.append(host);return;}
     host=document.createElement('div');host.id='sqns-omega-assistant';
@@ -713,14 +1068,14 @@ const SQNS_ASSISTANT_UI = (() => {
       button('new','Новый диалог','new')+button('hide','Свернуть диалог','hide')+button('end','Завершить диалог','end')+'</header>'+
       '<div class="thread-wrap"><div class="thread" role="log" aria-label="Переписка" aria-live="polite"></div>'+
       button('bottom','К последнему сообщению','bottom','hidden').replace('icon bottom','icon jump')+'</div>'+
-      '<div class="composer"><div class="notice global" role="status" hidden></div><div class="actions"><textarea rows="1" placeholder="Напишите сообщение…" aria-label="Сообщение Омеге"></textarea>'+
-      button('mic','Голосовой ввод будет подключён позднее','mic','disabled')+button('send','Отправить','send','disabled')+'</div></div>'+
+      '<div class="composer">'+voiceMarkup()+'<div class="notice global" role="status" hidden></div><div class="actions"><textarea rows="1" placeholder="Напишите сообщение…" aria-label="Сообщение Омеге"></textarea>'+
+      '<button type="button" class="icon mic" data-a="voice" data-action="mic" aria-label="Диктовать" disabled><span class="nav-well">'+voiceSVG('<path d="M3 9v2m3-4v6m4-10v14m4-10v6m3-4v2"/>')+'<i class="voice-indicator" hidden></i></span></button>' +button('send','Отправить','send','disabled')+'</div></div>'+
       '<div class="confirm" role="dialog" aria-labelledby="confirm-title" hidden><div class="confirm-box"><strong id="confirm-title" class="confirm-title"></strong>'+
       '<p>История текущего разговора и его контекст будут очищены.</p><div class="confirm-actions"><button type="button" class="plain" data-action="keep">Продолжить</button><button type="button" class="plain yes" data-action="yes"></button></div></div></div></section>';
     root.querySelector('.brand img').src=SQNS_OMEGA_LOGO;
     panel=root.querySelector('.panel');thread=root.querySelector('.thread');field=root.querySelector('textarea');send=root.querySelector('.send');
     jump=root.querySelector('.jump');confirmation=root.querySelector('.confirm');globalNotice=root.querySelector('.global');
-    root.addEventListener('click',action);
+    bindVoice();refreshVoice();root.addEventListener('click',action);
     root.addEventListener('keydown',e=>e.stopPropagation());
     field.addEventListener('input',()=>{layoutInput();sync();});
     field.addEventListener('keydown',e=>{
@@ -740,10 +1095,11 @@ const SQNS_ASSISTANT_UI = (() => {
     window.addEventListener('keydown',e=>{
       if(!opened || !e.isTrusted || e.key!=='Escape')return;
       e.preventDefault();e.stopImmediatePropagation();
+      if(VOICE.session || VOICE.press){abortVoice();return;}
       if(confirmMode){confirmMode='';confirmation.hidden=true;sync();field.focus({preventScroll:true});}
       else hide();
     },true);
-    document.addEventListener('visibilitychange',()=>{if(document.hidden)flush(last);});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){abortVoice();flush(last);}});
     window.addEventListener('pagehide',()=>reset(false,true));
     window.addEventListener('storage',()=>{if(scope && identity()!==scope)reset(false,true);});
     setInterval(()=>{

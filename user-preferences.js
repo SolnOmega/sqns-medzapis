@@ -625,6 +625,7 @@
     } else if (section === 'assistant') {
       const sec = state.sections?.assistant;
       values = {
+        voiceAutoSend: sec?.effective?.voiceAutoSend === true,
         voiceEngine: sec?.effective?.voiceEngine || 'none',
         answerDisplaySpeed: Number.isInteger(sec?.effective?.answerDisplaySpeed) && sec.effective.answerDisplaySpeed >= 15 && sec.effective.answerDisplaySpeed <= 125 && sec.effective.answerDisplaySpeed % 5 === 0 ? sec.effective.answerDisplaySpeed : 125,
         style: sec?.values?.style ?? null,
@@ -843,6 +844,7 @@
         '<div class="dp-hint" style="margin:0 0 6px">Настройки ассистента на ПК хранятся отдельно от телефона.</div>' +
         '<label class="dp-l" for="sqnsmz-pref-voice" style="display:block">Голосовой ввод</label>' +
         '<select id="sqnsmz-pref-voice" data-pref-voice>' + engines.map((e) => '<option value="' + esc(e.id) + '"' + (v.voiceEngine === e.id ? ' selected' : '') + '>' + esc(e.label) + '</option>').join('') + '</select>' +
+        (Object.hasOwn(sec?.effective || {}, 'voiceAutoSend') ? '<label class="dp-auto"><input type="checkbox" data-pref-auto-send' + (v.voiceAutoSend ? ' checked' : '') + '>Автоматически отправлять после диктовки</label>' : '') +
         (Object.hasOwn(sec?.effective || {}, 'answerDisplaySpeed') ? '<label class="dp-l" for="sqnsmz-pref-answer-speed" style="display:block">Скорость отображения ответа</label>' +
         '<input id="sqnsmz-pref-answer-speed" type="range" min="15" max="125" step="5" data-pref-answer-speed value="' + v.answerDisplaySpeed + '" style="width:100%;accent-color:#6366f1">' +
         '<div class="dp-hint" data-pref-answer-label>' + (v.answerDisplaySpeed === 125 ? 'Без ограничения' : v.answerDisplaySpeed + ' симв./с') + '</div>' : '') +
@@ -1064,6 +1066,7 @@
 
     if (section === 'assistant' && sectionVisible('assistant')) {
       const v = ensureDraft('assistant', doc, helpers);
+      P.querySelector('[data-pref-auto-send]')?.addEventListener('change', e => { v.voiceAutoSend = e.target.checked; });
       P.querySelector('[data-pref-voice]')?.addEventListener('change', (e) => { v.voiceEngine = e.target.value; });
       P.querySelector('[data-pref-style]')?.addEventListener('change', (e) => { v.style = e.target.value || null; });
       P.querySelector('[data-pref-answer-speed]')?.addEventListener('input', (e) => {
@@ -1073,7 +1076,8 @@
       on('[data-pref-save="assistant"]', async (btn) => {
         btn.disabled = true;
         const r = await saveSection('assistant', {
-          voiceEngine: v.voiceEngine,
+          ...(v.voiceEngine === 'server' ? {voiceEngine: v.voiceEngine} : {}),
+          ...(Object.hasOwn(state.sections?.assistant?.effective || {}, 'voiceAutoSend') ? {voiceAutoSend:v.voiceAutoSend} : {}),
           ...(Object.hasOwn(state.sections?.assistant?.effective || {}, 'answerDisplaySpeed') ? {answerDisplaySpeed: v.answerDisplaySpeed} : {}),
           style: v.style || null,
         });
